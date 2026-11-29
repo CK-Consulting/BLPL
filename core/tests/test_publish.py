@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from blpl.core import publish
 
@@ -198,4 +199,42 @@ def test_a_report_the_run_no_longer_has_leaves_the_tracked_copy(tmp_path):
     for p in pipe.iterdir():
         p.unlink()
     assert publish.publish_reports(pipe, kicad) == []
+    assert not (kicad / "reports").exists()
+
+
+def _at(path, seconds):
+    os.utime(path, ns=(seconds * 10**9, seconds * 10**9))
+
+
+def test_a_report_older_than_the_board_is_not_published_beside_it(tmp_path):
+    pipe, kicad = tmp_path / "pipe", tmp_path / "kicad"
+    _reports(pipe)
+    (pipe / "manual_library_work.md").write_text("draw U9\n")
+    pcb = pipe / f"{BASE}.kicad_pcb"
+    pcb.write_text("(kicad_pcb)\n")
+    for p in pipe.iterdir():
+        _at(p, 100)
+    publish.publish_reports(pipe, kicad, pcb=pcb)
+    assert len(list((kicad / "reports").iterdir())) == 4
+    # The board is routed: it changed, and the router wrote its report after.
+    _at(pcb, 200)
+    _at(pipe / "autoroute_report.json", 201)
+    out = publish.publish_reports(pipe, kicad, pcb=pcb)
+    # The validation and review are of the board before the route. Stage 5's
+    # list of library work predates any board and stays.
+    assert sorted(p.name for p in out) == ["autoroute_report.json", "manual_library_work.md"]
+    assert sorted(p.name for p in (kicad / "reports").iterdir()) == [
+        "autoroute_report.json", "manual_library_work.md"]
+
+
+def test_a_new_compile_takes_the_last_boards_reports_with_it(tmp_path):
+    pipe, kicad = tmp_path / "pipe", tmp_path / "kicad"
+    _reports(pipe)
+    for p in pipe.iterdir():
+        _at(p, 100)
+    publish.publish_reports(pipe, kicad)
+    later = pipe / "ear-tag_2026-10-17_000000Z.kicad_pcb"
+    later.write_text("(kicad_pcb)\n")
+    _at(later, 300)
+    assert publish.publish_reports(pipe, kicad, pcb=later) == []
     assert not (kicad / "reports").exists()

@@ -120,7 +120,9 @@ def publish(
     return out
 
 
-def publish_reports(pipeline_dir: Path, dest_dir: Path, *, board: str | None = None) -> list[Path]:
+def publish_reports(
+    pipeline_dir: Path, dest_dir: Path, *, board: str | None = None, pcb: Path | None = None,
+) -> list[Path]:
     """Copy this board's run reports to ``dest_dir/reports/`` under fixed names.
 
     Each is copied byte for byte under its plain name, without the board
@@ -129,6 +131,16 @@ def publish_reports(pipeline_dir: Path, dest_dir: Path, *, board: str | None = N
     longer exists is removed from the tracked copy: a review from a run before
     the last would read as a statement about a board it never saw. ``reports/``
     itself goes when nothing is left in it.
+
+    ``pcb`` is the board the reports are published beside, as it stands in
+    ``.pipeline/``. A report older than it is treated as absent. A new compile
+    or a route replaces the board and leaves the last validation and review
+    where they were, so without this the tracked folder would hold a routed
+    board under the DRC result of the unrouted one, and if the next stage then
+    failed it would stay that way (Codex, PR #113). Every stage writes its
+    report after it has finished with the board, so a report at least as new
+    as the board file is about that board. ``manual_library_work.md`` is
+    exempt: Stage 5 writes it before there is a board at all.
 
     ``manual_library_work.md`` is written once per project, never per board,
     so it alone is also looked for under its bare name. Nothing else is: a
@@ -143,6 +155,8 @@ def publish_reports(pipeline_dir: Path, dest_dir: Path, *, board: str | None = N
         if board and name == "manual_library_work":
             candidates.append(pipeline_dir / f"{name}.{suffix}")
         src = next((c for c in candidates if c.is_file()), None)
+        if src is not None and name != "manual_library_work" and _older(src, pcb):
+            src = None
         if src is None:
             dest.unlink(missing_ok=True)
             continue
@@ -152,6 +166,13 @@ def publish_reports(pipeline_dir: Path, dest_dir: Path, *, board: str | None = N
     if reports.is_dir() and not any(reports.iterdir()):
         reports.rmdir()
     return out
+
+
+def _older(report: Path, pcb: Path | None) -> bool:
+    """Whether ``report`` was written before ``pcb`` last changed."""
+    if pcb is None or not Path(pcb).is_file():
+        return False
+    return report.stat().st_mtime_ns < Path(pcb).stat().st_mtime_ns
 
 
 def _publish_libraries(

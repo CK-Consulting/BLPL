@@ -949,6 +949,7 @@ def _cmd_stage6(args: argparse.Namespace) -> int:
     for kind, path in file_outputs.items():
         print(f"        {kind}: {path}")
     _publish(proj, _board(args, proj), outputs["base"], "stage6")
+    _publish_reports(proj, _board(args, proj), "stage6")
     return 0
 
 
@@ -981,15 +982,19 @@ def _publish_reports(proj: Path, board: str | None, who: str) -> None:
 
     After each stage that writes one (the router, stage7, stage8), so the
     tracked reports are the ones for the tracked board whichever stage ran
-    last. Reported and not fatal, as _publish is: the report in .pipeline/ is
-    the stage's output, and it exists.
+    last, and after stage6, which writes none: a new compile replaces the
+    tracked board, and the reports about the last one must go with it.
+    Reported and not fatal, as _publish is: the report in .pipeline/ is the
+    stage's output, and it exists.
     """
     from . import publish
 
     try:
         man = project_manifest.discover(proj)
         dest = project_manifest.board_dir(proj, man, board or man.boards[0].name) / publish.PUBLISH_DIRNAME
-        out = publish.publish_reports(project_manifest.pipeline_dir(proj), dest, board=board)
+        pipeline_dir = project_manifest.pipeline_dir(proj)
+        out = publish.publish_reports(
+            pipeline_dir, dest, board=board, pcb=_newest_emitted(pipeline_dir, ".kicad_pcb", board))
     except (OSError, ValueError) as exc:
         print(f"{who}: could not publish the reports: {exc}", file=sys.stderr)
         return
@@ -1295,10 +1300,14 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     if not result.attempted:
         print(f"autoroute: skipped — {result.reason}")
         print(f"           wrote {report_path}")
+        # A skipped or failed route is a result too, and the tracked report
+        # must say so and not keep an earlier success (Codex, PR #113).
+        _publish_reports(proj, board, "autoroute")
         return 0
     if not result.ok:
         print(f"autoroute: FAILED — {result.reason}", file=sys.stderr)
         print(f"           wrote {report_path}", file=sys.stderr)
+        _publish_reports(proj, board, "autoroute")
         return 1
     # Connections, not nets: Freerouting's figure counts ratsnest items, so it
     # is routinely larger than the board's net count and saying "nets" makes a

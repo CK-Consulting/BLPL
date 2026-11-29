@@ -398,7 +398,7 @@ Passives print their engineering value (`47µF`, `4.7kΩ`), parsed from the BOM 
 
 Each run overwrites the last, so git holds one copy per board and its history is the board's history. The folder opens in a stock KiCad with no BLPL libraries installed: ERC and DRC on it match the run in `.pipeline/`, where without its own libraries 91 of verdacor-ear-tag's 145 ERC violations were "symbol not in library". Edits made in KiCad to the copy in `.pipeline/` are not carried over; the next run replaces the published copy.
 
-The reports are copied after Stage 6a, Stage 7 and Stage 8, each under one fixed name, so a project run in one place and read in another carries its findings with its board. A report the run no longer has is removed from `kicad/reports/`: a review left over from an earlier board would read as a review of this one.
+The reports are copied after Stage 6, Stage 6a, Stage 7 and Stage 8, each under one fixed name, so a project run in one place and read in another carries its findings with its board. A report the run no longer has, or one written before the board last changed, is removed from `kicad/reports/`: a review left over from an earlier board would read as a review of this one. So a new compile clears them, a route leaves only the router's report until Stage 7 and Stage 8 have run on the routed board, and a route that was skipped or failed still publishes the report saying so.
 
 ## Stage 6a — Autoroute
 
