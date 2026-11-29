@@ -949,6 +949,7 @@ def _cmd_stage6(args: argparse.Namespace) -> int:
     for kind, path in file_outputs.items():
         print(f"        {kind}: {path}")
     _publish(proj, _board(args, proj), outputs["base"], "stage6")
+    _publish_reports(proj, _board(args, proj), "stage6")
     return 0
 
 
@@ -974,6 +975,32 @@ def _publish(proj: Path, board: str | None, base: str, who: str,
         return
     if out:
         print(f"        published to {dest} (tracked by git; replaced by the next run)")
+
+
+def _publish_reports(proj: Path, board: str | None, who: str) -> None:
+    """Copy the run's reports beside the tracked board. See publish.publish_reports.
+
+    After each stage that writes one (the router, stage7, stage8), so the
+    tracked reports are the ones for the tracked board whichever stage ran
+    last, and after stage6, which writes none: a new compile replaces the
+    tracked board, and the reports about the last one must go with it.
+    Reported and not fatal, as _publish is: the report in .pipeline/ is the
+    stage's output, and it exists.
+    """
+    from . import publish
+
+    try:
+        man = project_manifest.discover(proj)
+        dest = project_manifest.board_dir(proj, man, board or man.boards[0].name) / publish.PUBLISH_DIRNAME
+        pipeline_dir = project_manifest.pipeline_dir(proj)
+        out = publish.publish_reports(
+            pipeline_dir, dest, board=board, pcb=_newest_emitted(pipeline_dir, ".kicad_pcb", board))
+    except (OSError, ValueError) as exc:
+        print(f"{who}: could not publish the reports: {exc}", file=sys.stderr)
+        return
+    if out:
+        print(f"        reports published to {dest / publish.REPORTS_DIRNAME} "
+              "(tracked by git; replaced by the next run)")
 
 
 def _newest_emitted(pipeline_dir: Path, suffix: str, board: str | None) -> Path | None:
@@ -1032,6 +1059,7 @@ def _cmd_stage7(args: argparse.Namespace) -> int:
             parts = ", ".join(v.get("components") or []) or "-"
             print(f"        {v['rule_id']} ({parts}) accepted: {v['accepted_reason']}")
     print(f"        wrote {_artifact(args, proj, 'validation_report')}")
+    _publish_reports(proj, _board(args, proj), "stage7")
     return 0 if report["ok"] else 1
 
 
@@ -1188,6 +1216,7 @@ def _cmd_stage8(args: argparse.Namespace) -> int:
             f"{c.get('pass', 0)} pass, {c.get('warn', 0)} warn, {c.get('fail', 0)} fail"
         )
     print(f"        wrote {_artifact(args, proj, 'review', suffix='md')}")
+    _publish_reports(proj, _board(args, proj), "stage8")
     # Emitter defects and placeholders gate; design issues are the user's to triage.
     return 0 if report["ok"] else 1
 
@@ -1271,10 +1300,14 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     if not result.attempted:
         print(f"autoroute: skipped — {result.reason}")
         print(f"           wrote {report_path}")
+        # A skipped or failed route is a result too, and the tracked report
+        # must say so and not keep an earlier success (Codex, PR #113).
+        _publish_reports(proj, board, "autoroute")
         return 0
     if not result.ok:
         print(f"autoroute: FAILED — {result.reason}", file=sys.stderr)
         print(f"           wrote {report_path}", file=sys.stderr)
+        _publish_reports(proj, board, "autoroute")
         return 1
     # Connections, not nets: Freerouting's figure counts ratsnest items, so it
     # is routinely larger than the board's net count and saying "nets" makes a
@@ -1297,6 +1330,7 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     print(f"           wrote {report_path}")
     # The route changed the board in place; the tracked copy follows it.
     _publish(proj, board, pcb.stem, "autoroute")
+    _publish_reports(proj, board, "autoroute")
     return 0
 
 
