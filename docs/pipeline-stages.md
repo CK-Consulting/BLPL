@@ -391,9 +391,14 @@ Passives print their engineering value (`47µF`, `4.7kΩ`), parsed from the BOM 
 <board dir>/kicad/libs/            the symbols and footprints this board uses, and nothing else
 <board dir>/kicad/sym-lib-table    ${KIPRJMOD}-relative, so it opens on anyone's machine
 <board dir>/kicad/fp-lib-table
+<board dir>/kicad/reports/         what the run said: review.md, review_report.json,
+                                   validation_report.json, autoroute_report.json,
+                                   manual_library_work.md, whichever the run wrote
 ```
 
 Each run overwrites the last, so git holds one copy per board and its history is the board's history. The folder opens in a stock KiCad with no BLPL libraries installed: ERC and DRC on it match the run in `.pipeline/`, where without its own libraries 91 of verdacor-ear-tag's 145 ERC violations were "symbol not in library". Edits made in KiCad to the copy in `.pipeline/` are not carried over; the next run replaces the published copy.
+
+The reports are copied after Stage 6a, Stage 7 and Stage 8, each under one fixed name, so a project run in one place and read in another carries its findings with its board. A report the run no longer has is removed from `kicad/reports/`: a review left over from an earlier board would read as a review of this one.
 
 ## Stage 6a — Autoroute
 

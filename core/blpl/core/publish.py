@@ -36,6 +36,15 @@ the nicknames the files already name, and ``kicad/sym-lib-table`` and
 the schematic's own cache (already flattened, so nothing ``extends`` a parent
 that is not there); footprints are copied from the library files this emit
 resolved them from.
+
+What the run said about the board travels with it, in ``kicad/reports/``. The
+review, the ERC and DRC results and the router's result are also written to
+``.pipeline/``, so a project that was run in one place and read in another
+arrived with a board that had 6 connections open and 7 DRC violations and
+nothing saying which (verdacor-pet-collar's first run). They are small, they
+are text, and each has one fixed name per board, so the same rule holds for
+them as for the board: one copy, overwritten by the next run, and git's
+history of the file is the history of the findings. See ``publish_reports``.
 """
 
 from __future__ import annotations
@@ -53,6 +62,19 @@ _SUFFIXES = (".kicad_pro", ".kicad_sch", ".kicad_pcb")
 # Stage 6's stamp, as stage6_compile_kicad._utc_stamp writes it.
 _STAMP = re.compile(r"_\d{4}-\d{2}-\d{2}_\d{6}Z$")
 LIBS_DIRNAME = "libs"
+REPORTS_DIRNAME = "reports"
+# The artifacts a person reads to learn how a run went, as (name, suffix) the
+# way project_manifest.artifact_path names them. Not the inputs to the next
+# stage (hdm.yaml, bom.json and the rest): those are rebuilt from the design
+# documents, and a tracked copy would only be a second place for them to be
+# out of date.
+REPORTS = (
+    ("review", "md"),
+    ("review_report", "json"),
+    ("validation_report", "json"),
+    ("autoroute_report", "json"),
+    ("manual_library_work", "md"),
+)
 # The symbol library format of the KiCad this pipeline targets (10.x).
 _SYMBOL_LIB_VERSION = "20251024"
 
@@ -95,6 +117,40 @@ def publish(
         _write_atomic(dest, data)
         out[suffix.removeprefix(".kicad_")] = dest
     out.update(_publish_libraries(Path(base_dir), out, dest_dir, board, footprints_root))
+    return out
+
+
+def publish_reports(pipeline_dir: Path, dest_dir: Path, *, board: str | None = None) -> list[Path]:
+    """Copy this board's run reports to ``dest_dir/reports/`` under fixed names.
+
+    Each is copied byte for byte under its plain name, without the board
+    qualifier ``.pipeline/`` gives it, because ``dest_dir`` is already the
+    board's own. A report that does not exist is skipped, and one that no
+    longer exists is removed from the tracked copy: a review from a run before
+    the last would read as a statement about a board it never saw. ``reports/``
+    itself goes when nothing is left in it.
+
+    ``manual_library_work.md`` is written once per project, never per board,
+    so it alone is also looked for under its bare name. Nothing else is: a
+    bare ``review.md`` beside a declared board's is some other run's.
+    """
+    pipeline_dir = Path(pipeline_dir)
+    reports = Path(dest_dir) / REPORTS_DIRNAME
+    out: list[Path] = []
+    for name, suffix in REPORTS:
+        dest = reports / f"{name}.{suffix}"
+        candidates = [pipeline_dir / (f"{name}.{board}.{suffix}" if board else f"{name}.{suffix}")]
+        if board and name == "manual_library_work":
+            candidates.append(pipeline_dir / f"{name}.{suffix}")
+        src = next((c for c in candidates if c.is_file()), None)
+        if src is None:
+            dest.unlink(missing_ok=True)
+            continue
+        reports.mkdir(parents=True, exist_ok=True)
+        _write_atomic(dest, src.read_bytes())
+        out.append(dest)
+    if reports.is_dir() and not any(reports.iterdir()):
+        reports.rmdir()
     return out
 
 

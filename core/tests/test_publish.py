@@ -146,3 +146,56 @@ def test_footprints_come_from_the_root_the_board_was_built_from(tmp_path):
     publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag", footprints_root=tmp_path / "override")
     got = (tmp_path / "kicad" / "libs" / "Resistor_SMD.pretty" / "R_0402.kicad_mod").read_text()
     assert "(override)" in got
+
+
+def _reports(d, board=None, names=("review.md", "validation_report.json", "autoroute_report.json")):
+    d.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        stem, suffix = n.rsplit(".", 1)
+        (d / (f"{stem}.{board}.{suffix}" if board else n)).write_text(f"{n} for {board or 'the board'}\n")
+
+
+def test_the_run_reports_are_published_under_fixed_names(tmp_path):
+    _reports(tmp_path / "pipe")
+    # Not a report: an input to the next stage, rebuilt from the documents.
+    (tmp_path / "pipe" / "hdm.yaml").write_text("components: {}\n")
+    out = publish.publish_reports(tmp_path / "pipe", tmp_path / "kicad")
+    assert sorted(p.name for p in out) == [
+        "autoroute_report.json", "review.md", "validation_report.json"]
+    assert sorted(p.name for p in (tmp_path / "kicad" / "reports").iterdir()) == [
+        "autoroute_report.json", "review.md", "validation_report.json"]
+    assert (tmp_path / "kicad" / "reports" / "review.md").read_text() == "review.md for the board\n"
+
+
+def test_a_boards_reports_lose_the_board_qualifier_and_are_its_own(tmp_path):
+    _reports(tmp_path / "pipe", board="core")
+    _reports(tmp_path / "pipe", board="sensor")
+    # Written once per project, without a board in its name.
+    (tmp_path / "pipe" / "manual_library_work.md").write_text("draw U9\n")
+    publish.publish_reports(tmp_path / "pipe", tmp_path / "core" / "kicad", board="core")
+    reports = tmp_path / "core" / "kicad" / "reports"
+    assert sorted(p.name for p in reports.iterdir()) == [
+        "autoroute_report.json", "manual_library_work.md", "review.md", "validation_report.json"]
+    assert (reports / "review.md").read_text() == "review.md for core\n"
+
+
+def test_a_declared_board_does_not_take_a_report_without_its_name(tmp_path):
+    _reports(tmp_path / "pipe")
+    assert publish.publish_reports(tmp_path / "pipe", tmp_path / "core" / "kicad", board="core") == []
+    assert not (tmp_path / "core" / "kicad" / "reports").exists()
+
+
+def test_a_report_the_run_no_longer_has_leaves_the_tracked_copy(tmp_path):
+    pipe, kicad = tmp_path / "pipe", tmp_path / "kicad"
+    _reports(pipe)
+    publish.publish_reports(pipe, kicad)
+    # The board was rebuilt and not yet reviewed: the old review is about a
+    # board that is gone.
+    (pipe / "review.md").unlink()
+    publish.publish_reports(pipe, kicad)
+    assert sorted(p.name for p in (kicad / "reports").iterdir()) == [
+        "autoroute_report.json", "validation_report.json"]
+    for p in pipe.iterdir():
+        p.unlink()
+    assert publish.publish_reports(pipe, kicad) == []
+    assert not (kicad / "reports").exists()
