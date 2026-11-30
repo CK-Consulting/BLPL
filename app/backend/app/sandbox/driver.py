@@ -156,6 +156,39 @@ class Resources:
     pids: int = 512
     tmp_bytes: int = 1 * GiB
 
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> "Resources":
+        """The deployment's allowance for one workspace or run container.
+
+        BLPL_SANDBOX_CPUS is the CPU ceiling and BLPL_SANDBOX_MEMORY_PER_CPU_GB
+        the memory that goes with each CPU, so the two cannot drift apart:
+        the pipeline routes one attempt per CPU it is given, at up to a
+        gigabyte each, and a container with eight CPUs and the old 4 GiB
+        would start eight and be killed for it. Unset, the defaults above
+        (2 CPUs, 2 GiB each). Either may be a fraction; neither may be zero,
+        negative or not a number -- refused here, at start, not by the
+        daemon at the first run.
+
+        The socket proxy has ceilings of its own (sandbox.policy) and refuses
+        a container over them, whatever this says.
+        """
+        def number(name: str, default: float) -> float:
+            raw = env.get(name, "").strip()
+            if not raw:
+                return default
+            try:
+                value = float(raw)
+            except ValueError:
+                value = 0.0
+            if not 0 < value < float("inf"):
+                raise ValueError(f"{name} must be a number above zero, not {raw!r}")
+            return value
+
+        d = cls()
+        cpus = number("BLPL_SANDBOX_CPUS", d.nano_cpus / 1e9)
+        per_cpu = number("BLPL_SANDBOX_MEMORY_PER_CPU_GB", d.memory_bytes / GiB / (d.nano_cpus / 1e9))
+        return cls(memory_bytes=int(cpus * per_cpu * GiB), nano_cpus=int(cpus * 1e9))
+
 
 @dataclass(frozen=True)
 class WorkspaceSpec:

@@ -620,6 +620,11 @@ proxy.
 **Decided (2026-10-12):** 2 concurrent runs per user, cores ÷ 2 per host, and a
 15-minute idle stop for workspaces (`BLPL_SANDBOX_IDLE_S`, default 900).
 
+Each workspace or run container's own ceiling is `BLPL_SANDBOX_CPUS` CPUs with
+`BLPL_SANDBOX_MEMORY_PER_CPU_GB` of memory each (8 and 2 in
+`app/docker-compose.yml`; 2 and 2 when unset). The socket proxy refuses
+anything over 8 CPUs or 16 GiB.
+
 - **Run queue:** at most one run per (member, project), as today. A per-user
   cap across projects (`BLPL_RUNS_PER_USER`, default 2) and a host cap
   (`BLPL_RUNS_PER_HOST`, default cores ÷ 2) are enforced at claim time in

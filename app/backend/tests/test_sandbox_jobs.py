@@ -80,6 +80,57 @@ def test_distributor_credentials_only_reach_a_run_that_includes_stage8():
             "DIGIKEY_OAUTH_CLIENT_SECRET": "dk", "MOUSER_SEARCH_API_KEY": "mk"}
 
 
+def test_the_allowance_is_cpus_and_memory_per_cpu_from_the_environment(tmp_path):
+    """pet-collar's eight routing attempts ran two at a time in a workspace
+    with sixteen idle cores under it: the allowance was a constant in code."""
+    GiB = 1024**3
+    # Unset: what it always was, 2 CPUs and 2 GiB each.
+    r = cfg(tmp_path).resources
+    assert (r.nano_cpus, r.memory_bytes) == (2_000_000_000, 4 * GiB)
+    set_ = lambda **kw: jobs.WorkspaceRunConfig.from_env({"BLPL_SANDBOX_HOST_PROJECTS": HOST, **kw}).resources
+    # app/docker-compose.yml's values.
+    r = set_(BLPL_SANDBOX_CPUS="8", BLPL_SANDBOX_MEMORY_PER_CPU_GB="2")
+    assert (r.nano_cpus, r.memory_bytes) == (8_000_000_000, 16 * GiB)
+    # Memory follows the CPUs, so more attempts at once never means less each.
+    assert set_(BLPL_SANDBOX_CPUS="4").memory_bytes == 8 * GiB
+    r = set_(BLPL_SANDBOX_CPUS="1.5", BLPL_SANDBOX_MEMORY_PER_CPU_GB="0.5")
+    assert (r.nano_cpus, r.memory_bytes) == (1_500_000_000, int(0.75 * GiB))
+    # The other ceilings are not the environment's to move.
+    assert (r.pids, r.tmp_bytes) == (512, GiB)
+    # An empty value is unset: compose passes "" for a variable nobody set.
+    assert set_(BLPL_SANDBOX_CPUS="", BLPL_SANDBOX_MEMORY_PER_CPU_GB="  ").nano_cpus == 2_000_000_000
+
+
+@pytest.mark.parametrize("name", ["BLPL_SANDBOX_CPUS", "BLPL_SANDBOX_MEMORY_PER_CPU_GB"])
+@pytest.mark.parametrize("bad", ["0", "-2", "eight", "nan", "inf"])
+def test_an_allowance_that_is_not_a_positive_number_is_refused_at_start(name, bad):
+    with pytest.raises(ValueError, match=name):
+        jobs.WorkspaceRunConfig.from_env({"BLPL_SANDBOX_HOST_PROJECTS": HOST, name: bad})
+
+
+def test_the_compose_files_allowance_is_one_the_socket_proxy_accepts():
+    """Set in one file and capped in another: the default must fit the cap,
+    or every workspace is refused at its first run."""
+    import re
+    from pathlib import Path
+
+    from app.sandbox import policy
+    from app.sandbox.driver import Resources
+
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    if not compose.is_file():
+        pytest.skip("the compose file is not beside the backend here")
+    text = compose.read_text()
+    env = {}
+    for name in ("BLPL_SANDBOX_CPUS", "BLPL_SANDBOX_MEMORY_PER_CPU_GB"):
+        found = set(re.findall(rf"- {name}=\$\{{{name}:-([^}}]+)\}}", text))
+        assert len(found) == 1, f"{name}: the backend and the worker must be given the same default"
+        env[name] = found.pop()
+    r = Resources.from_env(env)
+    p = policy.ProxyPolicy.__dataclass_fields__
+    assert r.nano_cpus <= p["max_nano_cpus"].default and r.memory_bytes <= p["max_memory"].default
+
+
 def test_config_refuses_a_relative_or_missing_host_path():
     with pytest.raises(ValueError, match="BLPL_SANDBOX_HOST_PROJECTS"):
         jobs.WorkspaceRunConfig.from_env({})

@@ -1,0 +1,71 @@
+# Local model serving: ollama on the host GPU. Optional.
+#
+# Used on top of docker-compose.yml, never alone -- it joins that file's
+# networks. Either name both files:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local-models.yml up -d
+#
+# or, in app/.env, so every docker compose command includes it:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.local-models.yml
+#
+# Without this file nothing serves at http://ollama:11434, the backend's
+# default OLLAMA_HOST: point OLLAMA_HOST at a model server elsewhere, or route
+# every task to a hosted provider.
+#
+# It was a `local-models` profile inside docker-compose.yml. A file of its own
+# keeps the base file to what every deployment runs, and needs a GPU runtime
+# on the host only where it is asked for.
+services:
+  # Local model serving on the host GPU. Ollama rather than vLLM or NIM for
+  # this box, for three reasons that are specific rather than preference:
+  #
+  #   * It keeps several models resident and swaps them on demand
+  #     (OLLAMA_MAX_LOADED_MODELS). vLLM and NIM are one model per process, so
+  #     three specialised models would mean three servers splitting 32 GB and
+  #     three sets of weights pinned whether or not anything is asking.
+  #   * Most community fine-tunes for this domain ship as GGUF, which is what
+  #     llama.cpp reads and what neither vLLM nor NIM will load.
+  #   * It speaks the OpenAI API at /v1, which is what blpl already routes to.
+  #
+  # The 5090 has 32 GB. That is the budget every model here shares, and it is
+  # the reason the mix is small specialised models rather than one large one —
+  # the large one lives on the Thor.
+  ollama:
+    # Pinned. `latest` on a model server means the runtime under your models can
+    # change on a `docker compose pull`, and "the same prompt answers differently
+    # this week" is not a thing worth debugging twice.
+    image: ollama/ollama:0.12.3
+    container_name: blpl-ollama
+    restart: unless-stopped
+    networks:
+      blpl: {}
+      blpl-egress:  # local inference for runs in workspaces
+        ipv4_address: ${BLPL_EGRESS_OLLAMA_IP:-172.31.250.4}
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      # Keep more than one resident so a text model and the vision model are
+      # both warm; a cold load of an 8 GB model is several seconds of latency
+      # on a request that was supposed to be quick.
+      - OLLAMA_MAX_LOADED_MODELS=3
+      - OLLAMA_KEEP_ALIVE=30m
+      # Serve concurrently rather than queueing, since stage runs and the chat
+      # can both be in flight.
+      - OLLAMA_NUM_PARALLEL=2
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  ollama-models:

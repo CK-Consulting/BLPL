@@ -13,13 +13,18 @@
 #                                   design process, not an extra
 #   clamav                          integral — this deployment fetches
 #                                   datasheets from the internet
-#   ollama                          OPTIONAL, `local-models` profile. Off by
-#                                   default: it is the heaviest service here and
-#                                   the smallest contributor, and most
-#                                   deployments point BLPL at a model server
-#                                   somewhere else.
 #
-# With local models:  docker compose --profile local-models up -d
+# Optional services are not in this file. Each has a file of its own, used on
+# top of this one:
+#
+#   docker-compose.local-models.yml   ollama, serving models on the host GPU.
+#                                     The heaviest service and the smallest
+#                                     contributor; most deployments point BLPL
+#                                     at a model server somewhere else.
+#
+# With local models:
+#   docker compose -f docker-compose.yml -f docker-compose.local-models.yml up -d
+# or COMPOSE_FILE=docker-compose.yml:docker-compose.local-models.yml in app/.env.
 #
 # Bring up:   docker compose -f app/docker-compose.yml up -d --build
 # First run:  open http://<host>:1800 and sign in. Provider API keys are
@@ -134,7 +139,7 @@ services:
       # Where the local model server is, for both inference and for the
       # settings screen's model discovery. The compose service name, not
       # localhost: inside this container localhost is this container. Unset
-      # or unresolvable when the `local-models` profile is down, which the
+      # or unresolvable when docker-compose.local-models.yml is not in use, which the
       # discovery endpoint reports as "could not ask" rather than as no models.
       - OLLAMA_HOST=${OLLAMA_HOST:-http://ollama:11434}
       # Where to find the malware scanner, if the `scanning` profile is up.
@@ -239,6 +244,13 @@ services:
       # Sealed projects' blobs, beside the projects; the sealer mounts both.
       - BLPL_SANDBOX_HOST_SEALED=${BLPL_HOST_REPO_DIR:+${BLPL_HOST_REPO_DIR}/app/data/sealed}
       - BLPL_SANDBOX_LIBRARIES=${BLPL_HOST_REPO_DIR:+${BLPL_HOST_REPO_DIR}/core/kicad-symbols:/app/kicad-symbols ${BLPL_HOST_REPO_DIR}/core/kicad-footprints:/app/kicad-footprints ${BLPL_HOST_REPO_DIR}/app/kicad-packages3D:/usr/share/kicad/3dmodels ${BLPL_HOST_REPO_DIR}/app/kicad-packages3D-source:/usr/share/kicad/3dmodels-source ${BLPL_HOST_REPO_DIR}/app/kicad-templates:/app/kicad-templates ${BLPL_HOST_REPO_DIR}/app/data/modules:/app/data/modules}
+      # What one workspace or run container may use: CPUs, and memory per
+      # CPU (8 CPUs x 2 GiB = 16 GiB here). The pipeline routes one attempt
+      # per CPU it is given, so this is what a board with routing.retry
+      # waits on. Each open project's workspace has this allowance to itself,
+      # and the socket proxy refuses anything over 8 CPUs or 16 GiB.
+      - BLPL_SANDBOX_CPUS=${BLPL_SANDBOX_CPUS:-8}
+      - BLPL_SANDBOX_MEMORY_PER_CPU_GB=${BLPL_SANDBOX_MEMORY_PER_CPU_GB:-2}
       - BLPL_SANDBOX_HTTP_PROXY=http://squid:3128
       - BLPL_SANDBOX_EXTRA_HOSTS=squid:${BLPL_EGRESS_SQUID_IP:-172.31.250.2} clamav:${BLPL_EGRESS_CLAMAV_IP:-172.31.250.3} ollama:${BLPL_EGRESS_OLLAMA_IP:-172.31.250.4} blpl-fetch:${BLPL_EGRESS_FETCH_IP:-172.31.250.5}
       - BLPL_SANDBOX_NO_PROXY=ollama,clamav,localhost,127.0.0.1
@@ -287,58 +299,9 @@ services:
   # version across the deployment — two would be a way for a stage to behave
   # differently depending on which container ran it.
 
-  # Local model serving on the host GPU. Ollama rather than vLLM or NIM for
-  # this box, for three reasons that are specific rather than preference:
-  #
-  #   * It keeps several models resident and swaps them on demand
-  #     (OLLAMA_MAX_LOADED_MODELS). vLLM and NIM are one model per process, so
-  #     three specialised models would mean three servers splitting 32 GB and
-  #     three sets of weights pinned whether or not anything is asking.
-  #   * Most community fine-tunes for this domain ship as GGUF, which is what
-  #     llama.cpp reads and what neither vLLM nor NIM will load.
-  #   * It speaks the OpenAI API at /v1, which is what blpl already routes to.
-  #
-  # The 5090 has 32 GB. That is the budget every model here shares, and it is
-  # the reason the mix is small specialised models rather than one large one —
-  # the large one lives on the Thor.
-  ollama:
-    # Pinned. `latest` on a model server means the runtime under your models can
-    # change on a `docker compose pull`, and "the same prompt answers differently
-    # this week" is not a thing worth debugging twice.
-    image: ollama/ollama:0.12.3
-    container_name: blpl-ollama
-    # The one genuinely optional service here, and the only profile in the file.
-    # Off unless asked for: `docker compose --profile local-models up -d`.
-    profiles: ["local-models"]
-    restart: unless-stopped
-    networks:
-      blpl: {}
-      blpl-egress:  # local inference for runs in workspaces
-        ipv4_address: ${BLPL_EGRESS_OLLAMA_IP:-172.31.250.4}
-    volumes:
-      - ollama-models:/root/.ollama
-    environment:
-      # Keep more than one resident so a text model and the vision model are
-      # both warm; a cold load of an 8 GB model is several seconds of latency
-      # on a request that was supposed to be quick.
-      - OLLAMA_MAX_LOADED_MODELS=3
-      - OLLAMA_KEEP_ALIVE=30m
-      # Serve concurrently rather than queueing, since stage runs and the chat
-      # can both be in flight.
-      - OLLAMA_NUM_PARALLEL=2
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
+  # Local model serving (ollama) is not in this file: it is the one service a
+  # deployment can do without, so it has a file of its own, added only when
+  # wanted. See docker-compose.local-models.yml.
 
   worker:
     # stdout rotated: the durable log is data/logs (see BLPL_LOG_LEVEL).
@@ -399,7 +362,7 @@ services:
       # Where the local model server is, for both inference and for the
       # settings screen's model discovery. The compose service name, not
       # localhost: inside this container localhost is this container. Unset
-      # or unresolvable when the `local-models` profile is down, which the
+      # or unresolvable when docker-compose.local-models.yml is not in use, which the
       # discovery endpoint reports as "could not ask" rather than as no models.
       - OLLAMA_HOST=${OLLAMA_HOST:-http://ollama:11434}
       # Where to find the malware scanner, if the `scanning` profile is up.
@@ -439,6 +402,13 @@ services:
       # BLPL_MODULES_ROOT need no rewriting. kicad-happy is not here: the
       # workspace image carries its own copy.
       - BLPL_SANDBOX_LIBRARIES=${BLPL_HOST_REPO_DIR:+${BLPL_HOST_REPO_DIR}/core/kicad-symbols:/app/kicad-symbols ${BLPL_HOST_REPO_DIR}/core/kicad-footprints:/app/kicad-footprints ${BLPL_HOST_REPO_DIR}/app/kicad-packages3D:/usr/share/kicad/3dmodels ${BLPL_HOST_REPO_DIR}/app/kicad-packages3D-source:/usr/share/kicad/3dmodels-source ${BLPL_HOST_REPO_DIR}/app/kicad-templates:/app/kicad-templates ${BLPL_HOST_REPO_DIR}/app/data/modules:/app/data/modules}
+      # What one workspace or run container may use: CPUs, and memory per
+      # CPU (8 CPUs x 2 GiB = 16 GiB here). The pipeline routes one attempt
+      # per CPU it is given, so this is what a board with routing.retry
+      # waits on. Each open project's workspace has this allowance to itself,
+      # and the socket proxy refuses anything over 8 CPUs or 16 GiB.
+      - BLPL_SANDBOX_CPUS=${BLPL_SANDBOX_CPUS:-8}
+      - BLPL_SANDBOX_MEMORY_PER_CPU_GB=${BLPL_SANDBOX_MEMORY_PER_CPU_GB:-2}
       - BLPL_SANDBOX_HTTP_PROXY=http://squid:3128
       - BLPL_SANDBOX_EXTRA_HOSTS=squid:${BLPL_EGRESS_SQUID_IP:-172.31.250.2} clamav:${BLPL_EGRESS_CLAMAV_IP:-172.31.250.3} ollama:${BLPL_EGRESS_OLLAMA_IP:-172.31.250.4} blpl-fetch:${BLPL_EGRESS_FETCH_IP:-172.31.250.5}
       # Reached directly on blpl-egress, not through squid. Neither holds a
@@ -912,7 +882,6 @@ networks:
         - subnet: ${BLPL_EGRESS_SUBNET:-172.31.250.0/24}
 
 volumes:
-  ollama-models:
   clamav-db:
   # The socket proxy's listening socket, shared with the worker. Seeded from
   # the image's /run/blpl-docker-proxy, which is owned by BLPL_UID.

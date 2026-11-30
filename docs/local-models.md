@@ -24,7 +24,7 @@ Ollama rather than vLLM or NIM on this box, for reasons specific to it:
 * It speaks the OpenAI API, which is what BLPL already routes to.
 
 ```
-docker compose --profile local-models up -d ollama
+docker compose -f docker-compose.yml -f docker-compose.local-models.yml up -d ollama
 ```
 
 Three models fit comfortably and stay resident together — measured, all on GPU:
