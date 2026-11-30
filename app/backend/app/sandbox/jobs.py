@@ -246,6 +246,7 @@ class WorkspaceRunConfig:
                               or host.rstrip("/").rsplit("/", 1)[0] + "/sealed"),
             libraries=libs,
             env=ws_env,
+            resources=Resources.from_env(env),
             idle_after_s=float(env.get("BLPL_SANDBOX_IDLE_S", 60 * 60)),
             sees_projects=env.get("BLPL_PROJECT_MOUNT", "") != "absent",
         )

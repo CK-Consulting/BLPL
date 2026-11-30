@@ -57,7 +57,7 @@ datasheet fetched from the internet. The single optional service is a local
 model server:
 
 ```sh
-docker compose --profile local-models up -d     # adds ollama
+docker compose -f docker-compose.yml -f docker-compose.local-models.yml up -d   # adds ollama
 ```
 
 Only the frontend is published (`1800`, and `1443` for TLS); the backend is not.
