@@ -545,7 +545,7 @@ boundaries:
 | `silkscreen.marking` | The board's name and revision text, and where. | Fabs' release checks look for it. |
 | `routing.router` | `kicad-routing-tools` (default when installed) or `freerouting`. | |
 | `routing.search` | KiCad Routing Tools search settings: `ordering`, `direction`, `mps_reverse_rounds`, `max_ripup`, `ripup_blocker_select`, `max_iterations`, `heuristic_weight`. | Steer the search only, never a size, clearance or layer. Freerouting ignores them and says so. |
-| `routing.retry` | Settings to try in turn when a route leaves connections open, each from the unrouted board. | The first clean route is kept, else the one with fewest open. The report lists every attempt. |
+| `routing.retry` | Settings to try in turn when a route leaves connections open, each from the unrouted board. | The first clean route is kept, else the one with fewest open. The report lists every attempt. Attempts run side by side, as many as the process has CPUs and memory for (a container's limits count); `BLPL_ROUTE_JOBS` sets the count (`1`: one after another). The board kept is the same either way. |
 | `routing.fanout` | Parts to fan out before routing: `{ref, escape}`, escape `dogbone` (default), `channel`, `underpad` or `auto`. | Not set: every `U` part whose pads fill a grid. `[]`: none. KiCad Routing Tools only. |
 | `review.accept` | Findings that are true and intended, each with a reason. | Moves them to an accepted list; never hides them. Stage 7 ERC/DRC violations are named `erc:<type>` / `drc:<type>` (`erc:pin_to_pin`); DRC unconnected items cannot be accepted. |
 
