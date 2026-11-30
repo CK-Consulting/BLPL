@@ -682,7 +682,7 @@ def _plan(pcb: Path, pro: Path, planes: dict[str, list[str]],
 
 
 #: How many routing attempts run at once. Unset, as many as the process has
-#: CPUs for; 1 routes them one after another, as before.
+#: CPUs and memory for (``_jobs``); 1 routes them one after another, as before.
 JOBS_ENV = "BLPL_ROUTE_JOBS"
 
 #: Set on an attempt's thread while attempts run side by side: the event that
@@ -691,15 +691,72 @@ _ATTEMPT = threading.local()
 CANCELLED = "cancelled: an earlier attempt already routed the board clean"
 
 
+#: Where the kernel says what a container may use: cgroup v2, then v1.
+_CGROUP = Path("/sys/fs/cgroup")
+
+#: Memory one attempt is allowed for when counting how many fit. pet-collar's
+#: eight peaked at 5.3 GB together, 0.66 GB each; a larger board takes more.
+ATTEMPT_BYTES = 1024**3
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def _cpu_quota() -> float | None:
+    """CPUs' worth of time the container's quota gives, or None with no quota.
+
+    ``os.process_cpu_count()`` is affinity: Docker's ``--cpus`` (NanoCpus) is
+    a CFS quota and leaves every core visible. The app's workspace gets two
+    CPUs that way, and on a sixteen-core host all eight attempts would have
+    started on them (Codex, PR #114).
+    """
+    fields = _read(_CGROUP / "cpu.max").split()  # v2: "<quota|max> <period>"
+    if len(fields) != 2:
+        fields = [_read(_CGROUP / "cpu" / "cpu.cfs_quota_us"), _read(_CGROUP / "cpu" / "cpu.cfs_period_us")]
+    try:
+        quota, period = int(fields[0]), int(fields[1])
+    except ValueError:  # "max", or no such file
+        return None
+    return quota / period if quota > 0 and period > 0 else None
+
+
+def _memory_limit() -> int | None:
+    """The container's memory ceiling in bytes, or None with none set."""
+    for path in (_CGROUP / "memory.max", _CGROUP / "memory" / "memory.limit_in_bytes"):
+        text = _read(path)
+        # v1 spells "no limit" as a number near 2**63.
+        if text.isdigit() and int(text) < 2**60:
+            return int(text)
+    return None
+
+
 def _jobs(attempts: int) -> int:
-    """Attempts to run at once: BLPL_ROUTE_JOBS, or the CPUs this process may
-    use (a container's limit counts, not the host's cores), never more than
-    there are attempts. Anything that is not a positive number means unset."""
+    """Attempts to run at once, never more than there are attempts.
+
+    BLPL_ROUTE_JOBS when it is a positive number: the operator's word, taken
+    as given. Otherwise what the process really has: the CPUs it may run on,
+    cut to its container's CPU quota, and to its memory ceiling at
+    ATTEMPT_BYTES an attempt -- running out of memory part-way loses every
+    attempt, where one fewer at a time only takes longer.
+    """
     try:
         wanted = int(os.environ.get(JOBS_ENV, "").strip() or 0)
     except ValueError:
         wanted = 0
-    return max(1, min(attempts, wanted if wanted > 0 else (os.process_cpu_count() or 1)))
+    if wanted > 0:
+        return max(1, min(attempts, wanted))
+    fit = os.process_cpu_count() or 1
+    quota = _cpu_quota()
+    if quota is not None:
+        fit = min(fit, int(quota))
+    memory = _memory_limit()
+    if memory is not None:
+        fit = min(fit, memory // ATTEMPT_BYTES)
+    return max(1, min(attempts, fit))
 
 
 def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
