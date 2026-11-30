@@ -60,6 +60,43 @@ def test_another_users_unwritable_file_is_taken_over_with_its_content_and_mode(p
     assert ".pipeline/autoroute_report.json" in "\n".join(writable.describe(project, report))
 
 
+def test_a_taken_over_file_keeps_its_modification_time(project):
+    """The pipeline tells a stale report from a current one by comparing its
+    time with the board's. Copies stamped as they are made would reorder
+    them: an old report taken over after a newer board reads as current."""
+    report = project / ".pipeline" / "validation_report.json"
+    board = project / ".pipeline" / "b.kicad_pcb"
+    report.write_text("{}")
+    board.write_text("(kicad_pcb)")
+    os.utime(report, ns=(1_600_000_000_123_456_789, 1_600_000_000_123_456_789))
+    os.utime(board, ns=(1_700_000_000_987_654_321, 1_700_000_000_987_654_321))
+    _locked(report), _locked(board)
+    done = writable.ensure(project, uid=SOMEONE_ELSE)
+    assert sorted(done.taken_over) == [board, report]
+    assert report.stat().st_mtime_ns == 1_600_000_000_123_456_789
+    assert board.stat().st_mtime_ns == 1_700_000_000_987_654_321
+    assert report.stat().st_mtime_ns < board.stat().st_mtime_ns
+
+
+def test_what_is_mounted_read_only_is_neither_entered_nor_reported(project, monkeypatch):
+    """The app's run containers bind the project's .git read-only over it,
+    from the same disk, so its device is the project's. Root-owned there, it
+    was reported as blocking a run that never writes it."""
+    git = project / ".git"
+    (git / "refs").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    _locked(git / "HEAD"), _locked(git / "refs"), _locked(git)
+    (project / "pinned.kicad_sym").write_text("x")
+    one_file = _locked(project / "pinned.kicad_sym")
+    mine = _locked(project / ".pipeline" / "autoroute_report.json")
+    assert set(writable.find(project, uid=SOMEONE_ELSE)) == {git, git / "HEAD", git / "refs", one_file, mine}
+    mounted = {git, one_file}
+    monkeypatch.setattr(writable, "_read_only", lambda p: p in mounted or any(m in p.parents for m in mounted))
+    assert writable.find(project, uid=SOMEONE_ELSE) == [mine]
+    report = writable.ensure(project, uid=SOMEONE_ELSE)
+    assert report.ok and report.taken_over == [mine]
+
+
 def test_a_file_we_made_read_only_ourselves_is_left_alone(project):
     target = _locked(project / "project.yaml")
     report = writable.ensure(project)

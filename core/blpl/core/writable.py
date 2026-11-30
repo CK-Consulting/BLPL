@@ -14,7 +14,8 @@ user's decision and is left alone.
 
 A file like that in a directory this process can write is put right without
 asking anyone: its bytes are copied to a new file beside it and renamed over
-it, so the content and mode are what they were and the owner is now us. That
+it, so the content, mode and modification time are what they were and the
+owner is now us. That
 needs no privilege, which is the point: the run has none. A directory cannot
 be taken over that way, so it is reported with the command that fixes it.
 """
@@ -46,12 +47,28 @@ def _foreign(path: Path, st: os.stat_result, uid: int) -> bool:
     return st.st_uid != uid and not os.access(path, need)
 
 
+def _read_only(path: Path) -> bool:
+    """Whether ``path`` is on a filesystem mounted read-only.
+
+    Asked of the mount, not guessed from the device: the app binds a
+    project's ``.git`` read-only over the project in its run containers, and
+    a bind of a directory on the same disk has the same ``st_dev`` as what is
+    around it (Codex, PR #115).
+    """
+    try:
+        return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
 def find(project_dir: Path, uid: int | None = None) -> list[Path]:
     """Everything under the project owned by another user that this process
     cannot write, the project directory itself included.
 
-    Symlinks are not followed and other filesystems mounted inside the tree
-    are not entered: a read-only library mount is not the project's to write.
+    Symlinks are not followed, and neither another filesystem mounted inside
+    the tree nor anything mounted read-only is entered or reported: whoever
+    mounted it that way meant it, no stage is going to write there, and no
+    change of owner would let one.
     Git's object files are read-only by design, so under ``.git/objects`` only
     the directories are looked at -- one of those owned by root is what makes
     a later commit fail on whichever object happens to hash into it.
@@ -73,7 +90,7 @@ def find(project_dir: Path, uid: int | None = None) -> list[Path]:
                 st = path.lstat()
             except OSError:
                 continue
-            if not stat.S_ISDIR(st.st_mode) or st.st_dev != top.st_dev:
+            if not stat.S_ISDIR(st.st_mode) or st.st_dev != top.st_dev or _read_only(path):
                 continue
             kept.append(name)
             if _foreign(path, st, uid):
@@ -87,7 +104,8 @@ def find(project_dir: Path, uid: int | None = None) -> list[Path]:
                 st = path.lstat()
             except OSError:
                 continue
-            if stat.S_ISREG(st.st_mode) and _foreign(path, st, uid):
+            # A single file can be a read-only mount too.
+            if stat.S_ISREG(st.st_mode) and _foreign(path, st, uid) and not _read_only(path):
                 found.append(path)
     return sorted(found)
 
@@ -98,12 +116,18 @@ def _take_over(path: Path) -> str | None:
         return "its directory is not writable either"
     if not os.access(path, os.R_OK):
         return "it cannot be read, so it cannot be copied"
-    mode = stat.S_IMODE(path.lstat().st_mode)
+    was = path.lstat()
+    mode = stat.S_IMODE(was.st_mode)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".blpl-own", dir=path.parent)
     os.close(fd)
     try:
         shutil.copyfile(path, tmp)
         os.chmod(tmp, mode | stat.S_IWUSR)
+        # Its times too. The pipeline reads freshness from them: a report
+        # older than its board is not that board's (publish._older), and a
+        # copy stamped now would turn a stale report into a current one, or
+        # a current board into one newer than its reports (Codex, PR #115).
+        os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
         os.replace(tmp, path)
     except OSError as exc:
         try:
