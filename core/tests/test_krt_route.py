@@ -2203,7 +2203,38 @@ def test_one_job_routes_in_turn_on_the_board_itself(board, tmp_path, monkeypatch
 def test_the_job_count_is_the_setting_or_the_cpus_and_never_more_than_the_attempts(monkeypatch, value, cpus, attempts, jobs):
     monkeypatch.setenv(krt_route.JOBS_ENV, value)
     monkeypatch.setattr(krt_route.os, "process_cpu_count", lambda: cpus)
+    monkeypatch.setattr(krt_route, "_CGROUP", Path("/nonexistent"))
     assert krt_route._jobs(attempts) == jobs
+
+
+@pytest.mark.parametrize("files, jobs", [
+    # Docker's --cpus 2 on cgroup v2: every core visible, two CPUs of time.
+    ({"cpu.max": "200000 100000"}, 2),
+    ({"cpu.max": "max 100000"}, 8),
+    ({"cpu.max": "50000 100000"}, 1),                      # half a CPU is still one attempt
+    ({"cpu/cpu.cfs_quota_us": "300000", "cpu/cpu.cfs_period_us": "100000"}, 3),   # v1
+    ({"cpu/cpu.cfs_quota_us": "-1", "cpu/cpu.cfs_period_us": "100000"}, 8),
+    # Memory: an attempt is allowed 1 GiB, so 4 GiB holds four of them.
+    ({"memory.max": str(4 * 1024**3)}, 4),
+    ({"memory.max": "max"}, 8),
+    ({"memory/memory.limit_in_bytes": str(2 * 1024**3)}, 2),
+    ({"memory/memory.limit_in_bytes": "9223372036854771712"}, 8),                 # v1's "none"
+    ({"cpu.max": "600000 100000", "memory.max": str(4 * 1024**3)}, 4),            # the tighter wins
+    ({"cpu.max": "garbage", "memory.max": ""}, 8),
+])
+def test_the_default_job_count_stays_inside_the_containers_quota(tmp_path, monkeypatch, files, jobs):
+    """The app's workspace has two CPUs by quota and 4 GiB; the host it ran on
+    showed sixteen cores, and eight attempts peaked at 5.3 GB (Codex, PR #114)."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text + "\n")
+    monkeypatch.setattr(krt_route, "_CGROUP", tmp_path)
+    monkeypatch.setattr(krt_route.os, "process_cpu_count", lambda: 16)
+    monkeypatch.setenv(krt_route.JOBS_ENV, "")
+    assert krt_route._jobs(8) == jobs
+    # Said outright, the count is the operator's: the quota does not argue.
+    monkeypatch.setenv(krt_route.JOBS_ENV, "6")
+    assert krt_route._jobs(8) == 6
 
 
 def test_a_stopped_attempts_router_is_killed_not_waited_for():
