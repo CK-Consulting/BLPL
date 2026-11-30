@@ -151,7 +151,7 @@ Bulk-route the latest compiled board with Freerouting; `run` runs it as stage6a,
 ```
 blpl autoroute --project-dir <proj> [--board <b>] [--passes 10]
 ```
-Needs `kicad-cli`, a Python with `pcbnew`, `java`, and `FREEROUTING_JAR`. Always writes `.pipeline/autoroute_report[.board].json` saying whether it ran and why not; a snapshot of the board before routing lands under `.pipeline/autoroute/`. Exit 0 when skipped for a missing router, 1 only when routing was attempted and failed.
+Needs `kicad-cli`, a Python with `pcbnew`, `java`, and `FREEROUTING_JAR`. Always writes `.pipeline/autoroute_report[.board].json` saying whether it ran and why not; a snapshot of the board before routing lands under `.pipeline/autoroute/`. Exit 0 when skipped for a missing router, 1 only when routing was attempted and failed. Before routing, and before the first stage of `blpl run`, the project is checked for files another user owns that this process cannot write (a `git pull` made as root leaves them): such a file in a directory the process can write is replaced with a copy it owns, content unchanged, and said so; anything else stops the command with exit 2 and the `chown` that fixes it, before any work is done.
 
 ### `crossboard`
 Check every mate `project.md` declares, pin by pin, through its cable, in every configuration.
