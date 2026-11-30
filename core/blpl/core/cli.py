@@ -74,6 +74,28 @@ def _project_dir(args: argparse.Namespace) -> Path:
     return p
 
 
+def _writable(proj: Path) -> int:
+    """Refuse to start work on a project this process cannot write its results
+    into; 0 when it can, after taking over what it could (see ``writable``).
+
+    Asked before the first stage and before a route, not found out by the
+    stage that writes: pet-collar routed for eighteen minutes and then could
+    not write the report saying so.
+    """
+    from . import writable
+
+    report = writable.ensure(proj)
+    for line in writable.describe(proj, report):
+        # Headlines are flush left; what they list is indented under them.
+        head = "     " if line.startswith("  ") else ("note: " if report.ok else "error: ")
+        print(f"{head}{line}", file=sys.stderr)
+    if not report.ok:
+        print("error: nothing was run; a stage would have failed at the first of these it had to write",
+              file=sys.stderr)
+        return 2
+    return 0
+
+
 def _board(args: argparse.Namespace, proj: Path) -> str | None:
     """Which board this invocation is about, or None for a single-board project.
 
@@ -784,6 +806,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if start > end:
         print(f"error: --from {args.start_stage} is after --to {args.end_stage}", file=sys.stderr)
         return 2
+    rc = _writable(_project_dir(args))
+    if rc:
+        return rc
 
     # `--board all` on a multi-board project: every board in manifest order,
     # then the cross-board check, because a project is only built when the
@@ -1268,6 +1293,9 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     from . import autoroute
 
     proj = _project_dir(args)
+    rc = _writable(proj)
+    if rc:
+        return rc
     pipeline_dir = project_manifest.pipeline_dir(proj)
     board = _board(args, proj)
     pcb = _newest_emitted(pipeline_dir, ".kicad_pcb", board)
