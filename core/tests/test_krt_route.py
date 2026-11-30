@@ -27,6 +27,14 @@ PRO = {"net_settings": {
 BOARD = '(kicad_pcb (net 0 "") (net 1 "GND") (net 2 "VBAT") (net 3 "RF_ANT") (net 4 "SPI_SCK"))'
 
 
+@pytest.fixture(autouse=True)
+def one_attempt_at_a_time(monkeypatch):
+    """The stubs below answer by the order they are called in, which only
+    means something when attempts come one after another. The tests of
+    attempts side by side set their own count."""
+    monkeypatch.setenv(krt_route.JOBS_ENV, "1")
+
+
 @pytest.fixture
 def board(tmp_path):
     pcb = tmp_path / "b.kicad_pcb"
@@ -2098,3 +2106,124 @@ def test_a_narrow_unprotected_route_loses_to_a_correct_one_with_more_open(board,
     assert once.protects == [True, False]
     assert r.extra["kept_attempt"] == 0 and r.unrouted == 1 and board.read_text() == right
     assert r.extra["attempts"][1]["layer_violations"] == ["RF_ANT"]
+
+
+def _together(monkeypatch, board, outcome, jobs=4):
+    """_route_once stubbed for attempts side by side: ``outcome(n, stop)`` is
+    the open count attempt n leaves, n being its ``search["max_ripup"]`` since the
+    order of calls means nothing here, and ``stop`` its cancel event."""
+    monkeypatch.setenv(krt_route.JOBS_ENV, str(jobs))
+    original = board.read_text()
+    seen = {}
+
+    def once(pcb, *, work_dir, timeout, class_layers, search, fanout=None, protect=True):
+        n = search.get("max_ripup", 0)
+        seen[n] = {"dir": pcb.parent, "name": pcb.name, "unrouted_board": pcb.read_text() == original,
+                   "pro": pcb.with_suffix(".kicad_pro").is_file(), "work": work_dir,
+                   "given_untouched": board.read_text() == original}
+        opens = outcome(n, getattr(krt_route._ATTEMPT, "cancel", None))
+        pcb.write_text(f"routed by attempt {n}")
+        return autoroute.RouteResult(True, "", pcb=str(pcb), unrouted=opens, extra={"router": "kicad-routing-tools"})
+
+    monkeypatch.setattr(krt_route, "_route_once", once)
+    return seen
+
+
+def test_attempts_side_by_side_keep_the_board_one_after_another_would(board, tmp_path, monkeypatch):
+    """pet-collar's eight attempts took sixteen minutes in turn and never
+    depended on each other. Same ranking, same board: fewest open, the
+    earliest on a tie."""
+    seen = _together(monkeypatch, board, lambda n, stop: [3, 1, 2, 1][n])
+    work = tmp_path / "w"
+    r = krt_route.route(board, work_dir=work, retry=[{"max_ripup": 1}, {"max_ripup": 2}, {"max_ripup": 3}])
+    assert r.ok and r.unrouted == 1 and r.extra["kept_attempt"] == 1 and r.extra["attempt_jobs"] == 4
+    assert board.read_text() == "routed by attempt 1"
+    assert [(a["search"], a["unrouted"]) for a in r.extra["attempts"]] == [
+        ({}, 3), ({"max_ripup": 1}, 1), ({"max_ripup": 2}, 2), ({"max_ripup": 3}, 1)]
+    # Each on its own copy of the unrouted board, under the board's own name
+    # with its project file beside it, and none on the board that was given.
+    assert len({a["dir"] for a in seen.values()}) == 4 and board.parent not in {a["dir"] for a in seen.values()}
+    assert all(a["name"] == board.name and a["unrouted_board"] and a["pro"] and a["given_untouched"]
+               and a["work"] == a["dir"] for a in seen.values())
+    # The report names the board that was routed, not an attempt's copy:
+    # Stage 8 compares it with the compile it reviews.
+    assert r.pcb == str(board)
+    # The copies are gone; each new best is kept as it is in turn.
+    assert sorted(p.name for p in work.iterdir()) == [
+        "b.attempt0.kicad_pcb", "b.attempt1.kicad_pcb", "b.unrouted.kicad_pcb"]
+
+
+def test_a_clean_attempt_stops_the_later_ones_and_waits_for_the_earlier(board, tmp_path, monkeypatch):
+    stopped = []
+
+    def outcome(n, stop):
+        if n == 0:
+            return 2
+        if n == 1:
+            return 0
+        # Attempts 2 and 3 route until they are told to stop.
+        stopped.append((n, stop.wait(20)))
+        return 0
+
+    _together(monkeypatch, board, outcome)
+    r = krt_route.route(board, work_dir=tmp_path / "w", retry=[{"max_ripup": 1}, {"max_ripup": 2}, {"max_ripup": 3}])
+    assert sorted(stopped) == [(2, True), (3, True)]
+    # Attempt 0 was still wanted: clean, it would have been the one kept.
+    assert [a["unrouted"] for a in r.extra["attempts"]] == [2, 0]
+    assert r.extra["kept_attempt"] == 1 and board.read_text() == "routed by attempt 1"
+
+
+def test_an_earlier_clean_attempt_wins_over_a_later_one_that_finished_first(board, tmp_path, monkeypatch):
+    import threading
+
+    later_done = threading.Event()
+
+    def outcome(n, stop):
+        if n == 0:
+            later_done.wait(20)  # the slow one
+        else:
+            later_done.set()
+        return 0
+
+    _together(monkeypatch, board, outcome)
+    r = krt_route.route(board, work_dir=tmp_path / "w", retry=[{"max_ripup": 1}])
+    assert r.extra["kept_attempt"] == 0 and board.read_text() == "routed by attempt 0"
+    assert len(r.extra["attempts"]) == 1
+
+
+def test_one_job_routes_in_turn_on_the_board_itself(board, tmp_path, monkeypatch):
+    seen = _together(monkeypatch, board, lambda n, stop: [1, 2][n], jobs=1)
+    r = krt_route.route(board, work_dir=tmp_path / "w", retry=[{"max_ripup": 1}])
+    assert {a["dir"] for a in seen.values()} == {board.parent} and "attempt_jobs" not in r.extra
+
+
+@pytest.mark.parametrize("value, cpus, attempts, jobs", [
+    ("", 16, 8, 8), ("", 2, 8, 2), ("3", 16, 8, 3), ("64", 16, 8, 8), ("1", 16, 8, 1),
+    ("0", 4, 8, 4), ("-2", 4, 8, 4), ("many", 4, 8, 4), ("", None, 8, 1)])
+def test_the_job_count_is_the_setting_or_the_cpus_and_never_more_than_the_attempts(monkeypatch, value, cpus, attempts, jobs):
+    monkeypatch.setenv(krt_route.JOBS_ENV, value)
+    monkeypatch.setattr(krt_route.os, "process_cpu_count", lambda: cpus)
+    assert krt_route._jobs(attempts) == jobs
+
+
+def test_a_stopped_attempts_router_is_killed_not_waited_for():
+    import threading
+    import time
+
+    stop = threading.Event()
+    krt_route._ATTEMPT.cancel = stop
+    try:
+        threading.Timer(0.3, stop.set).start()
+        began = time.monotonic()
+        proc = krt_route._run([sys.executable, "-c", "import time; time.sleep(60)"], 600)
+        assert proc.returncode == 1 and proc.stderr == krt_route.CANCELLED and time.monotonic() - began < 10
+        # Already stopped: the next step does not start at all.
+        assert krt_route._run([sys.executable, "-c", "raise SystemExit(0)"], 600).stderr == krt_route.CANCELLED
+        # Not stopped, it is the same call as ever: output, exit code, and the timeout.
+        stop.clear()
+        ran = krt_route._run([sys.executable, "-c", "import sys; print('out'); sys.exit(3)"], 600)
+        assert (ran.returncode, ran.stdout.strip()) == (3, "out")
+        late = krt_route._run([sys.executable, "-c", "import time; time.sleep(60)"], 1)
+        assert late.returncode == 1 and "timed out" in late.stderr
+    finally:
+        krt_route._ATTEMPT.cancel = None

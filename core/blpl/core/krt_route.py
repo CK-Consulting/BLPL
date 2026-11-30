@@ -36,6 +36,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HOME_ENV = "KRT_HOME"
@@ -678,11 +681,56 @@ def _plan(pcb: Path, pro: Path, planes: dict[str, list[str]],
     return steps
 
 
-def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+#: How many routing attempts run at once. Unset, as many as the process has
+#: CPUs for; 1 routes them one after another, as before.
+JOBS_ENV = "BLPL_ROUTE_JOBS"
+
+#: Set on an attempt's thread while attempts run side by side: the event that
+#: says an earlier attempt already won, so this one's router can stop.
+_ATTEMPT = threading.local()
+CANCELLED = "cancelled: an earlier attempt already routed the board clean"
+
+
+def _jobs(attempts: int) -> int:
+    """Attempts to run at once: BLPL_ROUTE_JOBS, or the CPUs this process may
+    use (a container's limit counts, not the host's cores), never more than
+    there are attempts. Anything that is not a positive number means unset."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
+        wanted = int(os.environ.get(JOBS_ENV, "").strip() or 0)
+    except ValueError:
+        wanted = 0
+    return max(1, min(attempts, wanted if wanted > 0 else (os.process_cpu_count() or 1)))
+
+
+def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+    cancel = getattr(_ATTEMPT, "cancel", None)
+    if cancel is None:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return subprocess.CompletedProcess(cmd, 1, "", str(exc))
+    # One of several attempts: the same call, but it gives up when told an
+    # earlier attempt has won. Minutes of search for a board nobody will keep
+    # are the cost of running them side by side, and this is what bounds it.
+    if cancel.is_set():
+        return subprocess.CompletedProcess(cmd, 1, "", CANCELLED)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except OSError as exc:
         return subprocess.CompletedProcess(cmd, 1, "", str(exc))
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            out, err = proc.communicate(timeout=0.5)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            late = time.monotonic() > deadline
+            if not late and not cancel.is_set():
+                continue
+            proc.kill()
+            proc.communicate()
+            return subprocess.CompletedProcess(
+                cmd, 1, "", f"timed out after {timeout} seconds" if late else CANCELLED)
 
 
 def _resave(python: str, pcb: Path) -> subprocess.CompletedProcess:
@@ -1534,6 +1582,10 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     Every attempt is in ``extra["attempts"]``, so the report says which
     settings the kept board came from and what the others left.
 
+    The attempts run side by side (``_route_together``), ``BLPL_ROUTE_JOBS``
+    of them at once or one per CPU, and are ranked in their own order
+    whichever finished first, so the board kept does not depend on the count.
+
     ``class_layers`` is checked on the result, not only handed to the router
     as a flag: an attempt that leaves a restricted net off its layers ranks
     below every attempt that does not, and when every attempt did, the kept
@@ -1573,23 +1625,40 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     # routed over, a retry would be finishing someone else's board.
     start = work / f"{pcb.stem}.unrouted.kicad_pcb"
     shutil.copyfile(pcb, start)
-    attempts: list[dict] = []
-    best = None
-    result = None
-    for i, (extra, protect) in enumerate(runs):
-        settings = {**(search or {}), **extra}
-        if i:
-            shutil.copyfile(start, pcb)
-        result = _route_once(pcb, work_dir=work, timeout=timeout, class_layers=class_layers,
-                             search=settings, fanout=fanout, protect=protect)
-        if not result.attempted:
-            return result  # not installed: no setting changes that
+
+    def attempt(i: int, board: Path):
+        """Attempt ``i`` routed on ``board``: its result and its strays."""
+        extra, protect = runs[i]
+        result = _route_once(board, work_dir=board.parent if board != pcb else work, timeout=timeout,
+                             class_layers=class_layers, search={**(search or {}), **extra},
+                             fanout=fanout, protect=protect)
         # Measured on the board this attempt left, before anything ranks it:
         # an attempt with a restricted net off its layers loses to every
         # attempt without, however many fewer connections it left open.
         # ear-tag-bm20 kept the attempt that left 9 open over the one that
         # left 10, and the 9 was the one with RF_LRHF on B.Cu.
-        strays = layer_violations(pcb, class_layers) if result.ok else []
+        strays = layer_violations(board, class_layers) if result.ok else []
+        return result, strays
+
+    jobs = _jobs(len(runs))
+    routed = _route_together(pcb, start, work, attempt, len(runs), jobs) if jobs > 1 else None
+    attempts: list[dict] = []
+    best = None
+    result = None
+    for i, (extra, protect) in enumerate(runs):
+        settings = {**(search or {}), **extra}
+        if routed is None:
+            if i:
+                shutil.copyfile(start, pcb)
+            board = pcb
+            result, strays = attempt(i, board)
+        elif routed[i] is None:
+            continue  # stopped: an earlier attempt was clean, and the loop ends there
+        else:
+            board, result, strays = routed[i]
+        if not result.attempted:
+            _clear_attempts(work, routed)
+            return result  # not installed: no setting changes that
         attempts.append({"search": settings, "ok": result.ok, "unrouted": result.unrouted,
                          **({"protected": protect} if len(protects) > 1 else {}),
                          **({"layer_violations": [e["net"] for e in strays]} if strays else {}),
@@ -1597,10 +1666,11 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         rank = (bool(strays), result.unrouted or 0)
         if result.ok and (best is None or rank < best[3]):
             kept = work / f"{pcb.stem}.attempt{i}.kicad_pcb"
-            shutil.copyfile(pcb, kept)
+            shutil.copyfile(board, kept)
             best = (kept, result, i, rank)
         if result.ok and not result.unrouted and not strays:
             break
+    _clear_attempts(work, routed)
     if best is None:
         # Nothing routed at all: the last failure, with every attempt's reason.
         result.extra["attempts"] = attempts
@@ -1609,7 +1679,87 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     shutil.copyfile(kept, pcb)
     result.extra["attempts"] = attempts
     result.extra["kept_attempt"] = i
+    if routed is not None:
+        result.extra["attempt_jobs"] = jobs
     return _enforce_layers(pcb, result, class_layers, work)
+
+
+def _attempt_dir(work: Path, i: int) -> Path:
+    return work / f"attempt{i}"
+
+
+def _route_together(pcb: Path, start: Path, work: Path, attempt, count: int, jobs: int) -> list:
+    """Every attempt routed ``jobs`` at a time; ``(board, result, strays)`` per
+    attempt, or None for one stopped because an earlier one was clean.
+
+    The attempts never depended on each other -- each starts from the unrouted
+    board -- so what one after another took sixteen minutes on pet-collar's
+    eight is the slowest attempt's two. Each gets a directory of its own
+    holding the board and its project file under their own names: every step
+    rewrites both in place, and the files BLPL keeps beside them (the saved
+    project file, the pre-fan-out board) are named after the board. The board
+    the caller gave is not touched here at all; the caller ranks the results
+    in attempt order, exactly as it does when they come one at a time, so the
+    board kept is the same board. The router is deterministic: pet-collar's
+    first attempt came out segment for segment the same alone and beside seven
+    others.
+
+    One clean attempt stops every later one, since none of them can be kept
+    over it. Earlier ones run on: one of those being clean too would win.
+    """
+    pro = pcb.with_suffix(".kicad_pro")
+    stops = [threading.Event() for _ in range(count)]
+    out: list = [None] * count
+
+    def one(i: int):
+        board = _attempt_dir(work, i) / pcb.name
+        if board.parent.exists():
+            shutil.rmtree(board.parent)  # a killed run's leftovers are not this attempt's
+        board.parent.mkdir(parents=True)
+        shutil.copyfile(start, board)
+        if pro.is_file():
+            shutil.copyfile(pro, board.with_suffix(".kicad_pro"))
+        _ATTEMPT.cancel = stops[i]
+        try:
+            result, strays = attempt(i, board)
+        finally:
+            _ATTEMPT.cancel = None
+        # The report names the board that was routed, and Stage 8 compares
+        # that name with the compile it is reviewing.
+        result.pcb = str(pcb)
+        return board, result, strays
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(one, i): i for i in range(count)}
+        try:
+            for done in as_completed(futures):
+                i = futures[done]
+                if done.cancelled():
+                    continue
+                board, result, strays = done.result()
+                if stops[i].is_set():
+                    continue  # stopped part-way: its failure is not a finding
+                out[i] = (board, result, strays)
+                if result.ok and not result.unrouted and not strays:
+                    for j in range(i + 1, count):
+                        stops[j].set()
+                    for future, j in futures.items():
+                        if j > i:
+                            future.cancel()
+        except BaseException:
+            # Nothing is left routing behind an error.
+            for stop in stops:
+                stop.set()
+            for future in futures:
+                future.cancel()
+            raise
+    return out
+
+
+def _clear_attempts(work: Path, routed: list | None) -> None:
+    """The per-attempt directories, once the boards worth keeping are copied out."""
+    for i in range(len(routed or [])):
+        shutil.rmtree(_attempt_dir(work, i), ignore_errors=True)
 
 
 #: KRT's own record of nets its rip machinery must leave alone, in the
