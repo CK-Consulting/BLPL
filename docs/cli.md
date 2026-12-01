@@ -267,7 +267,7 @@ blpl run --project-dir <proj> [--board <b> | --board all]
 ## Flag conventions
 
 - `--project-dir` is required on every subcommand. Points at the user's project folder (where `*.md` sit and `.pipeline/` gets written).
-- LLM flags are consistent: `--llm-provider`, `--llm-model`. Fall back to `BLPL_LLM_PROVIDER`/`BLPL_LLM_MODEL` env vars, then provider defaults.
+- LLM flags are consistent: `--llm-provider`, `--llm-model`. Fall back to `HDM_LLM_PROVIDER`/`HDM_LLM_MODEL` env vars, then provider defaults.
 - Library roots default to the bundled git submodules (`kicad-symbols/`, `kicad-footprints/`). Override per-command when pointing at external libraries.
 
 ## Exit codes

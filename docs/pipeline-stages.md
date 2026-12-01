@@ -340,7 +340,7 @@ Three things Stage 5 adds that no BOM row asked for:
       U7:  {side: bottom}
   ```
 
-  Those five keys — `x`, `y`, `rot`, `side`, `near` — are the whole vocabulary,
+  Those six keys — `x`, `y`, `rot`, `side`, `near`, `edge` — are the whole vocabulary,
   and the schema rejects anything else rather than ignoring it. A hint is a
   constraint: `x`/`y` are honoured before anything else is placed, and `near`
   outranks both the netlist and the naming convention.

@@ -127,8 +127,8 @@ blpl stage1 --project-dir <proj> --llm-provider anthropic --llm-model claude-opu
 Or via env:
 
 ```bash
-export BLPL_LLM_PROVIDER=anthropic
-export BLPL_LLM_MODEL=claude-opus-5
+export HDM_LLM_PROVIDER=anthropic
+export HDM_LLM_MODEL=claude-opus-5
 ```
 
 The table above is for the **CLI**, which is single-user and reads its keys from

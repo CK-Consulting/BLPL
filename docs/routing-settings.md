@@ -4,6 +4,7 @@ Everything that changes how Stage 6a routes a board, in one place: what each
 setting is, where it is set, its default, and when to reach for it. The
 [user guide](user-guide.md#projectyaml-everything-that-is-not-markdown) has the short table; this is the
 reference behind it, and the source for the help text of a settings panel.
+The other stages' settings are in [pipeline-settings.md](pipeline-settings.md).
 
 The settings are in five places:
 
