@@ -47,6 +47,15 @@ const SCHEMA = {
         fanout: { type: "array", items: { type: "object", properties: { ref: { type: "string" } } } },
       },
     },
+    cutouts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          points: { type: "array", items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } } },
+        },
+      },
+    },
     marking: { type: "object", properties: { at: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } } } },
     keepout: { type: "object", properties: { forbid: { type: "array", items: { enum: ["tracks", "vias", "pads"] } } } },
   },
@@ -214,6 +223,41 @@ describe("a form for every setting, from the schema", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "keepout.forbid" })).getByLabelText("tracks"));
     // In the schema's order, whatever order they were ticked in.
     expect(seen.v.keepout).toEqual({ forbid: ["tracks", "vias"] });
+  });
+
+  it("lets a pair be unset, which emptying its boxes cannot do", () => {
+    // An emptied box is 0 while the other holds a number, so a shape's origin
+    // could never be removed, and a polygon is refused while it has one.
+    const seen = mount({ marking: { at: [44, 46] } });
+    open("marking");
+    fireEvent.change(screen.getByLabelText("marking.at first value"), { target: { value: "" } });
+    expect(seen.v).toEqual({ marking: { at: [0, 46] } });
+    fireEvent.click(screen.getByRole("button", { name: "Unset marking.at" }));
+    expect(seen.v).toEqual({});
+  });
+
+  it("shows an entry's own points after the entry before it is removed", () => {
+    // Entries are keyed by position: the second shape's control is the first
+    // one's, reused. Left showing the old text, the next keystroke wrote the
+    // removed shape's points over the one that remained.
+    const seen = mount({ cutouts: [{ points: [[0, 0], [1, 0], [1, 1]] }, { points: [[5, 5], [6, 5], [6, 6]] }] });
+    open("cutouts", "Entry 1", "Entry 2");
+    expect((screen.getByLabelText("cutouts.0.points") as HTMLTextAreaElement).value).toBe("0, 0\n1, 0\n1, 1");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Entry 1" }));
+    const left = screen.getByLabelText("cutouts.0.points") as HTMLTextAreaElement;
+    expect(left.value).toBe("5, 5\n6, 5\n6, 6");
+    fireEvent.change(left, { target: { value: left.value + "\n5, 6" } });
+    expect(seen.v).toEqual({ cutouts: [{ points: [[5, 5], [6, 5], [6, 6], [5, 6]] }] });
+  });
+
+  it("keeps half-typed points on screen while they do not parse", () => {
+    const seen = mount({ cutouts: [{ points: [[0, 0], [1, 0], [1, 1]] }] });
+    open("cutouts", "Entry 1");
+    const box = screen.getByLabelText("cutouts.0.points") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "0, 0\n1, 0\n1," } });
+    expect(box.value).toBe("0, 0\n1, 0\n1,");
+    expect(screen.getByRole("alert").textContent).toContain("Line 3");
+    expect(seen.v).toEqual({ cutouts: [{ points: [[0, 0], [1, 0], [1, 1]] }] });
   });
 
   it("finds a setting by what it does, and opens the way to it", () => {

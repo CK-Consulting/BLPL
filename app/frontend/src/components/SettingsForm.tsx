@@ -350,6 +350,14 @@ function PairControl({ value, onChange, path }: FieldProps) {
           onChange={(e) => set(i as 0 | 1, e.target.value)}
         />
       ))}
+      {/* An emptied box reads as 0 while the other holds a number, so the
+          pair could never be emptied box by box: a shape kept its origin for
+          good, and a polygon is refused while it has one (Codex, PR #119). */}
+      {Array.isArray(value) && (
+        <button type="button" className="sf-mini" onClick={() => onChange(undefined)} aria-label={`Unset ${path}`}>
+          Not set
+        </button>
+      )}
     </span>
   );
 }
@@ -360,6 +368,16 @@ function PointsControl({ value, onChange, path }: FieldProps) {
     Array.isArray(v) ? v.map((p) => (Array.isArray(p) ? p.join(", ") : "")).join("\n") : "";
   const [text, setText] = useState(() => asText(value));
   const [bad, setBad] = useState<string | null>(null);
+  // The value this text stands for. List entries are keyed by position, so
+  // after a reorder or a removal this control is handed another entry's
+  // value: left showing the old text, the next keystroke wrote the old
+  // shape's points over the new one (Codex, PR #119).
+  const [mine, setMine] = useState(value);
+  if (!same(value, mine)) {
+    setMine(value);
+    setText(asText(value));
+    setBad(null);
+  }
   return (
     <>
       <textarea
@@ -371,13 +389,18 @@ function PointsControl({ value, onChange, path }: FieldProps) {
           setText(e.target.value);
           const parsed = parsePoints(e.target.value);
           setBad(parsed.error);
-          if (!parsed.error) onChange(parsed.points);
+          if (!parsed.error) {
+            setMine(parsed.points);
+            onChange(parsed.points);
+          }
         }}
       />
       {bad && <p className="sf-error" role="alert">{bad}</p>}
     </>
   );
 }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function parsePoints(text: string): { points: number[][] | undefined; error: string | null } {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -421,6 +444,13 @@ function MultiControl({ schema, value, onChange, path, ctx }: FieldProps) {
 function JsonControl({ value, onChange, path }: FieldProps) {
   const [text, setText] = useState(() => (isSet(value) ? JSON.stringify(value) : ""));
   const [bad, setBad] = useState(false);
+  // As in PointsControl: the text follows a value that changed under it.
+  const [mine, setMine] = useState(value);
+  if (!same(value, mine)) {
+    setMine(value);
+    setText(isSet(value) ? JSON.stringify(value) : "");
+    setBad(false);
+  }
   return (
     <>
       <input
@@ -431,11 +461,14 @@ function JsonControl({ value, onChange, path }: FieldProps) {
           setText(e.target.value);
           if (e.target.value.trim() === "") {
             setBad(false);
+            setMine(undefined);
             onChange(undefined);
             return;
           }
           try {
-            onChange(JSON.parse(e.target.value));
+            const parsed = JSON.parse(e.target.value);
+            setMine(parsed);
+            onChange(parsed);
             setBad(false);
           } catch {
             setBad(true);
