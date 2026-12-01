@@ -68,8 +68,103 @@ def errors(config: dict) -> list[str]:
     return []
 
 
-def render(config: dict) -> str:
+def render(config: dict, onto: str | None = None) -> str:
+    """``config`` as the text of a project.yaml.
+
+    ``onto`` is the file's text as it is now. Given it, the result is that
+    text with the values changed: its comments, its key order and its flow
+    style stay. A project.yaml is hand-written as often as not, and its
+    comments are where the reasons live (why this clearance, which run a
+    retry was added for). Dumped afresh from the parsed values, as every save
+    was, one edit in the panel deleted all of them.
+
+    Whatever the route, the text returned parses to exactly ``config``: a
+    result that does not is thrown away for the plain dump, since what was
+    validated is what must be written.
+    """
+    if onto is not None:
+        try:
+            if yaml.safe_load(onto) == config:
+                return onto  # nothing changed: not a byte of the file does
+        except yaml.YAMLError:
+            pass
+        kept = _render_onto(onto, config)
+        if kept is not None:
+            return kept
     return HEADER + yaml.safe_dump(config, sort_keys=False)
+
+
+def _render_onto(text: str, config: dict) -> str | None:
+    """``text`` with its values made ``config``'s, or None when that cannot
+    be done faithfully (not a mapping, or the result reads back differently)."""
+    import difflib
+    import io
+
+    from ruamel.yaml import YAML
+    from ruamel.yaml.comments import CommentedMap
+    from ruamel.yaml.error import YAMLError
+
+    def attempt(offset: int) -> str | None:
+        rt = YAML()
+        rt.preserve_quotes = True
+        rt.width = 4096  # never re-wrap a long line: that is a diff nobody asked for
+        rt.indent(mapping=2, sequence=2 + offset, offset=offset)
+        try:
+            doc = rt.load(text)
+        except YAMLError:
+            return None
+        if not isinstance(doc, CommentedMap):
+            return None
+        _sync(doc, config)
+        out = io.StringIO()
+        rt.dump(doc, out)
+        result = out.getvalue()
+        try:
+            return result if yaml.safe_load(result) == config else None
+        except yaml.YAMLError:
+            return None
+
+    # A list's dashes sit under their key or two columns in, and the writer
+    # has one setting for the whole file. Both are tried and the one that
+    # moves fewer lines is kept: on a file that mixes the two, as hand-written
+    # ones do, the wrong choice re-indented 250 lines to change one value.
+    before = text.splitlines()
+    best: tuple[int, str] | None = None
+    for offset in (2, 0):
+        result = attempt(offset)
+        if result is None:
+            continue
+        moved = sum(1 for line in difflib.ndiff(before, result.splitlines()) if line[:1] in "+-")
+        if best is None or moved < best[0]:
+            best = (moved, result)
+    return best[1] if best else None
+
+
+def _sync(old, new):
+    """Make the round-trip node ``old`` equal ``new``, touching only what
+    differs: an untouched key keeps its comment and its spelling."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in [k for k in old if k not in new]:
+            del old[key]
+        for key, value in new.items():
+            if key in old and _same_kind(old[key], value):
+                _sync(old[key], value)
+            elif key not in old or old[key] != value:
+                old[key] = copy.deepcopy(value)
+    elif isinstance(old, list) and isinstance(new, list):
+        # Entry by entry over the common length, so a list that gained or
+        # lost its last entry keeps the comments on the rest.
+        for i in range(min(len(old), len(new))):
+            if _same_kind(old[i], new[i]):
+                _sync(old[i], new[i])
+            elif old[i] != new[i]:
+                old[i] = copy.deepcopy(new[i])
+        del old[len(new):]
+        old.extend(copy.deepcopy(v) for v in new[len(old):])
+
+
+def _same_kind(a, b) -> bool:
+    return (isinstance(a, dict) and isinstance(b, dict)) or (isinstance(a, list) and isinstance(b, list))
 
 
 def outline_size(outline: dict) -> tuple[float, float]:

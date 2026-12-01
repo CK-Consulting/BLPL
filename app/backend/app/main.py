@@ -58,6 +58,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -97,6 +98,7 @@ from . import (
     openstate,
     projectacl,
     projectkey,
+    run_options,
     profile as profile_mod,
     providers as provider_catalog,
     runqueue,
@@ -3901,11 +3903,15 @@ def get_board_config(
             # exists precisely so a broken file can be repaired through a form.
             return {"board": board, "exists": True, "valid": False,
                     "errors": [f"not valid YAML: {exc}"], "config": {},
-                    "schema": _project_config_schema()}
+                    "schema": _project_config_schema(),
+                    "help": hdm_schema.settings_help("project_config")}
         errors = board_config.errors(raw)
         valid = not errors
     return {"board": board, "exists": path.is_file(), "valid": valid,
-            "errors": errors, "config": raw, "schema": _project_config_schema()}
+            "errors": errors, "config": raw, "schema": _project_config_schema(),
+            # Each setting's name, help and hint, by path: what a form built
+            # from the schema shows beside the field.
+            "help": hdm_schema.settings_help("project_config")}
 
 
 @app.put("/api/projects/{project_id}/boards/{board}/config")
@@ -3940,7 +3946,9 @@ def put_board_config(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(board_config.render(body.config), encoding="utf-8")
+    # Onto the file as it stands, so its comments survive the save.
+    current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    tmp.write_text(board_config.render(body.config, onto=current), encoding="utf-8")
     os.replace(tmp, path)
     workspaces.touch(project_id, user.id)
     return {"ok": True, "board": board}
@@ -7916,12 +7924,19 @@ _PIPELINE_STAGES = [
 ]
 
 
+@app.get("/api/pipeline/options")
+def pipeline_options(user: User = Depends(require_onboarded)) -> list[dict]:
+    """The switches a pipeline run accepts, with the words shown beside each."""
+    return [o.public() for o in run_options.OPTIONS]
+
+
 @app.post("/api/projects/{project_id}/pipeline")
 async def run_pipeline(
     project_id: str,
     from_stage: str = "stage0",
     to_stage: str = "stage8",
     board: str | None = None,
+    option: list[str] = Query(default=[]),
     user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope),
     master_key: bytes = Depends(require_master_key),
@@ -7938,6 +7953,13 @@ async def run_pipeline(
         raise HTTPException(status_code=400, detail="from/to must be stage0…stage8")
     if _PIPELINE_STAGES.index(from_stage) > _PIPELINE_STAGES.index(to_stage):
         raise HTTPException(status_code=400, detail="from stage is after to stage")
+    # Checked before anything is looked up or started: a run with a switch
+    # that was not understood must not start as the default run instead.
+    try:
+        flags = run_options.args_for(option, _PIPELINE_STAGES[
+            _PIPELINE_STAGES.index(from_stage):_PIPELINE_STAGES.index(to_stage) + 1])
+    except run_options.BadOptions as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
     # Every stage in the range resolves a board, so the range needs one too.
     # Without it "run the pipeline" is the one control on a multi-board project
@@ -7986,6 +8008,7 @@ async def run_pipeline(
         "--project-dir", str(proj),
         "--from", from_stage, "--to", to_stage,
         "--continue-on-error",
+        *flags,
     ]
     if resolved is not None:
         cmd += ["--board", resolved]

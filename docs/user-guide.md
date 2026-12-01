@@ -230,6 +230,8 @@ Open the **Preflight** tab. It reads your markdown and reports what the pipeline
 
 Open **Project settings** (the wrench next to the project name) > **Board**. Set the outline, stackup and net classes, and press **Save board config**. This writes `project.yaml`. The page predicts which `ZC-*` impedance findings Stage 8 will report, before you run anything.
 
+The panel has two views of the same file. **Common** has the outline, stackup, net classes, impedance and fabrication. **All settings** has a field for every key `project.yaml` can hold: copper planes, via sizes, placement hints, test points, assembly, silkscreen, routing and accepted findings. Each field shows the setting's name, the key as it is written in the file, what it does, a hint on when to change it, and its unit and default. Use **Find a setting** to search by name or by what a setting does. A field left empty is not written, so the pipeline uses its default. Both views are saved by the one **Save board config** button, and saving keeps the comments in the file.
+
 ### 6. Run the pipeline
 
 In the left rail open **Pipeline**, choose **Pipeline**, from `stage0` to `stage8`, and press **Run pipeline**. Watch the progress bar and log. Then open **Board** to see the result and **Reports** to read the review.
@@ -311,7 +313,7 @@ PDFs are inspected before the browser will open them. A file that fails inspecti
 Three modes:
 
 - **Single stage**: pick one of `doctor`, `init`, `stage0-det` ... `stage8`, `stage6a`, and press **Run**.
-- **Pipeline**: pick **from** and **to**, and on a multi-board project the scope (one board, or all boards then the cross-board check). Press **Run pipeline**.
+- **Pipeline**: pick **from** and **to**, and on a multi-board project the scope (one board, or all boards then the cross-board check). Press **Run pipeline**. **Options for this run** lists what the run can do differently, each with what it does and a hint: use a model's reading of the design in Stage 0, re-resolve every part, generate placeholder symbols, skip routing, skip the EMC checks, skip the simulations, skip or force the distributor audit. Only options for stages in the chosen range are shown. They apply to that run only.
 - **Review panel**: run every reviewer routed to `review_panel` over the current board.
 
 While a run is going you see the current stage, what it does (tick **Explain the active stage** for more), a progress bar, and each stage as waiting, running, done, skipped, or with errors. **Stop** stops it. Runs are durable: closing the tab does not stop a run, and you can come back to it from Runs on any machine. Only one run per project at a time.

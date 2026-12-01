@@ -12,6 +12,13 @@ describe("expandRange", () => {
     expect(expandRange("stage6a", "stage6a")).toEqual(["stage6a"]);
   });
 
+  it("announces the model's parse and the comparison when a run asks for them", () => {
+    expect(expandRange("stage0", "stage1", "llm")).toEqual(["stage0-det", "stage0-llm", "stage1"]);
+    expect(expandRange("stage0", "stage0", "both")).toEqual(["stage0-det", "stage0-llm", "stage0-compare"]);
+    // The mode changes nothing about a range that starts after Stage 0.
+    expect(expandRange("stage4", "stage5", "llm")).toEqual(["stage4", "stage5"]);
+  });
+
   it("describes stage6a like every other stage", () => {
     expect(stageSummary("stage6a")).toMatch(/route/i);
   });

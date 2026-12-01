@@ -47,3 +47,7 @@ pyjwt[crypto]==2.15.0
 # PRF extension — PRF is a client extension whose output never reaches a server
 # in verifiable form — so app/passkeys.py adds that block to the options itself.
 webauthn==3.0.0
+
+# Round-trip YAML, for board_config.render: a save from the board panel keeps
+# project.yaml's comments, key order and flow style. PyYAML drops all three.
+ruamel.yaml==0.18.17

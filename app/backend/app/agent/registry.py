@@ -492,7 +492,7 @@ async def _propose_board_shape(ctx: ToolContext, args: dict) -> str:
             "Stage 5 would refuse the result, so nothing was proposed:\n  "
             + "\n  ".join(errors[:8])
         )
-    new_content = board_config.render(new)
+    new_content = board_config.render(new, onto=current)
     if sha_of(new_content) == sha_of(current):
         raise ToolDenied(f"{rel} already describes exactly this board")
 
@@ -565,7 +565,7 @@ async def _propose_controlled_impedance(ctx: ToolContext, args: dict) -> str:
             "Stage 5 would refuse the result, so nothing was proposed:\n  "
             + "\n  ".join(errors[:8])
         )
-    new_content = board_config.render(new)
+    new_content = board_config.render(new, onto=current)
     if sha_of(new_content) == sha_of(current):
         raise ToolDenied(f"{rel} already says exactly this")
 

@@ -14,20 +14,25 @@ app. A setting is one of four kinds:
 | env | An environment variable, set for the deployment. |
 | fixed | A value in the code. Not a setting today; listed because someone tuning a board would want to know it is there. |
 
-**In the app** says whether there is a form control. Every `project.yaml` key
-can also be edited as text in the workbench, and the Board panel keeps the
-keys it has no field for when it saves.
+**In the app** says whether the setting has a control of its own: a field in
+the Board panel's **Common** view, a switch in the run panel, or a settings
+tab.
 
-What the app can and cannot do today:
+Beyond those:
 
-- The Board panel (Project settings) has fields for the outline, cut-outs,
-  keep-outs, layer count, thickness, finish, net class width and clearance,
-  impedance, and everything under `fabrication`.
-- Running the pipeline from the app always runs
-  `blpl run --from X --to Y --continue-on-error`, with a board when one is
-  chosen. No other flag can be passed, so every CLI row below marked "no" is
-  out of reach from the app altogether.
-- The Board panel shows 4 layers and ENIG when a project sets neither. The
+- **Every `project.yaml` key has a field** in the Board panel's **All
+  settings** view (Project settings > Board), whatever its row says below.
+  That form is generated from the schema, with each setting's name, help and
+  hint from `core/schemas/project_config.help.v1.json`, so a key added to the
+  schema appears there without a field being written for it. Both views edit
+  one draft and are saved by one button, and saving keeps the file's comments.
+- **A pipeline run takes options**, ticked in the run panel under **Options
+  for this run**: `--stage0 llm` and `both`, `--full`, `--auto-fill-gaps`,
+  `--no-autoroute`, `--no-emc`, `--no-spice`, `--lifecycle` and
+  `--no-lifecycle`. They apply to that run only. The list is
+  `app/backend/app/run_options.py`.
+- Environment variables and fixed values have no control anywhere in the app.
+- The Common view shows 4 layers and ENIG when a project sets neither. The
   pipeline's own fallbacks are 2 layers and "not specified". The placeholders
   are not the real defaults.
 
@@ -35,7 +40,7 @@ What the app can and cannot do today:
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `run --stage0 det\|llm\|both` | CLI | `det` | Deterministic parse, LLM parse, or both with a comparison. | Partly: the LLM parse and the comparison can be run as single stages; a run always uses `det`. |
+| `run --stage0 det\|llm\|both` | CLI | `det` | Deterministic parse, LLM parse, or both with a comparison. | Yes, as run options. |
 | `--llm-provider`, `--llm-model`; `HDM_LLM_PROVIDER`, `HDM_LLM_MODEL` | CLI, env | `anthropic`, and a model per provider | Which model Stage 0's LLM parse and Stage 1 use. | Yes, as Task routing. |
 | `HDM_LLM_CHAIN`, `HDM_LLM_CHAINS` | env | unset | Providers to fall back through, in order. | Yes, as Task routing; the backend sets them. |
 | `OLLAMA_HOST` | env | unset | Where Ollama answers. | Yes, as an endpoint's address. |
@@ -46,7 +51,7 @@ What the app can and cannot do today:
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `--full` | CLI | off | Resolves every row again, discarding reuse and hand edits. | No |
+| `--full` | CLI | off | Resolves every row again, discarding reuse and hand edits. | Yes, as a run option |
 | `--source det\|llm` | CLI | `det` | Which Stage 0 artifact is read (also Stages 4 and 5). | No |
 | Parts per LLM call | fixed | 12 | | No |
 | Low-confidence threshold | fixed | 0.9 | Rows below it are listed after the stage. | No |
@@ -64,7 +69,7 @@ What the app can and cannot do today:
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `--auto-fill-gaps` | CLI | off | Generates a plain rectangular symbol for a gap whose pin count is known. | No. The stage's description mentions it; there is no switch. |
+| `--auto-fill-gaps` | CLI | off | Generates a plain rectangular symbol for a gap whose pin count is known. | Yes, as a run option |
 | `resolve-pin-map` | CLI | | Fills one row's pin map by hand, from a library symbol or a CSV. | No |
 
 ## Stage 4: net synthesis
@@ -140,8 +145,8 @@ See [routing-settings.md](routing-settings.md).
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `--no-emc`, `--no-spice` | CLI | both run | Skips the EMC pass or the simulations. | No |
-| `--lifecycle`, `--no-lifecycle` | CLI | runs when distributor credentials exist | The distributor lifecycle audit. | No |
+| `--no-emc`, `--no-spice` | CLI | both run | Skips the EMC pass or the simulations. | Yes, as run options |
+| `--lifecycle`, `--no-lifecycle` | CLI | runs when distributor credentials exist | The distributor lifecycle audit. | Yes, as run options |
 | `DIGIKEY_CLIENT_ID` and `_SECRET`, `MOUSER_SEARCH_API_KEY`, `ELEMENT14_API_KEY` | env | unset | Credentials for that audit. | No |
 | `BLPL_KICAD_HAPPY` | env | the repository's copy | Where the analysers are. | No |
 | `review.accept` | `project.yaml` | none | Accepts a review finding by rule. | No |
@@ -174,14 +179,11 @@ Paths, the sandbox, the proxy, storage, sign-in and mail have their own
 environment variables. They configure the installation, not the pipeline,
 and are left out here.
 
-## What the inventory shows
+## What is still out of reach
 
-- The Board panel covers the board's shape, its classes' widths and its
-  fabrication. The keys without a control are the ones a board is tuned
-  with: planes, via sizes, placement hints,
-  test points, the dielectric stack, and all of `routing`.
-- No pipeline flag can be set from the app. `--full`, `--auto-fill-gaps`,
-  `--no-spice` and the Stage 0 mode need a terminal.
-- `review.accept` is used by three stages and has no control.
-- The placer's 0.5 mm courtyard gap is the one fixed value that most plainly
-  wants to be a setting: the code already takes it as a parameter.
+- The fixed values. The placer's 0.5 mm courtyard gap is the one that most
+  plainly wants to be a setting: the code already takes it as a parameter.
+- The router options BLPL does not pass on, listed in
+  [routing-settings.md](routing-settings.md).
+- The environment variables, which are the deployment's and not a project's.
+- `--symbols-root`, `--footprints-root` and `--passes` on a run.

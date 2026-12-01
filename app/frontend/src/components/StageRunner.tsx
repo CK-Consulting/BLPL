@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { del } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { del, getJSON, type RunOption } from "../api";
 import { streamRun } from "../runStream";
 import { AskChatButton } from "./AskChatButton";
 import { RunLog } from "./RunLog";
 import { RunProgress } from "./RunProgress";
 import { Verbosity, classifyAll, progress } from "../runlog";
-import { expandRange } from "../stages";
+import { expandRange, PIPELINE_ORDER } from "../stages";
 import { withBoard } from "../board";
 import { runHistoryReference, splitBoard } from "./RunHistory";
 
@@ -59,6 +59,38 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
   const [stage, setStage] = useState("doctor");
   const [from, setFrom] = useState("stage0");
   const [to, setTo] = useState("stage8");
+  // The switches a pipeline run accepts, from the server, and the ones ticked.
+  // Ticked options are this panel's only: they are not saved with the project,
+  // so a run started elsewhere, or after a reload, is the default run again.
+  const [options, setOptions] = useState<RunOption[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    getJSON<RunOption[]>("/api/pipeline/options")
+      .then((o) => !cancelled && setOptions(Array.isArray(o) ? o : []))
+      // Without the list the run still works; it is the default run.
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // Only what this range reaches is offered, or sent: an option for a stage
+  // the run never gets to would be refused by the server, and rightly.
+  const offered = useMemo(() => {
+    const range = PIPELINE_ORDER.slice(PIPELINE_ORDER.indexOf(from), PIPELINE_ORDER.indexOf(to) + 1);
+    return options.filter((o) => o.stages.some((s) => range.includes(s)));
+  }, [options, from, to]);
+  const active = useMemo(
+    () => offered.filter((o) => picked.includes(o.id)).map((o) => o.id),
+    [offered, picked],
+  );
+  const toggle = (opt: RunOption, on: boolean) =>
+    setPicked((now) => {
+      // Two of one group contradict each other; ticking one unticks the other.
+      const rivals = opt.group ? options.filter((o) => o.group === opt.group).map((o) => o.id) : [opt.id];
+      const rest = now.filter((id) => !rivals.includes(id));
+      return on ? [...rest, opt.id] : rest;
+    });
 
   const [lines, setLines] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -99,8 +131,9 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
     );
     // The stages this run will announce, so the progress panel knows what it is
     // waiting for before the first header arrives.
+    const stage0 = active.includes("stage0_both") ? "both" : active.includes("stage0_llm") ? "llm" : "det";
     setRanStages(
-      mode === "single" ? [stage] : mode === "panel" ? ["review panel"] : expandRange(from, to),
+      mode === "single" ? [stage] : mode === "panel" ? ["review panel"] : expandRange(from, to, stage0),
     );
     // Every one of these resolves a board server-side and answers 400 without
     // one on a multi-board project, rather than guessing which board you meant.
@@ -109,7 +142,8 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
         ? `/api/projects/${projectId}/stages/${stage}`
         : mode === "panel"
           ? `/api/projects/${projectId}/review-panel`
-          : `/api/projects/${projectId}/pipeline?from_stage=${from}&to_stage=${to}`,
+          : `/api/projects/${projectId}/pipeline?from_stage=${from}&to_stage=${to}` +
+            active.map((id) => `&option=${encodeURIComponent(id)}`).join(""),
       allBoards ? "all" : board,
     );
 
@@ -138,7 +172,7 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
       setRunning(false);
       runIdRef.current = null;
     }
-  }, [projectId, mode, stage, from, to, onFinished]);
+  }, [projectId, mode, stage, from, to, onFinished, active]);
 
   // Stop the RUN, not the stream: the server kills the subprocess and the done
   // event arrives on this same reader with the kill's exit code.
@@ -277,6 +311,44 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
           </button>
           {running && <button onClick={stop} title="Stop the run on the server">Stop</button>}
         </div>
+        {offered.length > 0 && (
+          <details className="run-options">
+            <summary>
+              Options for this run
+              <span className="muted small">
+                {" "}
+                {active.length
+                  ? `— ${offered.filter((o) => active.includes(o.id)).map((o) => o.label.toLowerCase()).join("; ")}`
+                  : "— none set: the default run"}
+              </span>
+            </summary>
+            <ul>
+              {offered.map((o) => (
+                <li key={o.id}>
+                  <label className="inline">
+                    <input
+                      type="checkbox"
+                      checked={active.includes(o.id)}
+                      disabled={running}
+                      onChange={(e) => toggle(o, e.target.checked)}
+                    />
+                    <span className="run-option-label">{o.label}</span>
+                    <span className="muted small"> {o.stages.join(", ")}</span>
+                  </label>
+                  <p className="muted small">{o.help}</p>
+                  {o.hint && (
+                    <p className="run-option-hint small">
+                      <strong>Hint.</strong> {o.hint}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">
+              These apply to this run only. They are not saved with the project.
+            </p>
+          </details>
+        )}
         </div>
       )}
 
