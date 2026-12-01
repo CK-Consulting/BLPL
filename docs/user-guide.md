@@ -564,6 +564,8 @@ Coordinates are board millimetres, origin top-left, y pointing down. A part the 
 
 ### Routing retries
 
+Every routing setting, with its default and when to use it, is in [routing-settings.md](routing-settings.md).
+
 A dense board can route clean, then leave a net open after a change somewhere else, because the router's choices depend on everything already on the board. Rather than moving parts until it routes again, give it other ways to search:
 
 ```yaml
