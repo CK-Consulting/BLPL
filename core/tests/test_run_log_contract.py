@@ -95,3 +95,17 @@ def test_stage6a_is_announced_even_when_routing_is_skipped(stub_stages, tmp_path
     headers = [l.split()[1] for l in err.splitlines() if l.startswith("==> ")]
     assert headers == ["stage6", "stage6a", "stage7"]
     assert "==> stage6a skipped (--no-autoroute)" in err
+
+
+def test_run_passes_the_review_skips_through_to_stage8(stub_stages, monkeypatch, tmp_path):
+    """--no-emc and --no-spice were stage8's alone, so a run could not skip
+    either: the app, which only ever calls `run`, had no way to ask."""
+    seen = {}
+    monkeypatch.setattr(cli, "_cmd_stage8", lambda ns: seen.update(vars(ns)) or 0)
+    args = _run_args(tmp_path, "stage8", "stage8")
+    args.no_emc, args.no_spice = True, True
+    assert cli._cmd_run(args) == 0
+    assert seen["no_emc"] is True and seen["no_spice"] is True
+    seen.clear()
+    assert cli._cmd_run(_run_args(tmp_path, "stage8", "stage8")) == 0
+    assert seen["no_emc"] is False and seen["no_spice"] is False

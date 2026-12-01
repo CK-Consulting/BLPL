@@ -950,7 +950,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 return rc
         elif stage == "stage8":
             ns = argparse.Namespace(
-                **vars(base), no_emc=False, no_spice=False,
+                **vars(base), no_emc=getattr(args, "no_emc", False),
+                no_spice=getattr(args, "no_spice", False),
                 lifecycle=getattr(args, "lifecycle", False),
                 no_lifecycle=getattr(args, "no_lifecycle", False),
             )
@@ -1949,6 +1950,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Stage 0 mode: det (deterministic, default), llm, or both (runs det + llm + compare).",
     )
     p.add_argument("--auto-fill-gaps", action="store_true", help="Pass through to stage3.")
+    p.add_argument("--no-emc", action="store_true", help="Pass through to stage8: skip the EMC rule pass.")
+    p.add_argument("--no-spice", action="store_true", help="Pass through to stage8: skip SPICE simulation.")
     _add_llm_flags(p)
     p.add_argument(
         "--symbols-root", default=str(_DEFAULT_SYMBOLS), help="Pass through to stage2."
