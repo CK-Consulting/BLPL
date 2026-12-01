@@ -1,0 +1,698 @@
+{
+  "$comment": "User-facing names, help and hints for project_config.v1.json, by setting path. 'a.b' is a key, 'a[]' an item of a list, 'a.*' any key of a map, '$name.b' a key of the schema's $defs/name. Every property of the schema has an entry (core/tests/test_settings_help.py).",
+  "settings": {
+    "project": {
+      "label": "Board",
+      "help": "The board's name, size and layer stack."
+    },
+    "project.name": {
+      "label": "Name",
+      "help": "The board's name. It names the KiCad files and the release package."
+    },
+    "project.board_id": {
+      "label": "Board ID",
+      "help": "A short identifier for this board, used where the name is too long: file names and the silkscreen marking."
+    },
+    "project.dimensions": {
+      "label": "Size",
+      "help": "Board width and height.",
+      "hint": "When the outline has a shape, this must equal the shape's bounding box. The Board panel fills it in from the outline.",
+      "unit": "mm"
+    },
+    "project.stackup": {
+      "label": "Stackup",
+      "help": "Copper layers, finished thickness, dielectric and surface finish."
+    },
+    "project.stackup.layers": {
+      "label": "Copper layers",
+      "help": "How many copper layers the board has.",
+      "hint": "On four or more layers the planes default to ground on In1.Cu and the busiest supply on In2.Cu; see Copper planes. Signals route on the layers that carry no plane.",
+      "default": "2"
+    },
+    "project.stackup.prepreg": {
+      "label": "Prepreg thickness",
+      "help": "Dielectric thickness under each outer copper layer.",
+      "hint": "Take it from your fab's stackup. It sets every outer-layer impedance: a 50 ohm width calculated for 0.21 mm is wrong on 0.1 mm.",
+      "unit": "mm",
+      "default": "0.21 (7628)"
+    },
+    "project.stackup.core": {
+      "label": "Core thickness",
+      "help": "Thickness of the core between the inner layers.",
+      "hint": "Leave it out unless the fab's stackup gives it: by default it is whatever the finished thickness leaves after copper, mask and prepreg.",
+      "unit": "mm",
+      "default": "derived from the finished thickness"
+    },
+    "project.stackup.er": {
+      "label": "Dielectric constant",
+      "help": "Relative permittivity of the laminate, used for impedance.",
+      "hint": "Use the value the fab gives at your signal frequency.",
+      "default": "4.4 prepreg, 4.5 core"
+    },
+    "project.stackup.thickness": {
+      "label": "Finished thickness",
+      "help": "Thickness of the finished board.",
+      "unit": "mm",
+      "default": "1.6"
+    },
+    "project.stackup.finish": {
+      "label": "Surface finish",
+      "help": "The finish on exposed copper.",
+      "hint": "ENIG for fine-pitch parts and flat pads; HASL is cheaper and uneven. Left out, the release says 'not specified' and the fab's standard applies.",
+      "default": "not specified"
+    },
+    "net_classes": {
+      "label": "Net classes",
+      "help": "Track width, clearance and via size for each class of net. Every net is in exactly one class; Default must exist.",
+      "hint": "A class's name also decides when the router lays its nets. A class with impedance layers is routed first; any other class with a neutral name next, in a pass of its own; a class whose name contains power, pwr, bulk or supply as power nets; Default last."
+    },
+    "net_classes.*.trace_width": {
+      "label": "Track width",
+      "help": "Width of this class's tracks.",
+      "hint": "The router is given this exactly: a net that cannot be routed at it is left open, not narrowed. A supply that lands on fine-pitch pads needs a class narrow enough to reach them.",
+      "unit": "mm"
+    },
+    "net_classes.*.clearance": {
+      "label": "Clearance",
+      "help": "Smallest gap from this class's copper to any other net's.",
+      "hint": "It applies pad to pad as well as track to track. A clearance wider than the gap between two of a part's own pads leaves those pads unreachable.",
+      "unit": "mm"
+    },
+    "net_classes.*.via_dia": {
+      "label": "Via diameter",
+      "help": "Outer diameter of this class's vias.",
+      "hint": "The via has to fit between the pads it escapes from. On a 0.9 mm grid of 0.4 mm pads, a 0.5 mm via clears its neighbours by 0.19 mm and a 0.6 mm one by 0.14.",
+      "unit": "mm"
+    },
+    "net_classes.*.via_drill": {
+      "label": "Via drill",
+      "help": "Drill diameter of this class's vias.",
+      "hint": "Check the fab's smallest drill and annular ring: diameter minus drill, halved, is the ring.",
+      "unit": "mm"
+    },
+    "net_classes.*.diff_pair_width": {
+      "label": "Pair track width",
+      "help": "Width of each track of a differential pair, when it differs from the track width.",
+      "unit": "mm"
+    },
+    "net_classes.*.diff_pair_gap": {
+      "label": "Pair gap",
+      "help": "Edge-to-edge gap inside a differential pair.",
+      "hint": "It sets the differential impedance as much as the width does. A gap below the class's clearance is refused: the router would widen it and change the impedance.",
+      "unit": "mm"
+    },
+    "net_classes.*.coplanar_gap": {
+      "label": "Coplanar gap",
+      "help": "Gap from a coplanar line to the ground pour on either side.",
+      "hint": "Sets a coplanar impedance as much as the width does.",
+      "unit": "mm"
+    },
+    "net_classes.*.impedance": {
+      "label": "Impedance",
+      "help": "Marks this class as impedance-controlled, and says what its widths were calculated for.",
+      "hint": "Yes alone means 50 ohm single-ended. On a board with more than two copper layers give the layers too: the same width is another impedance on an inner layer."
+    },
+    "$impedance.ohms": {
+      "label": "Target",
+      "help": "The impedance this class's width is for.",
+      "unit": "ohm",
+      "default": "50"
+    },
+    "$impedance.mode": {
+      "label": "Kind",
+      "help": "Single-ended, differential or coplanar.",
+      "default": "single_ended"
+    },
+    "$impedance.tolerance_pct": {
+      "label": "Tolerance",
+      "help": "How far the calculated impedance may be from the target before the review reports it.",
+      "unit": "%",
+      "default": "10"
+    },
+    "$impedance.layers": {
+      "label": "Routed on",
+      "help": "The copper layers this class's width is for. The router keeps the class on them.",
+      "hint": "Required on boards with more than two copper layers. For an RF feed, name the one outer layer and keep it free of vias."
+    },
+    "$impedance.reference": {
+      "label": "Reference planes",
+      "help": "The plane layers the width was calculated against.",
+      "default": "the layers next to the routed one"
+    },
+    "controlled_impedance": {
+      "label": "Controlled-impedance nets",
+      "help": "Which nets need controlled impedance, chosen by name. Each entry puts its nets on an impedance class."
+    },
+    "controlled_impedance[].nets": {
+      "label": "Net name pattern",
+      "help": "A regular expression over net names.",
+      "hint": "It matches anywhere in the name: write ^RF_OUT$ to match exactly one net."
+    },
+    "controlled_impedance[].ohms": {
+      "label": "Target",
+      "help": "The impedance these nets need.",
+      "unit": "ohm",
+      "default": "50"
+    },
+    "controlled_impedance[].mode": {
+      "label": "Kind",
+      "help": "Single-ended, differential or coplanar.",
+      "default": "single_ended"
+    },
+    "controlled_impedance[].tolerance_pct": {
+      "label": "Tolerance",
+      "help": "Allowed deviation from the target.",
+      "unit": "%",
+      "default": "10"
+    },
+    "controlled_impedance[].class": {
+      "label": "Net class",
+      "help": "The impedance class these nets go on.",
+      "hint": "Leave it out to use the class declared with the same target. Name it when two classes share a target."
+    },
+    "net_class_rules": {
+      "label": "Net class rules",
+      "help": "Name patterns that put a net in a class, over the pipeline's own guess from the net's name. The first match wins.",
+      "hint": "Use it when a net lands in the wrong class: a supply that must reach fine-pitch pads, or one net that has to be routed before the rest."
+    },
+    "net_class_rules[].pattern": {
+      "label": "Net name pattern",
+      "help": "A regular expression over net names.",
+      "hint": "Matched from the start of the name: end it with $ to stop SPI_MOSI matching SPI_MOSI_R as well."
+    },
+    "net_class_rules[].class": {
+      "label": "Net class",
+      "help": "The class matching nets go in. It must be one of the net classes above."
+    },
+    "boundaries": {
+      "label": "Board shape and areas",
+      "help": "The board's edge, its cut-outs, its keep-out areas and its copper planes."
+    },
+    "boundaries.board_outline": {
+      "label": "Outline",
+      "help": "The board's edge: a rectangle, circle, polygon or trapezoid.",
+      "hint": "A notch in the edge belongs here, as a polygon. A hole wholly inside the board is a cut-out."
+    },
+    "boundaries.board_outline.type": {
+      "label": "Legacy outline type",
+      "help": "An older way of writing the outline, kept so old files load. It was never read: the size decides.",
+      "hint": "Use Shape instead."
+    },
+    "boundaries.board_outline.start": {
+      "label": "Legacy start corner",
+      "help": "Part of the older outline form. Not read."
+    },
+    "boundaries.board_outline.end": {
+      "label": "Legacy end corner",
+      "help": "Part of the older outline form. Not read."
+    },
+    "boundaries.board_outline.layer": {
+      "label": "Legacy layer",
+      "help": "Part of the older outline form. Not read."
+    },
+    "boundaries.board_outline.width": {
+      "label": "Legacy line width",
+      "help": "Part of the older outline form. Not read."
+    },
+    "boundaries.cutouts": {
+      "label": "Cut-outs",
+      "help": "Holes and slots through the board, wholly inside the outline."
+    },
+    "boundaries.cutouts[].anchor": {
+      "label": "Follows part",
+      "help": "A part whose position and rotation this shape follows through placement.",
+      "hint": "Use it for a hole that belongs to a part, such as a slot under a connector. Coordinates are then in that part's own frame."
+    },
+    "boundaries.cutouts[].name": {
+      "label": "Name",
+      "help": "A name for this cut-out, shown in reports."
+    },
+    "boundaries.keepouts": {
+      "label": "Keep-out areas",
+      "help": "Areas where tracks, vias, pads, copper pour or parts are forbidden, on the layers named.",
+      "hint": "The router obeys them. Anchor one to a part and it follows the part: an antenna's clear area, a no-via zone under a sensor."
+    },
+    "boundaries.keepouts[].anchor": {
+      "label": "Follows part",
+      "help": "A part whose position and rotation this area follows through placement.",
+      "hint": "An area anchored to a part on the back is flipped with it: F.Cu then means the part's own side."
+    },
+    "boundaries.keepouts[].name": {
+      "label": "Name",
+      "help": "A name for this area, shown in KiCad and in reports."
+    },
+    "boundaries.keepouts[].layers": {
+      "label": "Layers",
+      "help": "The copper layers the area applies to. *.Cu means all of them.",
+      "default": "every copper layer"
+    },
+    "boundaries.keepouts[].forbid": {
+      "label": "Forbids",
+      "help": "What may not be inside the area.",
+      "default": "everything"
+    },
+    "boundaries.copper_zones": {
+      "label": "Copper planes",
+      "help": "Which nets are poured as planes, and on which layers.",
+      "hint": "auto: on four or more layers, ground on In1.Cu and the busiest supply on In2.Cu. none: no planes. A list: exactly those. A supply the router cannot fit as a track is a candidate for a plane. A layer that carries a plane is closed to signals.",
+      "default": "auto"
+    },
+    "boundaries.copper_zones[].net": {
+      "label": "Net",
+      "help": "The net this plane carries, such as GND."
+    },
+    "boundaries.copper_zones[].layer": {
+      "label": "Layer",
+      "help": "The copper layer it is poured on, such as In1.Cu."
+    },
+    "boundaries.copper_zones[].polygon": {
+      "label": "Area",
+      "help": "The plane's outline as points, when it does not cover the whole board.",
+      "unit": "mm",
+      "default": "the whole board"
+    },
+    "$shape.shape": {
+      "label": "Shape",
+      "help": "Rectangle, circle, polygon or trapezoid. Each needs its own measurements."
+    },
+    "$shape.size": {
+      "label": "Width and height",
+      "help": "A rectangle's size.",
+      "unit": "mm"
+    },
+    "$shape.origin": {
+      "label": "Top-left corner",
+      "help": "Where the shape's top-left corner is. The board's origin is its top-left, with y pointing down.",
+      "unit": "mm"
+    },
+    "$shape.center": {
+      "label": "Centre",
+      "help": "Where the shape's centre is, instead of a top-left corner.",
+      "unit": "mm"
+    },
+    "$shape.corner_radius": {
+      "label": "Corner radius",
+      "help": "Rounds a rectangle's or polygon's corners.",
+      "hint": "It cannot exceed half the shortest edge.",
+      "unit": "mm",
+      "default": "0"
+    },
+    "$shape.diameter": {
+      "label": "Diameter",
+      "help": "A circle's diameter. Give this or the radius.",
+      "unit": "mm"
+    },
+    "$shape.radius": {
+      "label": "Radius",
+      "help": "A circle's radius. Give this or the diameter.",
+      "unit": "mm"
+    },
+    "$shape.points": {
+      "label": "Points",
+      "help": "A polygon's corners in order, at least three.",
+      "hint": "The edges may not cross.",
+      "unit": "mm"
+    },
+    "$shape.bottom": {
+      "label": "Bottom width",
+      "help": "A trapezoid's bottom edge.",
+      "unit": "mm"
+    },
+    "$shape.top": {
+      "label": "Top width",
+      "help": "A trapezoid's top edge.",
+      "unit": "mm"
+    },
+    "$shape.height": {
+      "label": "Height",
+      "help": "A trapezoid's height.",
+      "unit": "mm"
+    },
+    "$shape.top_offset": {
+      "label": "Top offset",
+      "help": "How far the trapezoid's top edge is shifted sideways from centred.",
+      "unit": "mm",
+      "default": "0"
+    },
+    "test_points": {
+      "label": "Test points",
+      "help": "Which nets get a test point added to the design."
+    },
+    "test_points.policy": {
+      "label": "Policy",
+      "help": "none adds nothing. power adds one per power and ground net. all adds one per net that has a pad.",
+      "hint": "all costs board area and adds a stub to every net. On a small board, use power and list the extra nets you need under Also on.",
+      "default": "power"
+    },
+    "test_points.symbol": {
+      "label": "Symbol",
+      "help": "The schematic symbol used for a test point.",
+      "default": "Connector:TestPoint"
+    },
+    "test_points.footprint": {
+      "label": "Footprint",
+      "help": "The footprint used for a test point.",
+      "hint": "A 1.0 mm pad suits a hand probe. Check your fixture before choosing smaller.",
+      "default": "TestPoint:TestPoint_Pad_D1.0mm"
+    },
+    "test_points.include": {
+      "label": "Also on",
+      "help": "Net name patterns that get a test point whatever the policy says. Regular expressions, matched anywhere in the name."
+    },
+    "test_points.exclude": {
+      "label": "Never on",
+      "help": "Net name patterns that never get a test point. Regular expressions, matched anywhere in the name.",
+      "hint": "Put RF and antenna nets here: a test pad is a stub on the line."
+    },
+    "test_points.include_diff_pairs": {
+      "label": "Allow on differential pairs",
+      "help": "Whether a differential pair's nets may get test points.",
+      "hint": "A pad on one half unbalances the pair. Leave off unless the pair is slow.",
+      "default": "off"
+    },
+    "test_points.include_controlled_impedance": {
+      "label": "Allow on controlled-impedance nets",
+      "help": "Whether an impedance-controlled net may get a test point.",
+      "hint": "A pad is a discontinuity on the line. Leave off for RF.",
+      "default": "off"
+    },
+    "assembly": {
+      "label": "Assembly",
+      "help": "How each part is built, where it is not simply bought and placed by the assembly house."
+    },
+    "assembly.dnp": {
+      "label": "Not fitted",
+      "help": "Parts whose footprint is on the board but which are not fitted. Marked DNP, and left out of the BOM and the placement file."
+    },
+    "assembly.footprint_only": {
+      "label": "Footprint only",
+      "help": "Copper with nothing bought or placed: a Tag-Connect pad pattern, a test pad, a jumper made by the board itself."
+    },
+    "assembly.hand_fit": {
+      "label": "Fitted by hand",
+      "help": "Parts that are bought but fitted by hand after assembly. They stay in the BOM and the purchase list, and are left out of the assembly house's BOM and placement files.",
+      "hint": "Use it for a part the house does not stock, or one that cannot go through reflow."
+    },
+    "assembly.seeed_fusion": {
+      "label": "Seeed Fusion order",
+      "help": "What a Seeed Fusion assembly order needs that the design does not say. Read only when the release is built with the Seeed option."
+    },
+    "assembly.seeed_fusion.sku": {
+      "label": "Seeed SKUs",
+      "help": "Seeed's own SKU for a Seeed Studio product, by manufacturer part number. Seeed's BOM wants the SKU, not the product name."
+    },
+    "assembly.seeed_fusion.mcu": {
+      "label": "MCU model",
+      "help": "The MCU model, for the order form. It is written to the package's order notes."
+    },
+    "assembly.attrition": {
+      "label": "Spare parts",
+      "help": "Extra parts to order for assembly losses, by manufacturer part number, where the default for the part's package size is wrong.",
+      "hint": "A number is a percentage of the placed quantity. Tiny passives default to more spares than large parts do.",
+      "default": "by package size"
+    },
+    "assembly.attrition.*.percent": {
+      "label": "Percent",
+      "help": "Spares as a percentage of the placed quantity.",
+      "unit": "%"
+    },
+    "assembly.attrition.*.min_extra": {
+      "label": "At least",
+      "help": "The smallest number of spares, whatever the percentage gives. The larger of the two applies."
+    },
+    "fabrication": {
+      "label": "Fabrication",
+      "help": "What the fab builds the bare board from, beyond what the gerbers show. Written into the KiCad stackup and into board-specs.md in every release package.",
+      "hint": "A key left out is listed as not specified, so the fab's standard applies."
+    },
+    "fabrication.copper_oz": {
+      "label": "Copper weight",
+      "help": "Finished copper weight, per layer group.",
+      "hint": "It sets how much current a track carries and, a little, its impedance. 1 oz is about 35 micrometres.",
+      "unit": "oz/ft²"
+    },
+    "fabrication.copper_oz.outer": {
+      "label": "Outer layers",
+      "help": "Finished copper weight on the two outer layers.",
+      "unit": "oz/ft²",
+      "default": "1"
+    },
+    "fabrication.copper_oz.inner": {
+      "label": "Inner layers",
+      "help": "Copper weight on the inner layers.",
+      "unit": "oz/ft²",
+      "default": "0.5"
+    },
+    "fabrication.material": {
+      "label": "Laminate",
+      "help": "The board material, such as FR-4, FR-4 High Tg, Rogers RO4350B, polyimide or aluminium.",
+      "default": "FR-4"
+    },
+    "fabrication.tg_c": {
+      "label": "Glass transition",
+      "help": "The lowest glass transition temperature the laminate may have.",
+      "hint": "130 is standard FR-4. Ask for 150 or 170 for lead-free reflow of a thick or dense board, or for a hot enclosure.",
+      "unit": "°C"
+    },
+    "fabrication.mask_color": {
+      "label": "Solder mask",
+      "help": "Solder mask colour. none leaves the mask off the board, in KiCad and in the gerbers."
+    },
+    "fabrication.silk_color": {
+      "label": "Silkscreen",
+      "help": "Silkscreen colour. none leaves the silkscreen off the board."
+    },
+    "fabrication.gold_fingers": {
+      "label": "Gold fingers",
+      "help": "Hard gold edge-connector fingers.",
+      "default": "none"
+    },
+    "fabrication.gold_fingers.bevel_deg": {
+      "label": "Bevel",
+      "help": "Bevel angle on the connector edge. 0 for none.",
+      "unit": "°"
+    },
+    "fabrication.via_protection": {
+      "label": "Via protection",
+      "help": "How vias are covered, as IPC-4761 types: tented (Type I), plugged (Type III), filled (Type V), filled and capped (Type VII).",
+      "hint": "A via in a pad needs filled and capped, or solder wicks into the barrel. The router keeps vias out of pads unless a fan-out is told otherwise.",
+      "default": "tented"
+    },
+    "fabrication.castellated": {
+      "label": "Castellated edge",
+      "help": "Plated half-holes along the board edge, for soldering the board down as a module.",
+      "default": "off"
+    },
+    "silkscreen": {
+      "label": "Silkscreen",
+      "help": "What is printed on the board."
+    },
+    "silkscreen.references": {
+      "label": "Reference designators",
+      "help": "fit keeps a reference in silk only where it fits on its own part. hidden prints none; they stay on the assembly drawing.",
+      "hint": "On a dense board, hidden gives a cleaner result than a few references scattered where they happened to fit.",
+      "default": "fit"
+    },
+    "silkscreen.labels": {
+      "label": "Labels",
+      "help": "Text a person must read on the finished board, by part: shown where that part's reference would be.",
+      "hint": "Polarity on a battery contact, the name of a connector. Up to 16 characters each."
+    },
+    "silkscreen.label_size": {
+      "label": "Label height",
+      "help": "Height of label text.",
+      "hint": "0.8 mm is the smallest most fabs print legibly.",
+      "unit": "mm",
+      "default": "0.8"
+    },
+    "silkscreen.clip_to_copper": {
+      "label": "Trim silk at pads",
+      "help": "Trims a footprint's silk graphics where they cross its own pads, as the fab's mask clipping would.",
+      "default": "off"
+    },
+    "silkscreen.marking": {
+      "label": "Board marking",
+      "help": "The board's own text: its name and revision.",
+      "hint": "Fabs' release checks look for it. Put it where no part covers it."
+    },
+    "silkscreen.marking.text": {
+      "label": "Text",
+      "help": "What the marking says, up to 40 characters."
+    },
+    "silkscreen.marking.at": {
+      "label": "Position",
+      "help": "Centre of the text, measured from the board's top-left corner.",
+      "unit": "mm"
+    },
+    "silkscreen.marking.side": {
+      "label": "Side",
+      "help": "Which side of the board it is printed on.",
+      "default": "back"
+    },
+    "silkscreen.marking.size": {
+      "label": "Height",
+      "help": "Text height.",
+      "unit": "mm",
+      "default": "1.0"
+    },
+    "silkscreen.marking.rotation": {
+      "label": "Rotation",
+      "help": "Rotation of the text.",
+      "unit": "°",
+      "default": "0"
+    },
+    "routing": {
+      "label": "Routing",
+      "help": "How the board is routed in Stage 6a.",
+      "hint": "A board that leaves connections open is usually closed by a retry entry, not by moving parts. Read the open connections in the route report first."
+    },
+    "routing.router": {
+      "label": "Router",
+      "help": "KiCad Routing Tools routes class by class at the project's own widths, clearances and vias. Freerouting routes the whole board in one go and ignores the search, retry and fan-out settings.",
+      "hint": "Leave it unset.",
+      "default": "KiCad Routing Tools when installed"
+    },
+    "routing.fanout": {
+      "label": "Fan-out",
+      "help": "Parts whose pads are given a short escape and a via before anything is routed, so the router starts from outside the part.",
+      "hint": "Not set: every U part whose pads fill a grid, such as a BGA or an LGA module. An empty list: none. Name a part when its inner pads are left open. Leave SOICs and QFNs alone: fanning them out only adds a via to every pin."
+    },
+    "routing.fanout[].ref": {
+      "label": "Part",
+      "help": "The part's reference designator, such as U1."
+    },
+    "routing.fanout[].escape": {
+      "label": "Escape",
+      "help": "How the pads are escaped. dogbone puts each via in the diagonal gap between pads. channel runs short 45 degree stubs out through the channels between rows. underpad puts a via in each pad and routes away underneath on the inner layers, for arrays too full for the others. auto lets the router choose, and may put vias in pads.",
+      "hint": "A via in a pad has to be filled and capped by the fab (IPC-4761 Type VII), and the order has to say so.",
+      "default": "dogbone"
+    },
+    "routing.search": {
+      "label": "Search settings",
+      "help": "Settings applied to every routing attempt. They steer the search only: never a size, a clearance or a layer.",
+      "hint": "Put a setting here only once it helps on every attempt. Until then, try it as a retry."
+    },
+    "routing.retry": {
+      "label": "Retries",
+      "help": "Other search settings to try. Each entry routes the board afresh from its unrouted state; the first route with nothing open is kept, otherwise the one with the fewest open.",
+      "hint": "Put the entry most likely to route clean first: a clean attempt stops the later ones. Attempts run side by side, about 1 GB each. Keep the entries that did not win as fallbacks."
+    },
+    "$krt_search.ordering": {
+      "label": "Net order",
+      "help": "The order nets are routed in. mps orders them by which cross; inside_out works outwards from the inside of a grid of pads; original takes them as listed; bus routes detected bus groups first.",
+      "hint": "Try another order when many nets are left open across the board.",
+      "default": "mps"
+    },
+    "$krt_search.direction": {
+      "label": "Search direction",
+      "help": "Which end of each net the search starts from.",
+      "hint": "Worth a retry entry, not a default: it changes every route.",
+      "default": "forward"
+    },
+    "$krt_search.mps_reverse_rounds": {
+      "label": "Hardest groups first",
+      "help": "With the mps order, routes the groups of nets with the most crossings first instead of last.",
+      "hint": "The better starting point on the dense boards routed so far.",
+      "default": "off"
+    },
+    "$krt_search.max_ripup": {
+      "label": "Blockers removed at once",
+      "help": "How many blocking nets may be taken up at once to let a stuck net through. They are routed again afterwards.",
+      "hint": "Raise it when one pad is walled in by a track laid after it. 6 has closed a board that 3 left one connection short.",
+      "default": "3"
+    },
+    "$krt_search.ripup_blocker_select": {
+      "label": "Which blockers",
+      "help": "How the nets to take up are chosen. count: those blocking the most. near-target: those nearest the failing pad. bidir: those blocking the search from both ends. mincut: the set that actually separates the two ends.",
+      "hint": "Try each as a retry. Which works is not predictable from the description.",
+      "default": "count"
+    },
+    "$krt_search.max_iterations": {
+      "label": "Search steps per net",
+      "help": "How long the router searches for one net before giving up.",
+      "hint": "Rarely the fix. A net that fails after a few thousand steps is blocked, not short of search.",
+      "default": "200000"
+    },
+    "$krt_search.heuristic_weight": {
+      "label": "Search greed",
+      "help": "How hard the search pulls towards the target. Higher is faster and less thorough.",
+      "hint": "Lower values cost time and seldom change which nets fail.",
+      "default": "2.3"
+    },
+    "review": {
+      "label": "Review",
+      "help": "How the checks treat this board's findings."
+    },
+    "review.accept": {
+      "label": "Accepted findings",
+      "help": "Findings that are true and intended, each with a reason. An accepted finding moves to an accepted list in the report; it is never hidden.",
+      "hint": "Covers the placement audit, ERC and DRC violations, and review rules. An unconnected net or a schematic mismatch cannot be accepted."
+    },
+    "review.accept[].rule": {
+      "label": "Rule",
+      "help": "The finding to accept: a placement audit finding (overlap, in_keepout), a review rule id, or erc:<type> or drc:<type> for an ERC or DRC violation, such as erc:pin_to_pin.",
+      "hint": "A glob is allowed. Keep it narrow and say which parts or nets."
+    },
+    "review.accept[].parts": {
+      "label": "Parts",
+      "help": "The finding is accepted only when every part it names is in this list."
+    },
+    "review.accept[].nets": {
+      "label": "Nets",
+      "help": "The finding is accepted only when every net it names is in this list."
+    },
+    "review.accept[].reason": {
+      "label": "Reason",
+      "help": "Why it is intended. Shown beside the finding in every report.",
+      "hint": "Write it for the next reader: what was checked and why it is safe."
+    },
+    "placement": {
+      "label": "Placement",
+      "help": "What the placer cannot work out for itself.",
+      "hint": "A hint is an instruction and is obeyed before automatic placement. A part that cannot be fitted is left unplaced and named, not squeezed in."
+    },
+    "placement.edge_margin": {
+      "label": "Edge margin",
+      "help": "How far every part's courtyard stays from the board edge.",
+      "hint": "Connectors, switches and test points are pulled to the edge and use a smaller margin of their own.",
+      "unit": "mm",
+      "default": "1.0"
+    },
+    "placement.hints": {
+      "label": "Placement hints",
+      "help": "Instructions for individual parts, by reference designator.",
+      "hint": "Pin the few parts whose position the enclosure or the RF decides. Leave the rest to the placer."
+    },
+    "placement.hints.*.x": {
+      "label": "X",
+      "help": "The part's position from the board's left edge. Given together with Y.",
+      "unit": "mm"
+    },
+    "placement.hints.*.y": {
+      "label": "Y",
+      "help": "The part's position from the board's top edge, y pointing down. Given together with X.",
+      "unit": "mm"
+    },
+    "placement.hints.*.rot": {
+      "label": "Rotation",
+      "help": "The part's rotation.",
+      "hint": "Turning a part can open a route that a search setting could not.",
+      "unit": "°"
+    },
+    "placement.hints.*.side": {
+      "label": "Side",
+      "help": "Which side of the board the part is on.",
+      "default": "top"
+    },
+    "placement.hints.*.near": {
+      "label": "Near",
+      "help": "A part this one sits beside. It outranks the netlist and the naming convention.",
+      "hint": "For a decoupling capacitor, name the IC it serves."
+    },
+    "placement.hints.*.edge": {
+      "label": "Edge",
+      "help": "The board edge this part sits against: a connector's mating side, a module's antenna end.",
+      "hint": "Rotation says which way the part faces."
+    }
+  }
+}

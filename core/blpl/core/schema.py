@@ -27,6 +27,50 @@ def _load(name: str) -> dict[str, Any]:
         return json.load(f)
 
 
+def settings_help(name: str = "project_config") -> dict[str, dict[str, str]]:
+    """User-facing label, help and hint for each setting of a schema, by path.
+
+    The schema's own descriptions are written for whoever maintains the
+    pipeline: they cite modules and past bugs. A form built from the schema
+    needs a name, a sentence and a hint for whoever is designing a board, and
+    those live beside the schema in ``<name>.help.v1.json``. ``setting_paths``
+    says which paths that file must cover.
+    """
+    path = _SCHEMAS_DIR / _SCHEMA_FILES[name].replace(".v1.json", ".help.v1.json")
+    with path.open(encoding="utf-8") as f:
+        return json.load(f)["settings"]
+
+
+def setting_paths(name: str = "project_config") -> list[str]:
+    """Every property a schema declares, as the paths ``settings_help`` uses.
+
+    ``a.b`` is a key, ``a[]`` an item of a list, ``a.*`` any key of a map, and
+    ``$d.b`` a key of ``$defs/d``: a definition is walked once, under its own
+    name, and not again at each place that refers to it.
+    """
+    schema = _load(name)
+    out: list[str] = []
+
+    def walk(node: Any, path: str) -> None:
+        if not isinstance(node, dict):
+            return
+        for key, sub in (node.get("properties") or {}).items():
+            here = f"{path}.{key}" if path else key
+            out.append(here)
+            walk(sub, here)
+        if isinstance(node.get("items"), dict):
+            walk(node["items"], path + "[]")
+        if isinstance(node.get("additionalProperties"), dict):
+            walk(node["additionalProperties"], path + ".*")
+        for branch in (*(node.get("oneOf") or []), *(node.get("anyOf") or [])):
+            walk(branch, path)
+
+    walk(schema, "")
+    for d, sub in (schema.get("$defs") or {}).items():
+        walk(sub, "$" + d)
+    return out
+
+
 def validator(name: str) -> Draft202012Validator:
     """Return a Draft 2020-12 validator for the named schema.
 

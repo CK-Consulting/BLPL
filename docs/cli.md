@@ -259,6 +259,7 @@ blpl run --project-dir <proj> [--board <b> | --board all]
     [--continue-on-error]          # don't abort on non-zero stage exit
     [--no-autoroute] [--passes N]  # skip stage6a, the Freerouting pass
     [--lifecycle | --no-lifecycle] # forwarded to stage8
+    [--no-emc] [--no-spice]        # forwarded to stage8
     [--llm-provider ...] [--llm-model ...]
     [--symbols-root ...] [--footprints-root ...]
 ```
