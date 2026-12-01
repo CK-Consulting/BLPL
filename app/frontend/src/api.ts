@@ -700,6 +700,20 @@ export type BoardConfig = {
   };
   /** The pipeline's own schema, so the form's fields cannot drift from it. */
   schema: Record<string, unknown>;
+  /** Each setting's name, help and hint, by path (project_config.help.v1.json). */
+  help?: Record<string, { label: string; help: string; hint?: string; unit?: string; default?: string }>;
+};
+
+/** One switch a pipeline run accepts (GET /api/pipeline/options). */
+export type RunOption = {
+  id: string;
+  /** The stages it acts on; offered when the run reaches one of them. */
+  stages: string[];
+  label: string;
+  help: string;
+  hint: string;
+  /** Options sharing a group exclude one another. */
+  group: string;
 };
 
 /** One project's task routing: the account default, and what overrides it. */

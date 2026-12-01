@@ -16,9 +16,9 @@ The settings are in five places:
 | Command line | `blpl run` and `blpl autoroute` flags. |
 | In the code | Values BLPL holds fixed today, and router options it does not pass on. |
 
-None of `routing:` has a control in the app yet. The Board panel edits the
-outline, cut-outs, keep-outs and net classes; the rest is edited as text in
-`project.yaml`.
+In the app, every `routing:` key has a field under Project settings > Board >
+**All settings** > Routing, with the help and hints below beside it. Skipping
+the routing for one run is a run option (**Skip routing**).
 
 A hint in this document that names a board is a record of what happened on
 that board, not a rule. The router's choices depend on everything already

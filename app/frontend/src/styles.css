@@ -976,6 +976,43 @@ header .kicad-launch { margin-left: .4rem; }
 .board-config label > span { color: #7d8590; font-size: 12px; }
 .board-config input[type="number"] { width: 7rem; }
 .board-config input[readonly] { opacity: .7; }
+/* ---- every setting, generated from the schema (SettingsForm) -------------- */
+.board-config > .seg { margin: .4rem 0 .8rem; }
+.settings-form .sf-search { width: 100%; max-width: 32rem; margin: .5rem 0 .8rem; }
+.settings-form details.sf-group { border: 1px solid #30363d; border-radius: 6px; margin: .4rem 0; padding: .1rem .7rem; }
+.settings-form details.sf-group > summary { cursor: pointer; padding: .35rem 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.settings-form details.sf-group[open] > summary { border-bottom: 1px dashed #30363d; margin-bottom: .4rem; }
+.settings-form .sf-body { display: flex; flex-direction: column; gap: .2rem; padding-bottom: .4rem; }
+.settings-form .sf-field { padding: .45rem 0; border-bottom: 1px dashed #262c34; display: flex; flex-direction: column; gap: .25rem; }
+.settings-form .sf-field:last-child { border-bottom: 0; }
+.settings-form .sf-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.settings-form .sf-label { color: #e6edf3; font-weight: 600; }
+/* Set by someone, as against left to its default: the difference a reader
+   scanning 135 fields most needs to see. */
+.settings-form .sf-set > .sf-head .sf-label, .settings-form .sf-set > summary .sf-label { color: #7ee2a8; }
+.settings-form .sf-key { color: #7d8590; font-size: 12px; background: none; padding: 0; }
+.settings-form .sf-unit { color: #b9c3d0; font-size: 12px; }
+.settings-form .sf-default, .settings-form .sf-count { color: #7d8590; font-size: 12px; }
+.settings-form .sf-flag { color: #ffc0c0; font-size: 12px; }
+.settings-form .sf-help { color: #adb1b6; font-size: 13px; margin: 0; max-width: 46rem; line-height: 1.4; }
+.settings-form .sf-hint { color: #c9b77a; font-size: 13px; margin: 0; max-width: 46rem; line-height: 1.4; }
+.settings-form .sf-error { color: #ffc0c0; font-size: 13px; margin: 0; }
+.settings-form input[type="text"], .settings-form select, .settings-form textarea { max-width: 28rem; }
+.settings-form textarea { width: 100%; font-family: ui-monospace, monospace; }
+.settings-form .sf-pair { display: flex; gap: .4rem; }
+.settings-form .sf-multi { display: flex; flex-wrap: wrap; gap: .8rem; }
+.settings-form .sf-multi label, .run-options label.inline { flex-direction: row; align-items: center; gap: .35rem; display: inline-flex; }
+.settings-form .sf-add { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .3rem; }
+.settings-form .sf-entry { display: flex; flex-direction: column; }
+.settings-form .sf-order { display: flex; gap: .3rem; margin: -.2rem 0 .3rem; }
+.settings-form .sf-mini { font-size: 12px; padding: .1rem .45rem; align-self: flex-start; }
+/* ---- options for one pipeline run (StageRunner) --------------------------- */
+.run-options { border: 1px solid #30363d; border-radius: 6px; padding: .2rem .7rem; margin: .5rem 0; }
+.run-options > summary { cursor: pointer; padding: .3rem 0; }
+.run-options ul { list-style: none; margin: .3rem 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
+.run-options li p { margin: .1rem 0 0 1.6rem; max-width: 46rem; }
+.run-options .run-option-label { color: #e6edf3; font-weight: 600; }
+.run-options .run-option-hint { color: #c9b77a; }
 /* The board as the file describes it. y is down in both board mm and SVG, so
    the drawing needs no flip. Strokes stay one pixel at any board size. */
 .board-preview { margin: .6rem 0; }

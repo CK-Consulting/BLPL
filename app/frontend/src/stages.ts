@@ -95,14 +95,18 @@ export const STAGE_INFO: Record<string, StageInfo> = {
 /**
  * The stages a `from → to` range will actually announce, in order.
  *
- * Not simply the range: the runner expands stage0 into its sub-stages, and the
- * app runs it in deterministic mode (the CLI's default, and the app passes no
- * --stage0 flag), so stage0 announces exactly one header. Getting this wrong
- * would make the progress bar reach 100% one stage early, or never arrive.
+ * Not simply the range: the runner expands stage0 into its sub-stages. With no
+ * run option it is the deterministic parse alone, one header; "llm" adds the
+ * model's parse and "both" the comparison after it. Getting this wrong would
+ * make the progress bar reach 100% one stage early, or never arrive.
  */
-export function expandRange(from: string, to: string): string[] {
+export function expandRange(from: string, to: string, stage0: "det" | "llm" | "both" = "det"): string[] {
   const range = PIPELINE_ORDER.slice(PIPELINE_ORDER.indexOf(from), PIPELINE_ORDER.indexOf(to) + 1);
-  return range.map((s) => (s === "stage0" ? "stage0-det" : s));
+  const parse =
+    stage0 === "both" ? ["stage0-det", "stage0-llm", "stage0-compare"]
+    : stage0 === "llm" ? ["stage0-det", "stage0-llm"]
+    : ["stage0-det"];
+  return range.flatMap((s) => (s === "stage0" ? parse : [s]));
 }
 
 export const PIPELINE_ORDER = [

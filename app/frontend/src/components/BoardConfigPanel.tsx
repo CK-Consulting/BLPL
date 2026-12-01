@@ -34,6 +34,7 @@ import { bbox, outlineSize, SHAPE_KINDS, seedShape, type ShapeKind, type ShapeSp
 import { BoardPreview, ShapeFields, tryBuild } from "./BoardShapeFields";
 import { FabricationFields } from "./FabricationFields";
 import { ImpedanceFields, routeErrors, type ZcFinding } from "./ImpedanceFields";
+import { SettingsForm } from "./SettingsForm";
 
 const FINISHES = ["ENIG", "HASL", "LF-HASL", "OSP", "Immersion Silver", "Immersion Tin", "Hard Gold"];
 const LAYERS = [1, 2, 4, 6, 8, 10, 12];
@@ -78,6 +79,10 @@ export function BoardConfigPanel({
   const [data, setData] = useState<BoardConfig | null>(null);
   const [draft, setDraft] = useState<BoardConfig["config"] | null>(null);
   const [busy, setBusy] = useState(false);
+  // Two views of the one draft, saved by the one button: the hand-built
+  // fields for what most boards change, and a form generated from the schema
+  // for everything project.yaml can hold.
+  const [view, setView] = useState<"common" | "all">("common");
   const [note, setNote] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   // What the config routes are actually addressed with. For an implicit
@@ -290,6 +295,34 @@ export function BoardConfigPanel({
           This board has no <code>project.yaml</code> yet. Saving creates one.
         </p>
       )}
+      <div className="seg" role="group" aria-label="Which settings to show">
+        <button
+          type="button"
+          className={view === "common" ? "on" : ""}
+          onClick={() => setView("common")}
+          title="Outline, stackup, net classes, impedance and fabrication"
+        >
+          Common
+        </button>
+        <button
+          type="button"
+          className={view === "all" ? "on" : ""}
+          onClick={() => setView("all")}
+          title="Every setting project.yaml can hold: planes, vias, placement, test points, routing and the rest, each with what it does"
+        >
+          All settings
+        </button>
+      </div>
+      {view === "all" ? (
+        <SettingsForm
+          schema={data.schema}
+          help={data.help ?? {}}
+          value={draft}
+          onChange={(next) => setDraft(next as BoardConfig["config"])}
+          errors={errors}
+        />
+      ) : (
+      <>
 
       <div className="field-row">
         <label>
@@ -446,8 +479,17 @@ export function BoardConfigPanel({
         onTestPoints={setTestPoints}
         onChange={setImpedance}
       />
+      </>
+      )}
 
-      {errors.length > 0 && (
+      {errors.length > 0 && view === "all" && (
+        <ul className="config-errors" role="alert">
+          {errors.map((msg) => (
+            <li key={msg}>{msg}</li>
+          ))}
+        </ul>
+      )}
+      {errors.length > 0 && view === "common" && (
         <ul className="config-errors" role="alert">
           {routed.rest.map((msg) => (
             <li key={msg}>{msg}</li>
@@ -482,8 +524,9 @@ export function BoardConfigPanel({
           is still the source of truth. Saying so is cheaper than pretending the
           form is complete. */}
       <p className="muted small">
-        Copper zones, test-point policy and placement hints live in the same{" "}
-        <code>project.yaml</code> and are preserved by this form. Stage 5 validates the
+        Copper zones, test-point policy, placement hints and the routing settings live in the
+        same <code>project.yaml</code>: <strong>All settings</strong> above has a field for each.
+        Saving keeps the file's comments. Stage 5 validates the
         whole file against <code>schemas/project_config.v1.json</code> every time it reads
         it, however it was edited.
       </p>

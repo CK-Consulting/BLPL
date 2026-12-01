@@ -856,3 +856,50 @@ describe("fabrication, as fields", () => {
     expect(screen.queryByLabelText("Inner copper (oz)")).toBeNull();
   });
 });
+
+describe("every setting, beside the common ones", () => {
+  const SCHEMA = {
+    type: "object",
+    properties: {
+      project: { type: "object", properties: { name: { type: "string" } } },
+      placement: { type: "object", properties: { edge_margin: { type: "number" } } },
+    },
+  };
+  const HELP = {
+    placement: { label: "Placement", help: "What the placer cannot work out for itself." },
+    "placement.edge_margin": {
+      label: "Edge margin",
+      help: "How far every part's courtyard stays from the board edge.",
+      unit: "mm",
+      default: "1.0",
+    },
+  };
+
+  it("has a field for a setting the common view never had, saved by the same button", async () => {
+    // placement.edge_margin could only be set by editing project.yaml as text.
+    let sent: { config: Record<string, unknown> } | null = null;
+    stub({ schema: SCHEMA, help: HELP } as Partial<typeof CONFIG>, (body) => {
+      sent = body as typeof sent;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    render(<BoardConfigPanel projectId="p" board="core" />);
+    fireEvent.click(await screen.findByRole("button", { name: "All settings" }));
+    expect(screen.getByText("What the placer cannot work out for itself.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("placement.edge_margin"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByText("Save board config"));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.config.placement).toEqual({ edge_margin: 0.5 });
+    // And what the other view shows went with it, untouched.
+    expect(sent!.config.project).toEqual(CONFIG.config.project);
+  });
+
+  it("is one draft under both views: an edit in one is there in the other", async () => {
+    stub({ schema: SCHEMA, help: HELP } as Partial<typeof CONFIG>);
+    render(<BoardConfigPanel projectId="p" board="core" />);
+    fireEvent.change(await screen.findByLabelText("Width (mm)"), { target: { value: "55" } });
+    fireEvent.click(screen.getByRole("button", { name: "All settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Common" }));
+    expect(screen.getByLabelText("Width (mm)")).toHaveValue(55);
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes");
+  });
+});
