@@ -152,6 +152,11 @@ def claim_one(session: Session, worker_id: str, server_key: bytes) -> Claimed | 
     env = json.loads(
         vault.decrypt_secret(server_key, "run-env", run.env_nonce, run.env_ciphertext)
     )
+    # The pipeline names its manifest of written files after this, so the
+    # app's row for a run and the files that run wrote are the same run
+    # (blpl.core.run_manifest). Set here, where a run is handed to a worker,
+    # so every way of executing one carries it.
+    env = {**env, "BLPL_RUN_ID": str(run.id)}
     return Claimed(
         run_id=run.id, project_name=run.project.name, cmd=list(run.cmd), env=env
     )

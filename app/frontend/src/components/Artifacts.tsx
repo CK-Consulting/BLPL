@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { encodePath, getJSON } from "../api";
-import { withBoard } from "../board";
+import { encodePath } from "../api";
+import { Code, langOf } from "./Code";
+import { JsonTree } from "./JsonTree";
+import { Markdown } from "./Markdown";
 
 /**
- * Every artifact the pipeline wrote, rendered by type instead of dumped as raw
- * text. The pipeline's whole debugging model is "narrow to one stage, inspect
+ * One pipeline output, rendered by type instead of dumped as raw text. The
+ * list of them, grouped by run, is in Outputs.tsx.
+ *
+ * The pipeline's whole debugging model is "narrow to one stage, inspect
  * its artifact" — this tab is that model with eyes: Stage 0's warnings with
  * their file:line and fixes, the nets with their classes and the GPIO-map
  * findings, Stage 2's coverage verdict per part. Anything unrecognized falls
  * back to pretty text, so nothing is ever *invisible* here.
  */
 
-type Meta = { name: string; size: number; created: string };
-
-function human(bytes: number): string {
+export function human(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -23,110 +25,156 @@ function human(bytes: number): string {
 // rotated .kicad_pcb can be megabytes, and nobody reads that in a side panel.
 const MAX_INLINE = 1_500_000;
 
-export function Artifacts({
-  projectId,
-  board,
-  reloadToken,
+/** What the viewer needs to know about a file: where it is, how big, and its
+ *  name with the board taken out (`nets.core.json` is `nets.json`), which is
+ *  what decides the view. Matching the name as written is how every typed
+ *  view was lost on a project with more than one board. */
+export type Viewable = { path: string; size: number; plain: string };
+
+/** `nets.core.json` → `nets.json`, `review.core/spice.json` → `review/spice.json`. */
+export function plainName(path: string, board: string | null): string {
+  if (!board) return path;
+  const cut = path.indexOf("/");
+  if (cut >= 0) {
+    const head = path.slice(0, cut);
+    return head.endsWith(`.${board}`) ? head.slice(0, -board.length - 1) + path.slice(cut) : path;
+  }
+  const dotted = `.${board}.`;
+  const at = path.lastIndexOf(dotted);
+  if (at > 0) return path.slice(0, at) + path.slice(at + dotted.length - 1);
+  return path.endsWith(`.${board}`) ? path.slice(0, -board.length - 1) : path;
+}
+
+type Mode = "rendered" | "source";
+
+function ModeToggle({
+  mode,
+  onMode,
+  rendered,
 }: {
-  projectId: string;
-  board: string | null;
-  reloadToken: number;
+  mode: Mode;
+  onMode: (m: Mode) => void;
+  rendered: string;
 }) {
-  const [metas, setMetas] = useState<Meta[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-
-  useEffect(() => {
-    getJSON<{ artifacts: Meta[] }>(
-      withBoard(`/api/projects/${projectId}/artifacts`, board),
-    )
-      .then((r) => {
-        setMetas(r.artifacts);
-        setSelected((cur) => (cur && r.artifacts.some((a) => a.name === cur) ? cur : null));
-      })
-      .catch(() => setMetas([]));
-  }, [projectId, board, reloadToken]);
-
-  if (metas.length === 0)
-    return (
-      <div className="muted pad">
-        No artifacts yet — run <code>stage0-det</code> to produce the first one.
-      </div>
-    );
-
   return (
-    <div className="artifacts">
-      <ul className="artifact-list">
-        {metas.map((m) => (
-          <li key={m.name}>
-            <button
-              className={`artifact-row ${selected === m.name ? "on" : ""}`}
-              onClick={() => setSelected(m.name)}
-              title="Open this pipeline output"
-            >
-              <span className="mono">{m.name}</span>
-              <span className="muted">{human(m.size)}</span>
-              <span className="muted small">{m.created}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <div className="artifact-view">
-        {selected ? (
-          <ArtifactView
-            key={`${projectId}:${selected}:${reloadToken}`}
-            projectId={projectId}
-            meta={metas.find((m) => m.name === selected)!}
-          />
-        ) : (
-          <div className="muted pad">Select an artifact.</div>
-        )}
-      </div>
+    <div className="view-toggle" role="group" aria-label="How to show this file">
+      <button
+        type="button"
+        className={mode === "rendered" ? "on" : ""}
+        aria-pressed={mode === "rendered"}
+        onClick={() => onMode("rendered")}
+      >
+        {rendered}
+      </button>
+      <button
+        type="button"
+        className={mode === "source" ? "on" : ""}
+        aria-pressed={mode === "source"}
+        onClick={() => onMode("source")}
+        title="The file's text, coloured"
+      >
+        Text
+      </button>
     </div>
   );
 }
 
-function ArtifactView({ projectId, meta }: { projectId: string; meta: Meta }) {
-  const url = `/api/projects/${projectId}/artifacts/${encodePath(meta.name)}`;
-  const [data, setData] = useState<unknown>(undefined);
+export function ArtifactView({
+  projectId,
+  file,
+  onGoTab,
+}: {
+  projectId: string;
+  file: Viewable;
+  /** Switch to another central tab, for "this is shown properly over there". */
+  onGoTab?: (tab: "reports") => void;
+}) {
+  const url = `/api/projects/${projectId}/artifacts/${encodePath(file.path)}`;
+  const [text, setText] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const isJson = meta.name.endsWith(".json");
+  const [mode, setMode] = useState<Mode>("rendered");
+  const lang = langOf(file.path);
 
   useEffect(() => {
-    if (meta.size > MAX_INLINE) return;
+    if (file.size > MAX_INLINE) return;
+    let live = true;
+    setText(undefined);
+    setError(null);
     fetch(url, { credentials: "same-origin" })
       .then(async (res) => {
         if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
-        setData(isJson ? await res.json() : await res.text());
+        const body = await res.text();
+        if (live) setText(body);
       })
-      .catch((e) => setError((e as Error).message));
-  }, [url, isJson, meta.size]);
+      .catch((e) => live && setError((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, [url, file.size]);
 
-  if (meta.size > MAX_INLINE)
+  const data = useMemo(() => {
+    if (lang !== "json" || text === undefined) return undefined;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }, [lang, text]);
+
+  if (file.size > MAX_INLINE)
     return (
       <div className="muted pad">
-        {meta.name} is {human(meta.size)} — too large to render inline.{" "}
+        {file.path} is {human(file.size)} — too large to show here.{" "}
         <a className="link" href={url} target="_blank" rel="noreferrer" title="The file as written, in a new tab">
-          Open raw
+          Open it in a new tab
         </a>
       </div>
     );
   if (error) return <div className="muted pad">{error}</div>;
-  if (data === undefined) return <div className="muted pad">Loading…</div>;
+  if (text === undefined) return <div className="muted pad">Loading…</div>;
 
-  const d = data as any;
-  if (isJson && meta.name.startsWith("design_artifact.") && !meta.name.endsWith(".md"))
-    return <DesignArtifactView d={d} />;
-  if (meta.name === "nets.json") return <NetsView d={d} />;
-  if (meta.name === "coverage_report.json") return <CoverageView d={d} />;
-  if (meta.name === "review_report.json" || meta.name === "validation_report.json")
+  if (lang === "markdown")
     return (
       <>
-        <div className="muted pad">The Reports tab renders this one properly — raw view below.</div>
-        <pre className="log">{JSON.stringify(d, null, 2)}</pre>
+        <ModeToggle mode={mode} onMode={setMode} rendered="Rendered" />
+        {mode === "rendered" ? <Markdown text={text} /> : <Code text={text} lang="markdown" />}
       </>
     );
-  if (isJson) return <pre className="log">{JSON.stringify(d, null, 2)}</pre>;
-  return <pre className="log">{String(d)}</pre>;
+
+  if (data !== undefined) {
+    const d = data as any;
+    const typed = file.plain.startsWith("design_artifact.") ? (
+      <DesignArtifactView d={d} />
+    ) : file.plain === "nets.json" ? (
+      <NetsView d={d} />
+    ) : file.plain === "coverage_report.json" ? (
+      <CoverageView d={d} />
+    ) : null;
+    const inReports = ["review_report.json", "validation_report.json", "review_panel.json"].includes(
+      file.plain,
+    );
+    return (
+      <>
+        {inReports && (
+          <div className="muted pad">
+            The Reports tab shows this file as cards and tables.{" "}
+            {onGoTab && (
+              <button type="button" className="link" onClick={() => onGoTab("reports")}>
+                Go to Reports
+              </button>
+            )}
+          </div>
+        )}
+        <ModeToggle mode={mode} onMode={setMode} rendered={typed ? "Tables" : "Tree"} />
+        {mode === "source" ? (
+          <Code text={JSON.stringify(d, null, 2)} lang="json" />
+        ) : (
+          typed ?? <JsonTree data={d} />
+        )}
+      </>
+    );
+  }
+  return <Code text={text} lang={lang} />;
 }
 
 // -- shared pieces ------------------------------------------------------------

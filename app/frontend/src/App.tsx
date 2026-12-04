@@ -28,7 +28,7 @@ import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
 import { ReleasePanel } from "./components/ReleasePanel";
 import { DiffView } from "./components/DiffView";
-import { Artifacts } from "./components/Artifacts";
+import { Outputs } from "./components/Outputs";
 import { ChatPanel } from "./components/ChatPanel";
 import { AskChatButton } from "./components/AskChatButton";
 import { onAskChat } from "./askChat";
@@ -333,7 +333,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           { id: "modules", label: "Modules", hint: "Reusable blocks lifted from finished boards, and their ports" },
           { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
           { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
-          { id: "artifacts", label: "Artifacts", hint: "Every pipeline output in .pipeline/" },
+          { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
           { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
         ]}
         active={tab}
@@ -390,7 +390,12 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       )}
       {tab === "release" && <ReleasePanel projectId={selected} board={board} reloadToken={reloadToken} />}
       {tab === "artifacts" && (
-        <Artifacts projectId={selected} board={board} reloadToken={reloadToken} />
+        <Outputs
+          projectId={selected}
+          board={board}
+          reloadToken={reloadToken}
+          onGoTab={setTab}
+        />
       )}
       {tab === "changes" && <DiffView projectId={selected} reloadToken={reloadToken} />}
     </>
