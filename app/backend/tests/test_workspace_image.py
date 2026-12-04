@@ -70,3 +70,17 @@ def test_workspace_bakes_in_no_secret_and_no_control_plane():
     for ln in _instructions(text):
         if ln.startswith(("ENV ", "ARG ")):
             assert not re.search(r"(KEY|SECRET|TOKEN|PASS)\w*=", ln.split("#")[0]), ln
+
+
+@pytest.mark.parametrize("dockerfile", [BACKEND, WORKSPACE], ids=["backend", "workspace"])
+def test_images_that_run_stage7_carry_the_klc_checker(dockerfile):
+    # Stage 7 looks for it beside the blpl package, at
+    # /app/kicad-library-utils/klc-check/check_symbol.py, and that script
+    # imports from ../common. Neither was copied, so KLC was "skipped: not
+    # found" on every run in the app, on a report that still said ok.
+    lines = _instructions(dockerfile.read_text())
+    for folder in ("klc-check", "common"):
+        assert (
+            f"COPY core/kicad-library-utils/{folder} /app/kicad-library-utils/{folder}" in lines
+        ), f"{dockerfile.parent.name} image does not copy kicad-library-utils/{folder}"
+

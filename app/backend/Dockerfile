@@ -88,6 +88,13 @@ COPY core/pyproject.toml /app/
 COPY core/blpl /app/blpl
 COPY core/schemas /app/schemas
 COPY core/kicad-happy /app/kicad-happy
+# Stage 7's KLC check runs kicad-library-utils' check_symbol.py from the same
+# /app root. It was never copied, so every run in the app reported KLC as
+# "skipped: klc-check not found" while the validation report still said ok.
+# Only the two folders the script imports from: the rest of the submodule is
+# tooling for library maintainers.
+COPY core/kicad-library-utils/klc-check /app/kicad-library-utils/klc-check
+COPY core/kicad-library-utils/common /app/kicad-library-utils/common
 # [all-llm] pulls in the anthropic/openai/ollama SDKs. The webapp lets a project
 # configure a fallback chain over any of the three, and each provider backend
 # lazy-imports its SDK — so without the extra, Stage 0/1 die with
