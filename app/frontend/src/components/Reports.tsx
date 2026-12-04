@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
-import { SimulationCard, ValidationCards, type Simulation, type Validation } from "./CheckCards";
+import {
+  ModelsCard,
+  SimulationCard,
+  ValidationCards,
+  type Models,
+  type Simulation,
+  type Validation,
+} from "./CheckCards";
 
 // The Reports tab renders what the pipeline already knows but only ever said in
 // terminal text: is this board fabricable, did validation pass, and — the app's
@@ -33,6 +40,7 @@ type Review = {
   design_issues?: Finding[];
   expected?: { rule_id: string; count: number }[];
   simulation?: Simulation;
+  models?: Models;
 };
 
 // The mixture-of-experts panel. `sources` and `agreement` are the whole point:
@@ -112,6 +120,14 @@ export function Reports({
       {review !== null && review !== "missing" && !review.skipped && (
         <SimulationCard
           simulation={review.simulation}
+          projectId={projectId}
+          board={board}
+          onOpenFile={onOpenFile}
+        />
+      )}
+      {review !== null && review !== "missing" && !review.skipped && (
+        <ModelsCard
+          models={review.models}
           projectId={projectId}
           board={board}
           onOpenFile={onOpenFile}

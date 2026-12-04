@@ -688,3 +688,106 @@ export function SimulationCard({
     </section>
   );
 }
+
+/** Stage 8's record of the populated board's STEP file (review_report.models). */
+export type Models = {
+  skipped?: boolean;
+  ok?: boolean;
+  reason?: string;
+  step?: string | null;
+  bytes?: number;
+  summary?: { parts: number; ok: number; missing_file: number; no_model: number; none_needed: number };
+  without_a_body?: { ref: string; footprint: string; state: "missing_file" | "no_model"; model: string | null }[];
+};
+
+function megabytes(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function ModelsCard({ models, ...ctx }: Ctx & { models: Models | undefined }) {
+  if (!models) return null;
+  const s = models.summary;
+  const missing = models.without_a_body ?? [];
+  const withBody = s ? s.parts - s.none_needed : 0;
+  // Not a pass or a fail of the board: a part with no model is a part the
+  // enclosure cannot be designed around yet. So the word says what is true
+  // of the file, and only a file that was not written at all reads as fail.
+  const state: State = models.skipped ? "skip" : !models.step ? "fail" : "ok";
+  const word = models.skipped
+    ? "not exported"
+    : !models.step
+      ? "no file"
+      : missing.length
+        ? `${missing.length} without a body`
+        : "complete";
+  const file = models.step ? `/api/projects/${ctx.projectId}/artifacts/${encodePath(models.step)}` : null;
+
+  return (
+    <section className="report-block">
+      <h3>Board in 3D</h3>
+      <div className="check-list">
+        <CheckCard
+          label="STEP"
+          state={state}
+          stateWord={word}
+          sub={
+            models.skipped || !models.step
+              ? models.reason || ""
+              : `${s?.ok ?? 0} of ${withBody} parts have a 3D model`
+          }
+          what="The populated board as one STEP file, every part where the layout put it. Open it in Fusion or any mechanical CAD to design the enclosure around the real part shapes."
+        >
+          {file && (
+            <p>
+              <a className="link" href={file} download={models.step ?? undefined} title="Save the STEP file">
+                Download {models.step}
+              </a>{" "}
+              {models.bytes ? <span className="muted small">({megabytes(models.bytes)})</span> : null}
+            </p>
+          )}
+          {missing.length > 0 && (
+            <>
+              <p>
+                These parts are not in the file. Give each a model: upload the STEP as a 3D model,
+                then name it for the part under <strong>3D models</strong> in the project settings.
+              </p>
+              <table className="check-table">
+                <thead>
+                  <tr>
+                    <th>Part</th>
+                    <th>Footprint</th>
+                    <th>Why</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {missing.map((m) => (
+                    <tr key={m.ref}>
+                      <td className="mono">{m.ref}</td>
+                      <td className="mono">{m.footprint}</td>
+                      <td>
+                        {m.state === "no_model" ? (
+                          "The footprint names no 3D model."
+                        ) : (
+                          <>
+                            The footprint names <code>{m.model}</code>, which is not there.
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+          {s && s.none_needed > 0 && (
+            <p className="muted small">
+              {s.none_needed} footprint{s.none_needed === 1 ? " has" : "s have"} no body to show
+              (fiducials, test pads, mounting holes, parts not fitted) and are not counted.
+            </p>
+          )}
+          {!models.skipped && <FileLink ctx={ctx} name="models_report.json" label="Part by part in" />}
+        </CheckCard>
+      </div>
+    </section>
+  );
+}
