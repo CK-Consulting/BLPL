@@ -513,6 +513,23 @@ models:
 A key that matches no part, or a file that is not in the project, stops
 Stage 5: a model silently not applied is a part silently missing.
 
+### The enclosure handoff, inside Stage 8
+
+Beside the STEP, Stage 8 writes `mech[.<board>].json` and
+`enclosure_handoff[.<board>].zip` (the STEP as `board.step`, `mech.json`, and
+a `READ-ME.txt`). `mech.json` is what an enclosure has to respect, taken from
+the hardware description: the outline and thickness, mounting holes with
+their hole size, connectors, switches, battery contacts, antennas, LEDs and
+test points, every keep-out with what it forbids and which part it is
+around, and every placed part with its position, side, rotation and whether
+it has a body in the STEP.
+
+Both files are measured from the design's own origin (project.yaml's 0, 0),
+with z = 0 at the bottom face of the board. In `mech.json` y runs down the
+board, as in the design; in the STEP y runs up, so a point at (x, y) is at
+(x, -y) there. Part heights are not in `mech.json`: they are in the STEP for
+parts that have a model, and nowhere for parts that do not.
+
 ## Orchestrator
 
 ```bash
