@@ -1,0 +1,65 @@
+# Large files in a bucket
+
+Datasheets, STEP models and vendor archives are large and binary. In git,
+every clone carries every version of every one. BLPL can keep their bytes in
+an S3-compatible bucket instead (Cloudflare R2, Backblaze B2, MinIO, AWS) and
+keep one line per file in git.
+
+## How it is laid out
+
+A folder that holds large files has a `blobs.json` at its top:
+
+```json
+{
+  "schema_version": 1,
+  "files": {
+    "3dmodels/Fanstel.3dshapes/BM20BC.step": {
+      "sha256": "9f2c…",
+      "size": 1843211,
+      "origin": "vendor download"
+    }
+  }
+}
+```
+
+`blobs.json` is committed. The files it names are not: a managed block in the
+folder's `.gitignore` keeps them out. In the bucket a file is stored under its
+SHA-256 (`sha256/9f/9f2c…`), so the same file added twice is stored once, an
+object can never change under a reference to it, and every download is
+checked against the hash that asked for it.
+
+## Settings
+
+| Setting | Also read as | |
+|---|---|---|
+| `BLPL_BLOB_ENDPOINT` | `R2_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com`; must be https |
+| `BLPL_BLOB_BUCKET` | `R2_BUCKET_NAME` | |
+| `BLPL_BLOB_ACCESS_KEY_ID` | `R2_ACCESS_KEY_ID` | |
+| `BLPL_BLOB_SECRET_KEY` | `R2_SECRET_KEY` | |
+| `BLPL_BLOB_REGION` | `R2_REGION` | default `auto` (R2); AWS and B2 need the bucket's region |
+| `BLPL_BLOB_CACHE` | | where fetched files are kept; default `~/.cache/blpl/blobs` |
+
+The bucket stays private. Nothing BLPL does makes an object public; a
+download in a browser goes through a link signed for a few minutes.
+
+## Commands
+
+```bash
+blpl blobs add    --dir libraries 3dmodels/Fanstel.3dshapes/BM20BC.step --origin "vendor download"
+blpl blobs status --dir libraries      # present / missing / changed, per file
+blpl blobs pull   --dir libraries      # fetch what is missing
+```
+
+`status` and `pull` exit 1 when a file on disk differs from its entry. Such a
+file is never overwritten and never uploaded over the entry by itself: which
+of the two is right is yours to decide (`add` it again to record the new
+bytes, or delete it and `pull`).
+
+Removing an entry does not delete the object: another folder, or an older
+commit of this one, may name the same bytes.
+
+## What is not here yet
+
+The pipeline does not fetch by itself before a stage, the app's upload dialog
+does not send files to the bucket, and files are stored as they are: a
+project's own files are not encrypted before upload.
