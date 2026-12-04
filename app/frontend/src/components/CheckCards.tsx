@@ -35,12 +35,24 @@ export type Check = {
   accepted?: Waiver[];
   accepted_count?: number;
   open_connections?: { count?: number; by_kind?: Record<string, number>; error?: string };
-  results?: { file: string; ok: boolean; exit_code?: number; stdout_tail?: string; stderr_tail?: string }[];
+  results?: {
+    file: string;
+    ok: boolean;
+    /** What the checker said, where the report has it: an older one only has `ok`. */
+    state?: "pass" | "violations" | "unreadable";
+    rules?: string[];
+    reason?: string;
+    exit_code?: number;
+    stdout_tail?: string;
+    stderr_tail?: string;
+  }[];
 };
 
 export type Validation = {
   ok: boolean;
   klc_symbols?: Check;
+  /** The project's own symbols. Reported, never part of the verdict. */
+  klc_project_symbols?: Check;
   erc?: Check;
   drc?: Check;
   coverage?: Check & { total?: number; hit?: number; needs_variant?: number; miss?: number };
@@ -304,29 +316,80 @@ function ToolOutput({ c }: { c: Check }) {
   );
 }
 
-function KlcDetail({ c }: { c: Check }) {
-  if (c.skipped) return <p>Not run: {c.reason}</p>;
-  const results = c.results ?? [];
-  if (results.length === 0)
-    return (
-      <p>
-        {c.note ?? "No symbols to check"}. Only symbols the pipeline generated itself (Stage 3,
-        in <code>generated/symbols/</code>) are checked; parts that resolved to a library symbol
-        are not.
-      </p>
-    );
+function KlcFiles({ results }: { results: NonNullable<Check["results"]> }) {
   return (
     <ul className="check-items">
-      {results.map((r) => (
-        <li key={r.file}>
-          <div>
-            <span className={`badge ${r.ok ? "ok" : "fail"}`}>{r.ok ? "pass" : "fail"}</span>{" "}
-            <code>{r.file.split("/").pop()}</code>
-          </div>
-          {!r.ok && <pre className="log">{(r.stdout_tail || r.stderr_tail || "").trim()}</pre>}
-        </li>
-      ))}
+      {results.map((r) => {
+        const state = r.state ?? (r.ok ? "pass" : "violations");
+        return (
+          <li key={r.file}>
+            <details className="check-group" open={false}>
+              <summary>
+                <span className={`badge ${state === "pass" ? "ok" : state === "unreadable" ? "warn" : "fail"}`}>
+                  {state === "pass" ? "pass" : state === "unreadable" ? "not checked" : "does not follow KLC"}
+                </span>{" "}
+                <code>{r.file.split("/").pop()}</code>
+                {r.rules && r.rules.length > 0 && (
+                  <span className="muted small mono"> {r.rules.join(", ")}</span>
+                )}
+              </summary>
+              {state === "unreadable" ? (
+                <p>
+                  The checker could not read this file: {r.reason || "no reason given"}. A symbol
+                  library saved by an older KiCad stops it; open the library in KiCad's symbol
+                  editor and save it to bring it up to date.
+                </p>
+              ) : state === "pass" ? (
+                <p className="muted small">Nothing to report.</p>
+              ) : (
+                <pre className="log">{(r.stdout_tail || r.stderr_tail || "").trim()}</pre>
+              )}
+            </details>
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+function KlcDetail({ c, project }: { c: Check; project?: Check }) {
+  const generated = c.results ?? [];
+  const mine = project?.results ?? [];
+  return (
+    <>
+      <h4>Symbols the pipeline generated</h4>
+      {c.skipped ? (
+        <p>Not run: {c.reason}</p>
+      ) : generated.length === 0 ? (
+        <p>
+          None. Stage 3 generates a symbol only for a part with no library symbol (in{" "}
+          <code>generated/symbols/</code>). A failure here fails validation.
+        </p>
+      ) : (
+        <KlcFiles results={generated} />
+      )}
+      {project && (
+        <>
+          <h4>The project's own symbols</h4>
+          {project.skipped ? (
+            <p>Not run: {project.reason}</p>
+          ) : mine.length === 0 ? (
+            <p>
+              None in <code>libraries/symbols/</code>.
+            </p>
+          ) : (
+            <>
+              <p className="muted small">
+                For information: these never fail validation. KiCad's convention is the bar for
+                KiCad's own library, and a vendor's symbol drawn its own way is still the right
+                symbol. Open a file to read what the checker said about each rule.
+              </p>
+              <KlcFiles results={mine} />
+            </>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
@@ -508,6 +571,21 @@ function countLabel(c: Check): string {
   return parts.join(" · ");
 }
 
+/** "2 generated pass · 11 project symbols: 7 off convention, 4 not checked". */
+function klcSummary(c: Check, project?: Check): string {
+  const parts: string[] = [];
+  const gen = c.results ?? [];
+  parts.push(gen.length ? `${gen.filter((r) => r.ok).length}/${gen.length} generated pass` : "no generated symbols");
+  const mine = project?.results ?? [];
+  if (mine.length) {
+    const off = mine.filter((r) => (r.state ?? (r.ok ? "pass" : "violations")) === "violations").length;
+    const unread = mine.filter((r) => r.state === "unreadable").length;
+    const bits = [off ? `${off} off convention` : "", unread ? `${unread} not checked` : ""].filter(Boolean);
+    parts.push(`${mine.length} project symbol${mine.length === 1 ? "" : "s"}${bits.length ? `: ${bits.join(", ")}` : " pass"}`);
+  }
+  return parts.join(" · ");
+}
+
 function stateOf(c: Check): State {
   return c.skipped ? "skip" : c.ok ? "ok" : "fail";
 }
@@ -529,10 +607,10 @@ export function ValidationCards({
           <CheckCard
             label="KLC"
             state={stateOf(klc)}
-            sub={klc.skipped ? klc.reason : klc.note}
-            what="KiCad Library Convention check: KiCad's own rules for how a symbol is drawn and named, run on the symbols the pipeline generated."
+            sub={klc.skipped ? klc.reason : klcSummary(klc, validation.klc_project_symbols)}
+            what="KiCad Library Convention check: KiCad's own rules for how a symbol is drawn and named. Run on the symbols the pipeline generated, which must pass, and on the project's own, for information."
           >
-            <KlcDetail c={klc} />
+            <KlcDetail c={klc} project={validation.klc_project_symbols} />
           </CheckCard>
         )}
         {erc && (

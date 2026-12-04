@@ -184,7 +184,36 @@ describe("the validation cards", () => {
     serve({});
     render(<ValidationCards validation={validation} projectId="p" board={null} />);
     await userEvent.click(screen.getByRole("button", { name: /KLC/ }));
-    expect(screen.getByText(/Only symbols the pipeline generated itself/)).toBeTruthy();
+    expect(screen.getByText(/Stage 3 generates a symbol only for a part with no library symbol/)).toBeTruthy();
+  });
+
+  it("KLC shows the project's own symbols for information, with what the checker said", async () => {
+    serve({});
+    const withProject: Validation = {
+      ...validation,
+      klc_project_symbols: {
+        ok: false,
+        skipped: false,
+        results: [
+          { file: "/p/libraries/symbols/BM20BC.kicad_sym", ok: false, state: "violations",
+            rules: ["S4.2", "S5.1"], stdout_tail: "Violating S4.2\n  Pins should be grouped by function" },
+          { file: "/p/libraries/symbols/old.kicad_sym", ok: false, state: "unreadable",
+            reason: 'Version of symbol file is "20211014", not "20251024"' },
+          { file: "/p/libraries/symbols/good.kicad_sym", ok: true, state: "pass" },
+        ],
+      },
+    };
+    render(<ValidationCards validation={withProject} projectId="p" board={null} />);
+    // The card still passes: project symbols do not decide it.
+    const head = screen.getByRole("button", { name: /KLC/ });
+    expect(head.textContent).toContain("pass");
+    expect(head.textContent).toContain("3 project symbols: 1 off convention, 1 not checked");
+    await userEvent.click(head);
+    expect(screen.getByText("BM20BC.kicad_sym")).toBeTruthy();
+    expect(screen.getByText("S4.2, S5.1")).toBeTruthy();
+    expect(screen.getByText(/these never fail validation/)).toBeTruthy();
+    expect(screen.getByText(/A symbol\s+library saved by an older KiCad stops it/)).toBeTruthy();
+    expect(screen.getByText(/Pins should be grouped by function/)).toBeTruthy();
   });
 });
 
