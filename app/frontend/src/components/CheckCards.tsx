@@ -748,8 +748,9 @@ export function ModelsCard({ models, ...ctx }: Ctx & { models: Models | undefine
           {missing.length > 0 && (
             <>
               <p>
-                These parts are not in the file. Give each a model: upload the STEP as a 3D model,
-                then name it for the part under <strong>3D models</strong> in the project settings.
+                These parts are not in the file. Give each a model: upload the STEP as a 3D model
+                (the upload button above the file tree), then name it for the part under{" "}
+                <strong>3D models</strong> in Project settings → Board → All settings.
               </p>
               <table className="check-table">
                 <thead>
