@@ -28,6 +28,8 @@ class Entry:
     what: str         # one sentence, for someone who has not met the file
     # Where the app shows the same content as more than text, if anywhere.
     shown_in: str = ""
+    # A tool's working file, not something to read: listed folded away.
+    work: bool = False
 
 
 CATALOG: tuple[Entry, ...] = (
@@ -53,7 +55,7 @@ CATALOG: tuple[Entry, ...] = (
           "The whole board as one document: parts, nets, placement, outline and rules. "
           "It is what the KiCad files are generated from."),
     Entry(r"hdm\.plugin\.json", "stage6", "Hardware description (for KiCad)",
-          "The hardware description as JSON, for the step that runs inside KiCad's own Python."),
+          "The hardware description as JSON, for the step that runs inside KiCad's own Python.", work=True),
     Entry(r"manual_library_work\.md", "stage5", "Placeholder parts",
           "Parts standing in for a real symbol or footprint that has to be supplied by hand "
           "before the board can be built.", "reports"),
@@ -66,13 +68,13 @@ CATALOG: tuple[Entry, ...] = (
           "The KiCad project file that goes with the schematic and board of the same time: "
           "net classes and design rules."),
     Entry(rf".+_{_STAMP}\.kicad_prl", "stage6", "KiCad local settings",
-          "KiCad's own per-user view settings for that project. Not part of the design."),
+          "KiCad's own per-user view settings for that project. Not part of the design.", work=True),
     Entry(r"(sym|fp)-lib-table", "stage6", "Library table",
           "Tells KiCad where each symbol or footprint library used by the generated project is."),
     Entry(r"lib-items\.json", "stage6", "Library items used",
           "The symbols and footprints this board takes from each library."),
     Entry(r"lib-merge/.+", "stage6", "Merged footprint library",
-          "Footprints gathered from several library folders of the same name, so KiCad sees one."),
+          "Footprints gathered from several library folders of the same name, so KiCad sees one.", work=True),
     Entry(r"emitter_report\.json", "stage6", "Generation report",
           "What the KiCad generator did: library tables it wrote, anything it could not resolve, "
           "and which commit of each library the board was built from."),
@@ -80,7 +82,7 @@ CATALOG: tuple[Entry, ...] = (
           "Whether the board was routed, by which router, how many connections were left open, "
           "and each attempt."),
     Entry(r"autoroute/.+", "stage6a", "Routing work files",
-          "The router's working copies: the board before routing, each attempt, and the router's own files."),
+          "The router's working copies: the board before routing, each attempt, and the router's own files.", work=True),
     Entry(r"erc_report\.json", "stage7", "ERC report",
           "KiCad's electrical rules check of the schematic, violation by violation.", "reports"),
     Entry(r"drc_report\.json", "stage7", "DRC report",
@@ -110,9 +112,9 @@ CATALOG: tuple[Entry, ...] = (
     Entry(r"review/parasitics\.json", "stage8", "Extracted parasitics",
           "Track resistance and inductance taken from the board for the simulation."),
     Entry(r"review/spice_work/.+", "stage8", "Simulation work files",
-          "The netlist, log and raw output of one simulated subcircuit."),
+          "The netlist, log and raw output of one simulated subcircuit.", work=True),
     Entry(r"review/.+", "stage8", "Review work file",
-          "A file the review's analyzers wrote for their own use."),
+          "A file the review's analyzers wrote for their own use.", work=True),
     Entry(rf"review_panel(_{_STAMP})?\.json", "review-panel", "Review panel",
           "Findings from several models reviewing the same board, merged, with who raised each.",
           "reports"),
@@ -120,7 +122,7 @@ CATALOG: tuple[Entry, ...] = (
           "Whether the boards of the project fit each other, connector pin by connector pin.",
           "preflight"),
     Entry(r"analysis/.+", "stage8", "Lookup cache",
-          "Answers from distributors kept so the next review does not ask again."),
+          "Answers from distributors kept so the next review does not ask again.", work=True),
 )
 
 _COMPILED = tuple((re.compile(e.pattern), e) for e in CATALOG)
@@ -165,5 +167,6 @@ def describe(path: str, boards: list[str] | tuple[str, ...] = ()) -> dict:
     for rx, e in _COMPILED:
         if rx.fullmatch(plain):
             return {"stage": e.stage, "title": e.title, "what": e.what,
-                    "shown_in": e.shown_in, "board": board, "known": True}
-    return {"stage": "", "title": "", "what": "", "shown_in": "", "board": board, "known": False}
+                    "shown_in": e.shown_in, "work": e.work, "board": board, "known": True}
+    return {"stage": "", "title": "", "what": "", "shown_in": "", "work": False,
+            "board": board, "known": False}

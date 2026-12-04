@@ -192,7 +192,16 @@ def test_the_board_is_taken_out_of_the_name_wherever_it_is_written() -> None:
 
 def test_an_unknown_file_is_reported_as_unknown_not_dropped() -> None:
     d = artifact_catalog.describe("something_new.core.bin", BOARDS)
-    assert d == {"stage": "", "title": "", "what": "", "shown_in": "", "board": "core", "known": False}
+    assert d == {"stage": "", "title": "", "what": "", "shown_in": "", "work": False,
+                 "board": "core", "known": False}
+
+
+def test_working_files_are_marked_so_a_list_can_fold_them_away() -> None:
+    work = {n for n in KNOWN if artifact_catalog.describe(n, BOARDS)["work"]}
+    assert "review.core/spice_work/a.cir" in work and "autoroute/x.dsn" in work
+    assert "verdacor-ear-tag-bm20_2026-11-10_183920Z.kicad_prl" in work
+    # The reports a person reads are not.
+    assert not work & {"drc_report.json", "review/spice.json", "review.md", "hdm.yaml"}
 
 
 def test_a_stage_the_catalogue_names_is_one_the_run_log_names() -> None:
