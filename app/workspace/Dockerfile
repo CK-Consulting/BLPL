@@ -76,6 +76,9 @@ COPY core/pyproject.toml /app/
 COPY core/blpl /app/blpl
 COPY core/schemas /app/schemas
 COPY core/kicad-happy /app/kicad-happy
+# Stage 7's KLC check; see the same lines in the backend's Dockerfile.
+COPY core/kicad-library-utils/klc-check /app/kicad-library-utils/klc-check
+COPY core/kicad-library-utils/common /app/kicad-library-utils/common
 RUN pip install --no-cache-dir -e /app[all-llm]
 COPY plugin/blpl_kicad_plugin /app/plugin/blpl_kicad_plugin
 
