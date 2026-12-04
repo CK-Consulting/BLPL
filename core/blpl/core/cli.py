@@ -36,6 +36,7 @@ from . import (
     stage8_review,
 )
 from . import doctor as _doctor
+from . import run_manifest
 from . import symbol_resolution
 from . import init_project as _init
 
@@ -849,6 +850,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
     def _attempt(stage: str, fn, note: str = "") -> int:
         nonlocal worst_rc
         print(f"==> {stage}{' ' + note if note else ''}", file=sys.stderr)
+        rec = run_manifest.active()
+        if rec is not None:
+            # Each stage is a step of the run's manifest, with the files it
+            # wrote. `--board all` comes through here once per board.
+            with rec.step(stage, board=getattr(args, "board", None)) as entry:
+                rc = _attempt_inner(fn)
+                entry["exit_code"] = rc
+        else:
+            rc = _attempt_inner(fn)
+        worst_rc = max(worst_rc, rc)
+        if rc != 0 and not args.continue_on_error:
+            print(f"==> {stage} returned {rc}; halting (use --continue-on-error to proceed)", file=sys.stderr)
+        return rc
+
+    def _attempt_inner(fn) -> int:
         try:
             rc = fn()
         except Exception:
@@ -861,9 +877,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
             # are not Exception subclasses, so Ctrl-C still stops the run.
             traceback.print_exc()
             rc = 1
-        worst_rc = max(worst_rc, rc)
-        if rc != 0 and not args.continue_on_error:
-            print(f"==> {stage} returned {rc}; halting (use --continue-on-error to proceed)", file=sys.stderr)
         return rc
 
     # Thin namespaces reused for the per-stage command functions.
@@ -2093,7 +2106,22 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_cmd_stage5)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    # Record which files this command writes under .pipeline/, so the app can
+    # show a run's outputs together (see run_manifest). Only for a command
+    # that names a project that exists; `init` creates one and has nothing to
+    # compare against.
+    proj = getattr(args, "project_dir", None)
+    if not proj or not Path(proj).is_dir():
+        return args.func(args)
+    with run_manifest.recording(
+        Path(proj), command=args.cmd, board=getattr(args, "board", None)
+    ) as rec:
+        rc: int | None = None
+        try:
+            rc = args.func(args)
+            return rc
+        finally:
+            rec.finish(rc)
 
 
 if __name__ == "__main__":

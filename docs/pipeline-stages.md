@@ -482,6 +482,25 @@ blpl run --project-dir <proj> --from stage0 --to stage8 [--continue-on-error] [-
 
 `--from` / `--to` can be any `stageN`, or `stage6a` (default `stage0` → `stage8`). With `--continue-on-error`, non-zero exits from a stage don't abort the run — useful when Stage 3 pending prompts or Stage 2 misses shouldn't block Stage 6 emission. Stage 6a, the autoroute, is a stage of its own: `--to stage6` emits without routing, `--from stage6a` routes the board already emitted, and `--no-autoroute` skips it while still announcing it. It is 6a rather than a renumber so that Stage 7 and Stage 8 mean the same work in every run log and report written before it. On a multi-board project `--board all` runs every board in turn and then the cross-board check.
 
+### Which run wrote which file
+
+Every command that writes under `.pipeline/` leaves a manifest at
+`.pipeline/runs/<run-id>.json`: the command, the board, start and end, and one
+entry per stage with the files that stage created or changed (path, size,
+time). It is made by listing the folder before and after each stage, so a
+stage does not have to report anything. The run id is the app's run number
+when the app started the run (it sets `BLPL_RUN_ID`), and `cli-<time>-<pid>`
+from a shell. The newest 200 manifests are kept.
+
+A manifest names files; it does not keep them. Reports have fixed names and
+the next run overwrites them, so an old manifest's `validation_report.json`
+is no longer that run's file. Compare the entry's `modified` time with the
+file's to tell. The KiCad files are timestamped and are kept.
+
+What each file holds is described in one table,
+`core/blpl/core/artifact_catalog.py`, which the app reads to label its list of
+outputs.
+
 ## Multi-board projects
 
 A project is almost never one board. A `project.md` at the project root declares the boards, and each board's design markdown moves into a subdirectory named after it:

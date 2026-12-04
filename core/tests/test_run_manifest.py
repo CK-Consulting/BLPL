@@ -1,0 +1,200 @@
+"""Which run wrote which files under .pipeline/, and what each file is."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from blpl.core import artifact_catalog, cli, run_manifest
+
+
+def _write(path: Path, text: str = "x") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    # Two writes inside one clock tick must still read as a change.
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+
+
+def test_a_step_records_what_is_new_and_what_changed_and_nothing_else(tmp_path: Path) -> None:
+    pipe = tmp_path / ".pipeline"
+    _write(pipe / "bom.json", "old")
+    _write(pipe / "nets.json", "untouched")
+    rec = run_manifest.Recorder(tmp_path, command="run", board="core", run_id="42")
+
+    with rec.step("stage1", board="core") as entry:
+        _write(pipe / "bom.json", "newer and longer")
+        _write(pipe / "review.core" / "spice.json", "{}")
+        entry["exit_code"] = 0
+    rec.finish(0)
+
+    saved = json.loads((pipe / "runs" / "42.json").read_text())
+    assert saved["run_id"] == "42" and saved["source"] == "app" and saved["exit_code"] == 0
+    (step,) = saved["steps"]
+    assert step["step"] == "stage1" and step["board"] == "core" and step["exit_code"] == 0
+    assert sorted(f["path"] for f in step["files"]) == ["bom.json", "review.core/spice.json"]
+    assert {f["path"]: f["size"] for f in step["files"]}["bom.json"] == len("newer and longer")
+
+
+def test_files_no_step_claimed_are_filed_under_the_command(tmp_path: Path) -> None:
+    rec = run_manifest.Recorder(tmp_path, command="stage7", run_id="7")
+    _write(tmp_path / ".pipeline" / "drc_report.json")
+    rec.finish(1)
+    (step,) = json.loads(rec.path.read_text())["steps"]
+    assert step["step"] == "stage7" and step["exit_code"] == 1
+    assert [f["path"] for f in step["files"]] == ["drc_report.json"]
+
+
+def test_a_command_that_writes_nothing_leaves_no_manifest(tmp_path: Path) -> None:
+    (tmp_path / ".pipeline").mkdir()
+    rec = run_manifest.Recorder(tmp_path, command="skills", run_id="9")
+    with rec.step("skills"):
+        pass
+    rec.finish(0)
+    assert not (tmp_path / ".pipeline" / "runs").exists()
+
+
+def test_the_manifest_is_on_disk_after_each_step_not_only_at_the_end(tmp_path: Path) -> None:
+    # The app cancels a run by killing it. The stages that finished are what
+    # someone then wants to see.
+    rec = run_manifest.Recorder(tmp_path, command="run", run_id="k")
+    with rec.step("stage0"):
+        _write(tmp_path / ".pipeline" / "design_artifact.deterministic.json")
+    saved = json.loads(rec.path.read_text())
+    assert [s["step"] for s in saved["steps"]] == ["stage0"]
+    assert saved["ended"] is None and saved["exit_code"] is None
+
+
+def test_other_tools_folders_and_the_manifests_themselves_are_not_outputs(tmp_path: Path) -> None:
+    pipe = tmp_path / ".pipeline"
+    rec = run_manifest.Recorder(tmp_path, command="run", run_id="h")
+    with rec.step("stage6"):
+        _write(pipe / ".history" / ".git" / "index")       # KiCad's local history
+        _write(pipe / "archive" / "old.kicad_pcb")
+        _write(pipe / "runs" / "someone-else.json", "{}")
+        _write(pipe / "hdm.yaml")
+    (step,) = json.loads(rec.path.read_text())["steps"]
+    assert [f["path"] for f in step["files"]] == ["hdm.yaml"]
+
+
+def test_the_run_id_comes_from_the_environment_and_cannot_leave_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(run_manifest.RUN_ID_ENV, "../../etc/passwd")
+    rec = run_manifest.Recorder(tmp_path, command="run")
+    assert rec.path.parent == tmp_path / ".pipeline" / "runs"
+    assert "/" not in rec.run_id and ".." not in rec.run_id.split("-")
+    assert rec.record["source"] == "app"
+
+    monkeypatch.delenv(run_manifest.RUN_ID_ENV)
+    shell = run_manifest.Recorder(tmp_path, command="run")
+    assert shell.run_id.startswith("cli-") and shell.record["source"] == "cli"
+
+
+def test_load_all_is_newest_first_and_skips_a_damaged_file(tmp_path: Path) -> None:
+    d = tmp_path / ".pipeline" / "runs"
+    d.mkdir(parents=True)
+    (d / "a.json").write_text(json.dumps({"run_id": "a", "started": "2026-01-01T00:00:00Z", "steps": []}))
+    (d / "b.json").write_text(json.dumps({"run_id": "b", "started": "2026-02-01T00:00:00Z", "steps": []}))
+    (d / "broken.json").write_text("{not json")
+    assert [r["run_id"] for r in run_manifest.load_all(tmp_path)] == ["b", "a"]
+
+
+def test_only_the_newest_manifests_are_kept(tmp_path: Path) -> None:
+    d = tmp_path / ".pipeline" / "runs"
+    d.mkdir(parents=True)
+    for i in range(5):
+        p = d / f"{i}.json"
+        p.write_text("{}")
+        os.utime(p, (1000 + i, 1000 + i))
+    run_manifest._prune(d, keep=2)
+    assert sorted(p.name for p in d.iterdir()) == ["3.json", "4.json"]
+
+
+def test_a_cli_stage_leaves_a_manifest_naming_what_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(run_manifest.RUN_ID_ENV, "101")
+    (tmp_path / "board.md").write_text(
+        "# T\n\n## BOM\n\n| Ref | MPN | Manufacturer | Package | Qty |\n|---|---|---|---|---|\n"
+        "| R1 | RC0402FR-0710KL | Yageo | 0402 | 1 |\n"
+    )
+    cli.main(["stage0-det", "--project-dir", str(tmp_path)])
+    saved = json.loads((tmp_path / ".pipeline" / "runs" / "101.json").read_text())
+    assert saved["command"] == "stage0-det" and saved["ended"]
+    written = [f["path"] for s in saved["steps"] for f in s["files"]]
+    assert "design_artifact.deterministic.json" in written
+
+
+def test_the_run_command_records_one_step_per_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(run_manifest.RUN_ID_ENV, "102")
+    (tmp_path / "board.md").write_text(
+        "# T\n\n## BOM\n\n| Ref | MPN | Manufacturer | Package | Qty |\n|---|---|---|---|---|\n"
+        "| R1 | RC0402FR-0710KL | Yageo | 0402 | 1 |\n"
+    )
+    cli.main(["run", "--project-dir", str(tmp_path), "--to", "stage0"])
+    saved = json.loads((tmp_path / ".pipeline" / "runs" / "102.json").read_text())
+    assert [s["step"] for s in saved["steps"]] == ["stage0-det"]
+    assert [f["path"] for f in saved["steps"][0]["files"]] == ["design_artifact.deterministic.json"]
+
+
+# --- the catalogue ------------------------------------------------------------
+
+BOARDS = ["core", "sb-ant", "ant"]
+
+# Real names, from a single-board and a seven-board project.
+KNOWN = [
+    "design_artifact.deterministic.json", "design_artifact.deterministic.sb-ant.json",
+    "bom.json", "bom.core.json", "coverage_report.core.json", "gaps.json", "gaps.md",
+    "nets.sb-ant.json", "hdm.yaml", "hdm.core.yaml", "manual_library_work.md",
+    "pathfinder-handheld_core_2026-10-24_052630Z.kicad_sch",
+    "pathfinder-handheld_core_2026-10-24_052630Z.kicad_pcb",
+    "verdacor-ear-tag-bm20_2026-11-10_183920Z.kicad_pro",
+    "verdacor-ear-tag-bm20_2026-11-10_183920Z.kicad_prl",
+    "sym-lib-table", "fp-lib-table.core", "lib-items.core.json",
+    "lib-merge/Diode_SMD.pretty/D_SOD-323.kicad_mod",
+    "emitter_report.json", "autoroute_report.core.json",
+    "autoroute.core/x.pre-autoroute.kicad_pcb", "autoroute/x.dsn",
+    "erc_report.core.json", "drc_report.json", "open_connections.core.json",
+    "validation_report.json", "review_report.core.json", "review.md", "review.core.md",
+    "review/spice.json", "review.core/emc.json", "review.core/spice_work/a.cir",
+    "review/capability_mode.json", "review_panel.json",
+    "review_panel_2026-10-24_052630Z.core.json", "crossboard.json",
+    "analysis/lifecycle_cache.json",
+]
+
+
+@pytest.mark.parametrize("name", KNOWN)
+def test_every_file_the_pipeline_writes_has_a_description(name: str) -> None:
+    d = artifact_catalog.describe(name, BOARDS)
+    assert d["known"], name
+    assert d["stage"] and d["title"] and d["what"].endswith("."), name
+
+
+def test_the_board_is_taken_out_of_the_name_wherever_it_is_written() -> None:
+    s = artifact_catalog.strip_board
+    assert s("nets.core.json", BOARDS) == ("nets.json", "core")
+    assert s("nets.json", BOARDS) == ("nets.json", None)
+    assert s("fp-lib-table.core", BOARDS) == ("fp-lib-table", "core")
+    assert s("review.core/spice.json", BOARDS) == ("review/spice.json", "core")
+    assert s("review/spice.json", BOARDS) == ("review/spice.json", None)
+    assert s("p_core_2026-10-24_052630Z.kicad_pcb", BOARDS) == ("p_2026-10-24_052630Z.kicad_pcb", "core")
+    # sb-ant, not a board called ant with "sb-" left in the name.
+    assert s("bom.sb-ant.json", BOARDS) == ("bom.json", "sb-ant")
+    # A report whose own name contains a dot is not a board qualifier.
+    assert s("design_artifact.deterministic.json", BOARDS) == ("design_artifact.deterministic.json", None)
+
+
+def test_an_unknown_file_is_reported_as_unknown_not_dropped() -> None:
+    d = artifact_catalog.describe("something_new.core.bin", BOARDS)
+    assert d == {"stage": "", "title": "", "what": "", "shown_in": "", "board": "core", "known": False}
+
+
+def test_a_stage_the_catalogue_names_is_one_the_run_log_names() -> None:
+    known = set(cli._STAGE_ORDER) | {"review-panel", "crossboard"}
+    assert {e.stage for e in artifact_catalog.CATALOG} <= known
