@@ -326,6 +326,29 @@ def test_read_artifact_refuses_path_escape(unlocked, tmp_path: Path) -> None:
     assert r.status_code == 404
 
 
+def test_read_artifact_reaches_the_review_folder(unlocked) -> None:
+    # Stage 8's analyzers write under review/ (review.<board>/ on a
+    # multi-board project). The Reports tab's simulation detail is there, and
+    # a route that took a bare name could not address it.
+    proj = _seed_project(unlocked)
+    review = proj / ".pipeline" / "review.core"
+    review.mkdir()
+    (review / "spice.json").write_text('{"simulation_results": [{"status": "warn"}]}')
+    r = unlocked.get("/api/projects/alpha/artifacts/review.core/spice.json")
+    assert r.status_code == 200
+    assert r.json()["simulation_results"][0]["status"] == "warn"
+
+
+def test_read_artifact_refuses_an_escape_through_a_subfolder(unlocked) -> None:
+    proj = _seed_project(unlocked)
+    (proj / ".pipeline" / "review").mkdir()
+    (proj / "project.yaml").write_text("name: alpha\n")
+    # Encoded so the client does not fold the dots away before sending.
+    for path in ("review/%2e%2e/%2e%2e/project.yaml", "review/..%2F..%2Fproject.yaml"):
+        r = unlocked.get(f"/api/projects/alpha/artifacts/{path}")
+        assert r.status_code == 404, path
+
+
 def test_conversation_create_append_and_read(unlocked) -> None:
     _seed_project(unlocked)
     created = unlocked.post(

@@ -193,6 +193,31 @@ button.danger { background: #3a1a1d; border-color: #5a2a2e; color: #ff8e8e; }
 .check-pill.fail .check-state { background: #3a1a1d; color: #ff8e8e; }
 .check-pill.skip .check-state { background: #24262c; color: #aab3bd; }
 .check-sub { color: #9aa4b0; font-size: 12px; margin-top: .25rem; }
+/* The same checks as cards that open: a row each, so the detail has the full width. */
+.check-list { display: flex; flex-direction: column; gap: .4rem; }
+.check-card { border-radius: 8px; border: 1px solid #6b6f75; background: #15181d; }
+.check-card.ok .check-state { background: #16351f; color: #6ee7a0; }
+.check-card.fail .check-state { background: #3a1a1d; color: #ff8e8e; }
+.check-card.skip .check-state { background: #24262c; color: #aab3bd; }
+.check-head { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; background: transparent; border: none; color: #e6e6e6; padding: .55rem .7rem; font: inherit; cursor: pointer; }
+.check-head:hover { background: #1c2027; }
+.check-head .check-name { font-weight: 600; min-width: 5.5rem; }
+.check-head .check-state { padding: .1rem .45rem; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.check-head .check-sub { margin-top: 0; flex: 1; min-width: 0; }
+.check-head .chevron { margin-left: auto; }
+.check-body { padding: .2rem .7rem .7rem; border-top: 1px solid #24262c; display: flex; flex-direction: column; gap: .5rem; font-size: 13px; }
+.check-body p, .check-body h4 { margin: .3rem 0 0; }
+.check-body h4 { font-size: 13px; }
+.check-groups { display: flex; flex-direction: column; gap: .25rem; }
+.check-group > summary { cursor: pointer; padding: .25rem 0; }
+.check-group > summary .sev { margin: 0 .35rem 0 .15rem; }
+.check-items { list-style: none; margin: .2rem 0 .4rem; padding: 0 0 0 1.2rem; display: flex; flex-direction: column; gap: .45rem; max-height: 22rem; overflow: auto; }
+.check-body .log { max-height: 14rem; overflow: auto; margin: .3rem 0 0; }
+.check-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.check-table th, .check-table td { text-align: left; padding: .25rem .5rem; border-bottom: 1px solid #24262c; vertical-align: top; }
+.check-table th { color: #adb1b6; font-weight: 500; }
+.check-table .mono, .check-items .mono { font-family: ui-monospace, monospace; }
+.check-file code { color: #c9d1d9; }
 
 .sev { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-top: .4rem; flex: 0 0 auto; }
 .sev.error { background: #ff6b6b; }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
+import { SimulationCard, ValidationCards, type Simulation, type Validation } from "./CheckCards";
 
 // The Reports tab renders what the pipeline already knows but only ever said in
 // terminal text: is this board fabricable, did validation pass, and — the app's
@@ -20,21 +21,6 @@ type Finding = {
   recommendation?: string;
   components?: string[];
   refdes?: string;
-};
-
-// Simulation has four outcomes, not two, and the three that are not "it passed"
-// all look like silence if you only count failures: nobody ran it, nothing was
-// simulatable, or every testbench ran and measured nothing.
-type Simulation = {
-  skipped?: boolean;
-  nothing_to_simulate?: boolean;
-  nothing_measured?: boolean;
-  reason?: string;
-  headline?: string;
-  simulator?: string;
-  parasitics?: boolean;
-  parasitics_note?: string;
-  counts?: { total: number; pass: number; warn: number; fail: number; skip: number };
 };
 
 type Review = {
@@ -83,30 +69,17 @@ type Panel = {
   findings: PanelFinding[];
 };
 
-type Check = {
-  ok: boolean;
-  skipped: boolean;
-  reason?: string;
-  note?: string;
-  violation_count?: number;
-  unconnected_count?: number;
-};
-type Validation = {
-  ok: boolean;
-  klc_symbols?: Check;
-  erc?: Check;
-  drc?: Check;
-  coverage?: Check & { total?: number; hit?: number; needs_variant?: number; miss?: number };
-};
-
 export function Reports({
   projectId,
   board,
   reloadToken,
+  onOpenFile,
 }: {
   projectId: string;
   board: string | null;
   reloadToken: number;
+  /** Open a project file in the central panel, for the "open the file" links. */
+  onOpenFile?: (path: string) => void;
 }) {
   const [review, setReview] = useState<Review | null | "missing">(null);
   const [validation, setValidation] = useState<Validation | null | "missing">(null);
@@ -130,8 +103,20 @@ export function Reports({
   return (
     <div className="reports">
       <FabBanner review={review} />
-      <ValidationCard validation={validation} />
-      <SimulationCard review={review} />
+      <ValidationCards
+        validation={validation}
+        projectId={projectId}
+        board={board}
+        onOpenFile={onOpenFile}
+      />
+      {review !== null && review !== "missing" && !review.skipped && (
+        <SimulationCard
+          simulation={review.simulation}
+          projectId={projectId}
+          board={board}
+          onOpenFile={onOpenFile}
+        />
+      )}
       <ReviewSection review={review} />
       <PanelSection panel={panel} />
     </div>
@@ -163,99 +148,6 @@ function FabBanner({ review }: { review: Review | null | "missing" }) {
       {s.emitter > 0 && <span>{s.emitter} emitter defect(s) mean the pipeline mis-built it. </span>}
       The board opens and renders, which is exactly what makes this dangerous.
     </div>
-  );
-}
-
-function ValidationCard({ validation }: { validation: Validation | null | "missing" }) {
-  if (validation === null) return <div className="muted pad">Loading validation…</div>;
-  if (validation === "missing")
-    return <div className="muted pad">No validation yet — run <code>stage7</code>.</div>;
-
-  const cov = validation.coverage;
-  return (
-    <section className="report-block">
-      <h3>Validation (Stage 7)</h3>
-      <div className="check-grid">
-        <CheckPill label="KLC" c={validation.klc_symbols} />
-        <CheckPill label="ERC" c={validation.erc} detail={(c) => countLabel(c)} />
-        <CheckPill label="DRC" c={validation.drc} detail={(c) => countLabel(c)} />
-        <CheckPill
-          label="Coverage"
-          c={cov}
-          detail={() =>
-            cov && cov.total != null ? `${cov.hit}/${cov.total} hit · ${cov.miss} miss` : ""
-          }
-        />
-      </div>
-    </section>
-  );
-}
-
-function countLabel(c: Check): string {
-  const parts: string[] = [];
-  if (c.violation_count) parts.push(`${c.violation_count} violations`);
-  if (c.unconnected_count) parts.push(`${c.unconnected_count} unconnected`);
-  return parts.join(" · ");
-}
-
-function CheckPill({
-  label,
-  c,
-  detail,
-}: {
-  label: string;
-  c?: Check;
-  detail?: (c: Check) => string;
-}) {
-  if (!c) return null;
-  const state = c.skipped ? "skip" : c.ok ? "ok" : "fail";
-  const sub = c.skipped ? c.reason : detail ? detail(c) : c.note;
-  return (
-    <div className={`check-pill ${state}`}>
-      <div className="check-top">
-        <span>{label}</span>
-        <span className="check-state">{state === "ok" ? "pass" : state === "fail" ? "fail" : "skipped"}</span>
-      </div>
-      {sub && <div className="check-sub">{sub}</div>}
-    </div>
-  );
-}
-
-function SimulationCard({ review }: { review: Review | null | "missing" }) {
-  if (review === null || review === "missing" || review.skipped) return null;
-  const sim = review.simulation;
-  if (!sim) return null;
-
-  // The banner above says "no blockers" off placeholder and emitter counts
-  // alone. Analog correctness is not in that verdict, so an unrun simulation
-  // has to say so here rather than leaving the page reading as a clean pass.
-  const unverified = sim.skipped || sim.nothing_to_simulate || sim.nothing_measured;
-  const c = sim.counts;
-  const state = unverified ? "skip" : c && c.fail > 0 ? "fail" : "ok";
-
-  return (
-    <section className="report-block">
-      <h3>Simulation (SPICE)</h3>
-      <div className="check-grid">
-        <div className={`check-pill ${state}`}>
-          <div className="check-top">
-            <span>{sim.simulator || "SPICE"}</span>
-            <span className="check-state">
-              {unverified ? "nothing verified" : state === "ok" ? "pass" : "fail"}
-            </span>
-          </div>
-          <div className="check-sub">
-            {unverified
-              ? sim.headline || sim.reason || "Simulation did not run."
-              : `${c?.total ?? 0} subcircuits ${
-                  sim.parasitics ? "with PCB parasitics" : "on ideal nets"
-                } — ${c?.pass ?? 0} pass, ${c?.warn ?? 0} warn, ${c?.fail ?? 0} fail, ${
-                  c?.skip ?? 0
-                } skip`}
-          </div>
-        </div>
-      </div>
-    </section>
   );
 }
 
