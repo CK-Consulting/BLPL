@@ -58,12 +58,53 @@ def _kicad_cli_major(kicad_cli: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _run_klc_symbol_checks(sym_files: list[Path]) -> dict:
-    """Run kicad-library-utils/klc-check/check_symbol.py on each symbol file.
+_KLC_RULE = re.compile(r"^\s*Violating\s+(\S+)", re.MULTILINE)
+_KLC_UNREADABLE = re.compile(r"Could not parse library[^\n]*\(([^\n]*)\)|^Error:\s*(.+)$", re.MULTILINE)
 
-    The script exits non-zero if any KLC rule violations are found. We parse the
-    per-file exit code and collect stderr/stdout verbatim for diagnostics.
+
+def _klc_one(sym_file: Path) -> dict:
+    """One symbol file through kicad-library-utils' check_symbol.py.
+
+    The checker's exit code cannot be trusted for the verdict: it exits 0 on a
+    file it could not read at all (a symbol library saved by an older KiCad
+    stops it at the version line), and with its ``--silent`` flag it printed
+    nothing for a failing symbol. So the verdict is read from what it says:
+    ``unreadable`` when it could not parse the file, ``violations`` with the
+    rules it names, otherwise ``pass``.
     """
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(_CHECK_SYMBOL_PY), str(sym_file), "-vv", "--nocolor"],
+            capture_output=True, text=True, check=False, timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return {"file": str(sym_file), "ok": False, "state": "unreadable", "rules": [],
+                "reason": "the KLC checker did not finish in 120 s", "exit_code": None,
+                "stdout_tail": "", "stderr_tail": ""}
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    rules = sorted(set(_KLC_RULE.findall(text)))
+    unreadable = _KLC_UNREADABLE.search(text)
+    if unreadable and not rules:
+        state, reason = "unreadable", (unreadable.group(1) or unreadable.group(2) or "").strip()
+    elif rules or proc.returncode != 0:
+        state, reason = "violations", ""
+    else:
+        state, reason = "pass", ""
+    return {
+        "file": str(sym_file),
+        "ok": state == "pass",
+        "state": state,
+        "rules": rules,
+        "reason": reason,
+        "exit_code": proc.returncode,
+        # Enough to read the checker's own explanation of each rule.
+        "stdout_tail": proc.stdout[-6000:] if proc.stdout else "",
+        "stderr_tail": proc.stderr[-2000:] if proc.stderr else "",
+    }
+
+
+def _run_klc_symbol_checks(sym_files: list[Path]) -> dict:
+    """Run kicad-library-utils/klc-check/check_symbol.py on each symbol file."""
     if not _CHECK_SYMBOL_PY.exists():
         return {
             "ok": True,
@@ -74,29 +115,8 @@ def _run_klc_symbol_checks(sym_files: list[Path]) -> dict:
     if not sym_files:
         return {"ok": True, "skipped": False, "results": [], "note": "no symbols to check"}
 
-    results: list[dict] = []
-    overall_ok = True
-    for f in sym_files:
-        proc = subprocess.run(
-            [sys.executable, str(_CHECK_SYMBOL_PY), str(f), "-s"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-        )
-        ok = proc.returncode == 0
-        overall_ok = overall_ok and ok
-        # Keep a tail of output in the report so you can see why it failed.
-        results.append(
-            {
-                "file": str(f),
-                "ok": ok,
-                "exit_code": proc.returncode,
-                "stdout_tail": proc.stdout[-2000:] if proc.stdout else "",
-                "stderr_tail": proc.stderr[-2000:] if proc.stderr else "",
-            }
-        )
-    return {"ok": overall_ok, "skipped": False, "results": results}
+    results = [_klc_one(f) for f in sym_files]
+    return {"ok": all(r["ok"] for r in results), "skipped": False, "results": results}
 
 
 def _run_drc(pcb_path: Path, output_json: Path) -> dict:
@@ -384,6 +404,16 @@ def run(
 
     sym_files = sorted(gen_symbols.glob("*.kicad_sym")) if gen_symbols.exists() else []
     klc_result = _run_klc_symbol_checks(sym_files)
+    # The project's own symbols too: the ones a person drew or a vendor
+    # supplied, in libraries/symbols/. Reported, and deliberately not part of
+    # the verdict below. KiCad's convention is the bar for KiCad's own
+    # library; a vendor's symbol with its ground pins on the left is still
+    # the right symbol, and a board that failed validation for it would teach
+    # people to ignore the validation.
+    project_syms = project_dir / "libraries" / "symbols"
+    klc_project = _run_klc_symbol_checks(
+        sorted(project_syms.glob("*.kicad_sym")) if project_syms.is_dir() else [])
+    klc_project["advisory"] = True
 
     erc_result: dict
     if sch_path is not None and sch_path.exists():
@@ -434,6 +464,7 @@ def run(
     report = {
         "ok": overall_ok,
         "klc_symbols": klc_result,
+        "klc_project_symbols": klc_project,
         "erc": erc_result,
         "drc": drc_result,
         "coverage": cov_result,

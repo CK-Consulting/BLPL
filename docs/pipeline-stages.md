@@ -416,7 +416,8 @@ It **always** writes `.pipeline/autoroute_report[.board].json` — `attempted`, 
 **Output**: `.pipeline/validation_report.json`.
 
 Runs:
-- **KLC** (KiCad Library Conventions) on any symbols Stage 3 auto-generated, via `kicad-library-utils/check_symbol.py`.
+- **KLC** (KiCad Library Conventions) on any symbols Stage 3 auto-generated, via `kicad-library-utils/check_symbol.py`. A failure here fails validation.
+- **KLC on the project's own symbols** in `libraries/symbols/`, reported as `klc_project_symbols` and marked `advisory`: it never decides the verdict. KiCad's convention is the bar for KiCad's own library, and a vendor's symbol drawn its own way is still the right symbol. Each file is `pass`, `violations` (with the rules named and the checker's explanation kept) or `unreadable`. The last is a library saved by an older KiCad, which the checker stops at and exits 0 for; open and save it in KiCad to bring it up to date.
 - **ERC** via `kicad-cli sch erc`.
 - **DRC** via `kicad-cli pcb drc`.
 - **Coverage** — re-reports Stage 2's hit/miss percentages for completeness.
