@@ -493,6 +493,25 @@ KiCad's own models are looked for in `KICAD10_3DMODEL_DIR` (or 9, or 8), else
 `/usr/share/kicad/3dmodels`. A project's own go in `libraries/3dmodels/`
 through the app's upload dialog.
 
+To give a part a model, where its footprint names none or one that is not
+there, name it in project.yaml. Stage 5 carries it onto the part and Stage 6
+writes it on the board's footprint in place of the library's:
+
+```yaml
+models:
+  by_part:                 # every part with this manufacturer part number
+    "206":
+      file: libraries/3dmodels/Keystone.3dshapes/206.step
+      rotate: [0, 0, 90]   # degrees about x, y, z
+  by_ref:                  # one part; wins over by_part
+    U1:
+      file: libraries/3dmodels/Fanstel.3dshapes/BM20BC.step
+      offset: [0, 0, 0.1]  # mm; z is up from the board
+```
+
+A key that matches no part, or a file that is not in the project, stops
+Stage 5: a model silently not applied is a part silently missing.
+
 ## Orchestrator
 
 ```bash

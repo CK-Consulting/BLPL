@@ -693,6 +693,44 @@
       "label": "Edge",
       "help": "The board edge this part sits against: a connector's mating side, a module's antenna end.",
       "hint": "Rotation says which way the part faces."
+    },
+    "models": {
+      "label": "3D models",
+      "help": "The 3D model of a part, where its footprint names none or the wrong one. The models go into the STEP file of the populated board, which mechanical CAD opens for enclosure work.",
+      "hint": "Stage 8's review lists the parts that have no model. Standard packages already have one from KiCad's library; this is for modules, connectors and anything a vendor drew."
+    },
+    "models.by_part": {
+      "label": "By part number",
+      "help": "A model for every part with this manufacturer part number.",
+      "hint": "Use this where a part is on the board more than once, such as a pair of battery contacts."
+    },
+    "models.by_ref": {
+      "label": "By reference",
+      "help": "A model for one part, by its reference designator. It wins over a model given for the part number."
+    },
+    "$model.file": {
+      "label": "File",
+      "help": "The STEP file, as a path inside the project.",
+      "hint": "Upload it as a 3D model in the upload dialog; it lands under libraries/3dmodels/."
+    },
+    "$model.offset": {
+      "label": "Offset",
+      "help": "Moves the model from the footprint's origin, as x, y, z. z is up from the board.",
+      "unit": "mm",
+      "default": "0, 0, 0"
+    },
+    "$model.rotate": {
+      "label": "Rotation",
+      "help": "Turns the model about its x, y and z axes.",
+      "hint": "A vendor's model is often drawn lying on its side or facing another way than the footprint.",
+      "unit": "°",
+      "default": "0, 0, 0"
+    },
+    "$model.scale": {
+      "label": "Scale",
+      "help": "Scale on x, y and z.",
+      "hint": "Leave at 1 unless the model was drawn in other units: 25.4 turns inches into millimetres.",
+      "default": "1, 1, 1"
     }
   }
 }

@@ -592,6 +592,31 @@ def _fp_text_to_property(text_node: sexpr.Node, name: str) -> sexpr.Node:
 _COURTYARD_LAYERS = frozenset({"F.CrtYd", "B.CrtYd"})
 
 
+def _model_num(v: float) -> str:
+    return f"{float(v):g}"
+
+
+def _set_model(fp_node: sexpr.Node, model: dict | None) -> None:
+    """Replace the footprint's 3D model with the one project.yaml assigns.
+
+    The path is written from the board's own folder up to the project
+    (``${KIPRJMOD}/../<file>``), the same form an uploaded library footprint's
+    model has, so the board finds it from .pipeline/ and from a published
+    kicad/ folder alike. Whatever the library footprint named is dropped: the
+    assignment exists because that was missing or wrong, and KiCad would draw
+    both.
+    """
+    if not model:
+        return
+    fp_node[:] = [c for c in fp_node if not (isinstance(c, list) and c and c[0] == "model")]
+    fp_node.append([
+        "model", sexpr.quote("${KIPRJMOD}/../" + model["file"]),
+        ["offset", ["xyz", *[_model_num(v) for v in model.get("offset", (0, 0, 0))]]],
+        ["scale", ["xyz", *[_model_num(v) for v in model.get("scale", (1, 1, 1))]]],
+        ["rotate", ["xyz", *[_model_num(v) for v in model.get("rotate", (0, 0, 0))]]],
+    ])
+
+
 def _set_assembly(fp_node: sexpr.Node, assembly: str | None) -> None:
     """Mark a footprint that is not bought and placed (project.yaml assembly).
 
@@ -1233,6 +1258,7 @@ def _build(
         label = silk.apply(fp_node, policy=hdm.get("silkscreen"), label=comp.get("silk_label"))
         _replace_uuid(fp_node)
         _set_assembly(fp_node, comp.get("assembly"))
+        _set_model(fp_node, comp.get("model"))
 
         if comp.get("needs_manual_footprint"):
             # The land pattern under this part is a stand-in, not the real one.
