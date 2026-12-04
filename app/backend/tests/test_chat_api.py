@@ -925,6 +925,21 @@ def test_the_agent_can_load_the_skill_that_wires_the_passives(project) -> None:
     assert "read_skill" in build_system_prompt()
 
 
+def test_read_skill_describes_every_skill_it_can_load(project) -> None:
+    """The description is how the agent learns a skill exists. enclosure-design
+    shipped in the package, loadable by name, and named nowhere the agent
+    reads."""
+    from app.agent.registry import _packaged_skills
+
+    spec = next(t for t in default_tools() if t.name == "read_skill")
+    names = set(_packaged_skills())
+    assert "enclosure-design" in names
+    missing = sorted(n for n in names if n not in spec.description)
+    assert not missing, missing
+    out = _call(_ctx(project), "read_skill", name="enclosure-design")
+    assert not out.is_error and "snap fit" in out.content
+
+
 def test_an_unknown_skill_is_refused_with_the_ones_there_are(project) -> None:
     out = _call(_ctx(project), "read_skill", name="../../etc/passwd")
     assert out.is_error
