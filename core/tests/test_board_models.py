@@ -94,10 +94,11 @@ def test_the_export_reports_what_kicad_left_out_of_a_file_it_called_a_success(
                                model="${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402.step"))
     calls = _fake_cli(monkeypatch, stderr=(
         "Could not add 3D model for C1.\nFile not found: ${KICAD10_3DMODEL_DIR}/x.step\n"
+        "Could not add 3D model for BT_POS.\n"      # sometimes with no reason line
         "STEP file created.\n"))
     report = board_models.run(pcb, tmp_path / "out" / "b.step", models=str(models))
     assert report["export"]["ok"] and report["export"]["left_out"] == [
-        {"ref": "C1", "model": "${KICAD10_3DMODEL_DIR}/x.step"}]
+        {"ref": "C1", "model": "${KICAD10_3DMODEL_DIR}/x.step"}, {"ref": "BT_POS", "model": None}]
     assert report["parts"][0]["state"] == "missing_file"
     assert report["ok"] is False and report["summary"]["ok"] == 0
     assert f"--define-var=KICAD10_3DMODEL_DIR={models}" in calls[0]

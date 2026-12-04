@@ -40,7 +40,9 @@ _ANY_VAR = re.compile(r"\$[{(][A-Za-z0-9_]+[})]")
 # and a STEP assembly cannot carry VRML at all, so either spelling counts.
 _SOLID = (".step", ".stp", ".STEP", ".STP", ".stpZ", ".stpz", ".igs", ".iges")
 
-_NOT_FOUND = re.compile(r"Could not add 3D model for (\S+?)\.\s*\n\s*File not found: (.+)")
+# The reason line is not always there (seeed_fusion.step_model reads the same
+# output for its own package and has seen it without), so it is optional.
+_NOT_FOUND = re.compile(r"Could not add 3D model for (\S+?)\.[ \t]*(?:\n[ \t]*File not found: ([^\n]+))?")
 
 
 def model_dir() -> str:
@@ -158,7 +160,8 @@ def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
         return {"ok": False, "skipped": False, "step": None, "bytes": 0, "left_out": [],
                 "reason": f"kicad-cli did not finish the STEP export in {timeout} s"}
     text = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    left_out = [{"ref": ref, "model": model.strip()} for ref, model in _NOT_FOUND.findall(text)]
+    left_out = [{"ref": ref, "model": model.strip() or None}
+                for ref, model in _NOT_FOUND.findall(text)]
     # A success exit with no file, or an empty one, is not a STEP.
     size = out.stat().st_size if out.is_file() else 0
     if proc.returncode != 0 or size == 0:
