@@ -1139,6 +1139,49 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _blob_cache() -> Path:
+    return Path(os.environ.get("BLPL_BLOB_CACHE") or Path.home() / ".cache" / "blpl" / "blobs")
+
+
+def _cmd_blobs(args: argparse.Namespace) -> int:
+    """Large files kept in a bucket instead of git: see what a folder's
+    blobs.json names, store a file, or fetch what is missing."""
+    from . import blob_manifest, blobstore
+
+    root = Path(args.dir).resolve()
+    try:
+        if args.action == "status":
+            rows = blob_manifest.status(root)
+            if not rows:
+                print(f"blobs: no {blob_manifest.NAME} in {root}, or it names no files")
+            for r in rows:
+                print(f"blobs: {r['state']:8} {r['path']}  ({r['size']} bytes, {r['sha256'][:12]})")
+            # A changed file is the one state that needs a person.
+            return 1 if any(r["state"] == "changed" for r in rows) else 0
+        cfg = blobstore.Config.from_env()
+        if args.action == "add":
+            if not args.files:
+                print("error: blobs add needs at least one file", file=sys.stderr)
+                return 2
+            for f in args.files:
+                e = blob_manifest.add(cfg, root, Path(f) if Path(f).is_absolute() else f,
+                                      origin=args.origin or "")
+                sent = "uploaded" if e["uploaded"] else "already in the bucket"
+                print(f"blobs: {e['path']} recorded ({e['size']} bytes, {sent})")
+            return 0
+        result = blob_manifest.pull(cfg, root, _blob_cache(), only=args.files or None)
+        for path in result["fetched"]:
+            print(f"blobs: fetched {path}")
+        for path in result["changed"]:
+            print(f"blobs: left alone {path}: it differs from {blob_manifest.NAME}", file=sys.stderr)
+        print(f"blobs: {len(result['fetched'])} fetched, {len(result['present'])} already there, "
+              f"{len(result['changed'])} changed")
+        return 1 if result["changed"] else 0
+    except (blobstore.BlobError, blob_manifest.ManifestError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_skills(args: argparse.Namespace) -> int:
     from . import skills_install
 
@@ -2026,6 +2069,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true", help="Overwrite skills already present in the project.")
     p.add_argument("--source", help="Explicit kicad-happy checkout (overrides BLPL_KICAD_HAPPY and the submodule).")
     p.set_defaults(func=_cmd_skills)
+
+    p = sub.add_parser(
+        "blobs",
+        help="Large files (3D models, datasheets) kept in an S3-compatible bucket instead of git, "
+        "by a blobs.json in the folder that holds them.",
+    )
+    p.add_argument("action", choices=("status", "add", "pull"),
+                   help="status: each recorded file against the disk. add: store files in the "
+                   "bucket and record them. pull: fetch the recorded files that are missing.")
+    p.add_argument("--dir", required=True,
+                   help="The folder with (or to get) the blobs.json: a project's libraries/, "
+                   "the shared library, a datasheets/ folder.")
+    p.add_argument("files", nargs="*", help="Files under --dir. For pull, limits it to these.")
+    p.add_argument("--origin", help="For add: where the file came from, kept with its entry.")
+    p.set_defaults(func=_cmd_blobs)
 
     p = sub.add_parser("stage3", help="Emit gap prompts (and optionally auto-generate generic symbols).")
     p.add_argument("--project-dir", required=True)
