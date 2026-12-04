@@ -136,6 +136,20 @@ describe("the validation cards", () => {
     expect(screen.getByText("Accepted because: PWR_FLAG on a GPIO-fed rail")).toBeTruthy();
   });
 
+  it("ERC reads a report that lists violations at the top level, with no sheets", async () => {
+    serve({
+      "erc_report.json": {
+        violations: [
+          { type: "pin_not_driven", severity: "error", description: "Input pin not driven", items: [{ description: "Symbol U2 Pin 4" }] },
+        ],
+      },
+    });
+    render(<ValidationCards validation={validation} projectId="p" board={null} />);
+    await userEvent.click(screen.getByRole("button", { name: /ERC/ }));
+    expect(await screen.findByText("Symbol U2 Pin 4")).toBeTruthy();
+    expect(screen.queryByText("No violations.")).toBeNull();
+  });
+
   it("ERC with no report on disk shows what kicad-cli said instead of nothing", async () => {
     serve({});
     const broken: Validation = {
@@ -183,6 +197,14 @@ describe("the simulation card", () => {
         simulation_results: [
           { subcircuit_type: "decoupling", reference: "C1/C2", rail: "3V3", status: "pass", note: "Z=0.002Ω at 1MHz" },
           { subcircuit_type: "decoupling", reference: "C9", rail: "VBAT", status: "warn", note: "converged with warnings" },
+          {
+            subcircuit_type: "rc_filter",
+            components: ["R5", "C3"],
+            status: "fail",
+            expected: { fc_hz: 1000 },
+            simulated: { fc_hz: 1012 },
+            delta: { fc_pct: 1.2 },
+          },
         ],
       },
     });
@@ -196,6 +218,11 @@ describe("the simulation card", () => {
     await userEvent.click(screen.getByRole("button", { name: /ngspice/ }));
     expect(await screen.findByText("C9")).toBeTruthy();
     expect(screen.getByText("converged with warnings")).toBeTruthy();
+    // The numbers, and the parts when the row has no reference of its own.
+    expect(screen.getByText("R5/C3")).toBeTruthy();
+    expect(screen.getByText("fc_hz: 1000")).toBeTruthy();
+    expect(screen.getByText("fc_hz: 1012")).toBeTruthy();
+    expect(screen.getByText("fc_pct: 1.2")).toBeTruthy();
     expect(asked).toEqual(["/api/projects/p/artifacts/review.core/spice.json"]);
   });
 

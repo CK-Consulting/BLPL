@@ -69,7 +69,12 @@ type KicadItem = {
   type: string;
   items?: { description: string; pos?: { x: number; y: number } }[];
 };
-type ErcReport = { source?: string; sheets?: { path?: string; violations?: KicadItem[] }[] };
+type ErcReport = {
+  source?: string;
+  sheets?: { path?: string; violations?: KicadItem[] }[];
+  /** Older kicad-cli wrote the list at the top level, with no sheets. */
+  violations?: KicadItem[];
+};
 type DrcReport = {
   source?: string;
   violations?: KicadItem[];
@@ -105,6 +110,10 @@ type SpiceReport = {
     status: string;
     note?: string;
     model_note?: string;
+    components?: string[];
+    expected?: Record<string, unknown>;
+    simulated?: Record<string, unknown>;
+    delta?: Record<string, unknown>;
   }[];
 };
 
@@ -335,7 +344,10 @@ function ErcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
         <ToolOutput c={c} />
       </>
     );
-  const all = (report.sheets ?? []).flatMap((s) => s.violations ?? []);
+  const all = [
+    ...(report.violations ?? []),
+    ...(report.sheets ?? []).flatMap((s) => s.violations ?? []),
+  ];
   return (
     <>
       {report.source && (
@@ -566,6 +578,21 @@ export function ValidationCards({
   );
 }
 
+/** A subcircuit's numbers, as the simulator named them: `fc_hz: 1012`. */
+function Values({ v }: { v?: Record<string, unknown> }) {
+  const entries = Object.entries(v ?? {});
+  if (entries.length === 0) return <span className="muted">—</span>;
+  return (
+    <>
+      {entries.map(([k, val]) => (
+        <div key={k} className="mono">
+          {k}: {typeof val === "object" ? JSON.stringify(val) : String(val)}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function SimulationDetail({ sim, ctx }: { sim: Simulation; ctx: Ctx }) {
   const report = useArtifact<SpiceReport>(ctx, "review/spice.json");
   const rows = report && report !== "missing" ? report.simulation_results ?? [] : [];
@@ -582,13 +609,16 @@ function SimulationDetail({ sim, ctx }: { sim: Simulation; ctx: Ctx }) {
               <th>Subcircuit</th>
               <th>Rail</th>
               <th>Result</th>
-              <th>Measured</th>
+              <th>Expected</th>
+              <th>Simulated</th>
+              <th>Difference</th>
+              <th>Note</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={i}>
-                <td className="mono">{r.reference}</td>
+                <td className="mono">{r.reference ?? (r.components ?? []).join("/")}</td>
                 <td>{r.subcircuit_type}</td>
                 <td className="mono">{r.rail}</td>
                 <td>
@@ -600,6 +630,9 @@ function SimulationDetail({ sim, ctx }: { sim: Simulation; ctx: Ctx }) {
                     {r.status}
                   </span>
                 </td>
+                <td><Values v={r.expected} /></td>
+                <td><Values v={r.simulated} /></td>
+                <td><Values v={r.delta} /></td>
                 <td>
                   {r.note}
                   {r.model_note && <div className="muted small">Model: {r.model_note}</div>}
