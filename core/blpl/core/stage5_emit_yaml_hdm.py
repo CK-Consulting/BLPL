@@ -16,7 +16,7 @@ Deterministic; no LLM.
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
@@ -270,6 +270,59 @@ def _apply_assembly(components_out: dict, project_config: dict) -> None:
                     f"{ref} is in both assembly.{seen[ref]} and assembly.{kind}; choose one")
             seen[ref] = kind
             components_out[ref]["assembly"] = kind
+
+
+def _apply_models(components_out: dict, project_config: dict, project_dir: Path | None) -> None:
+    """Give a part the 3D model project.yaml names for it.
+
+    ``models.by_part`` is keyed by manufacturer part number and reaches every
+    part with it; ``models.by_ref`` is keyed by reference and wins. A footprint
+    carries its own model already for standard packages; this is for the
+    modules and connectors whose footprint names none, a file that is not
+    there, or a vendor's path nobody else can resolve. The emitter writes it
+    onto the board's footprint, and Stage 8's STEP export picks it up.
+
+    Refused, not skipped: a key that matches no part, and a file that is not
+    in the project. A model silently not applied is a part silently missing
+    from the assembly, which is the state this setting exists to end.
+    """
+    models = project_config.get("models") or {}
+    by_part, by_ref = models.get("by_part") or {}, models.get("by_ref") or {}
+    for ref in by_ref:
+        if ref not in components_out:
+            raise InvalidProjectConfigError(
+                f"models.by_ref names {ref}, which is not a part on this board")
+    used: set[str] = set()
+    for ref, comp in components_out.items():
+        mpn = str(comp.get("mpn") or "")
+        spec = by_ref.get(ref)
+        where = f"models.by_ref.{ref}"
+        if spec is None and mpn in by_part:
+            spec, where = by_part[mpn], f"models.by_part.{mpn}"
+            used.add(mpn)
+        elif mpn in by_part:
+            used.add(mpn)
+        if spec is None:
+            continue
+        rel = PurePosixPath(str(spec["file"]).replace("\\", "/"))
+        if rel.is_absolute() or ".." in rel.parts:
+            raise InvalidProjectConfigError(
+                f"{where}.file must be a path inside the project, not {spec['file']!r}")
+        if project_dir is not None and not (Path(project_dir) / rel).is_file():
+            raise InvalidProjectConfigError(
+                f"{where}.file is {rel}, which is not in the project. Upload it as a "
+                "3D model, or correct the path.")
+        comp["model"] = {
+            "file": rel.as_posix(),
+            "offset": [float(v) for v in spec.get("offset") or (0, 0, 0)],
+            "rotate": [float(v) for v in spec.get("rotate") or (0, 0, 0)],
+            "scale": [float(v) for v in spec.get("scale") or (1, 1, 1)],
+        }
+    unused = sorted(set(by_part) - used)
+    if unused:
+        raise InvalidProjectConfigError(
+            "models.by_part names " + ", ".join(unused) + ", which no part on this board has "
+            "as its manufacturer part number")
 
 
 def _place_components(
@@ -870,6 +923,7 @@ def emit(
         if near and conn["local_id"] in components_out and near in components_out:
             components_out[conn["local_id"]]["near"] = near
     _apply_assembly(components_out, project_config)
+    _apply_models(components_out, project_config, project_dir)
     place_record, geometry_record = _place_components(
         components_out, nets_out, project_config,
         project_dir=project_dir, stock_footprints_root=stock_footprints_root,

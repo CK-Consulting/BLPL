@@ -592,6 +592,31 @@ def _fp_text_to_property(text_node: sexpr.Node, name: str) -> sexpr.Node:
 _COURTYARD_LAYERS = frozenset({"F.CrtYd", "B.CrtYd"})
 
 
+def _model_num(v: float) -> str:
+    return f"{float(v):g}"
+
+
+def _set_model(fp_node: sexpr.Node, model: dict | None) -> None:
+    """Replace the footprint's 3D model with the one project.yaml assigns.
+
+    The path is written from the board's own folder up to the project
+    (``${KIPRJMOD}/../<file>``), the same form an uploaded library footprint's
+    model has, so the board finds it from .pipeline/ and from a published
+    kicad/ folder alike. Whatever the library footprint named is dropped: the
+    assignment exists because that was missing or wrong, and KiCad would draw
+    both.
+    """
+    if not model:
+        return
+    fp_node[:] = [c for c in fp_node if not (isinstance(c, list) and c and c[0] == "model")]
+    fp_node.append([
+        "model", sexpr.quote("${KIPRJMOD}/../" + model["file"]),
+        ["offset", ["xyz", *[_model_num(v) for v in model.get("offset", (0, 0, 0))]]],
+        ["scale", ["xyz", *[_model_num(v) for v in model.get("scale", (1, 1, 1))]]],
+        ["rotate", ["xyz", *[_model_num(v) for v in model.get("rotate", (0, 0, 0))]]],
+    ])
+
+
 def _set_assembly(fp_node: sexpr.Node, assembly: str | None) -> None:
     """Mark a footprint that is not bought and placed (project.yaml assembly).
 
@@ -1233,6 +1258,7 @@ def _build(
         label = silk.apply(fp_node, policy=hdm.get("silkscreen"), label=comp.get("silk_label"))
         _replace_uuid(fp_node)
         _set_assembly(fp_node, comp.get("assembly"))
+        _set_model(fp_node, comp.get("model"))
 
         if comp.get("needs_manual_footprint"):
             # The land pattern under this part is a stand-in, not the real one.
@@ -1530,6 +1556,8 @@ def finish_plugin_board(board: sexpr.Node, hdm: dict) -> sexpr.Node:
       any it had, keeping every other setup entry KiCad wrote;
     - the layer table loses the mask or silk layers a ``none`` colour says the
       board does not have.
+    - a footprint whose part has a 3D model assigned in project.yaml carries
+      that model in place of its library's.
 
     The copper rows are the plugin's own, and must be the stackup's: a board
     whose copper count differs from ``project.stackup.layers`` is refused
@@ -1576,6 +1604,19 @@ def finish_plugin_board(board: sexpr.Node, hdm: dict) -> sexpr.Node:
     at = next((i + 1 for i, n in enumerate(kept) if isinstance(n, list) and n[:1] == ["tenting"]), 0)
     kept[at:at] = [ours[t] for t in _HDM_SETUP if t in ours]
     setup[1:] = ([stackup] if stackup else []) + kept
+
+    # The 3D models project.yaml assigns (Codex, PR #128). The plugin places
+    # each footprint as its library has it, so without this a board built
+    # through pcbnew kept the missing or wrong body the setting exists to
+    # replace, and Stage 8's STEP came out without the part.
+    components = hdm.get("components") or {}
+    for fp in board:
+        if not (isinstance(fp, list) and fp and fp[0] == "footprint"):
+            continue
+        ref = next((sexpr.unquote(c[2]) for c in fp
+                    if isinstance(c, list) and len(c) > 2 and c[0] == "property"
+                    and sexpr.unquote(c[1]) == "Reference"), None)
+        _set_model(fp, (components.get(ref) or {}).get("model"))
     return board
 
 

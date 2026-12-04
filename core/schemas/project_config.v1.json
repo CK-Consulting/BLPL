@@ -474,9 +474,35 @@
           }
         }
       }
+    },
+    "models": {
+      "description": "The 3D model of a part, where its footprint names none or the wrong one. Used for the STEP file of the populated board that mechanical CAD opens. by_part is keyed by manufacturer part number and applies to every part with it; by_ref is keyed by reference designator and wins.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "by_part": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/model" }
+        },
+        "by_ref": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/model" }
+        }
+      }
     }
   },
   "$defs": {
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1, "description": "The STEP file, as a path inside the project: libraries/3dmodels/<Lib>.3dshapes/<name>.step." },
+        "offset": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" }, "description": "Move the model from the footprint's origin, [x, y, z] in mm. KiCad's 3D axes: z is up from the board." },
+        "rotate": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" }, "description": "Turn the model about its x, y and z axes, in degrees." },
+        "scale": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "exclusiveMinimum": 0 }, "description": "Scale on x, y and z. 1 unless the model was drawn in other units." }
+      }
+    },
     "krt_search": {
       "type": "object",
       "additionalProperties": false,
