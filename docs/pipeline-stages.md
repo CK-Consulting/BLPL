@@ -474,6 +474,25 @@ The result has **four** states, not two, because three of them are silent if you
 
 Only the last is verification. See [`cli.md`](cli.md#spice) for `blpl spice`, which re-runs simulation alone with a type filter or a Monte Carlo sweep.
 
+### The board in 3D, inside Stage 8
+
+Stage 8 also writes `.pipeline/board_3d[.<board>].step`: the populated board
+as one STEP assembly, by `kicad-cli pcb export step`, with every part where
+the layout put it. Mechanical CAD opens it as it is, so an enclosure can be
+designed around real part bodies instead of boxes replaced by hand.
+
+The file is only as complete as the 3D models the footprints name, and
+kicad-cli leaves a part out without failing. `models_report[.<board>].json`
+says, part by part, which of four states it is in: `ok`, `missing_file` (a
+model is named and the file is not there), `no_model` (the footprint names
+none), or `none_needed` (a fiducial, test pad, mounting hole or unpopulated
+part: nothing to show). The review carries the counts and the parts without a
+body, and `review.md` lists them. This does not gate the review.
+
+KiCad's own models are looked for in `KICAD10_3DMODEL_DIR` (or 9, or 8), else
+`/usr/share/kicad/3dmodels`. A project's own go in `libraries/3dmodels/`
+through the app's upload dialog.
+
 ## Orchestrator
 
 ```bash

@@ -115,6 +115,12 @@ CATALOG: tuple[Entry, ...] = (
           "The netlist, log and raw output of one simulated subcircuit.", work=True),
     Entry(r"review/.+", "stage8", "Review work file",
           "A file the review's analyzers wrote for their own use.", work=True),
+    Entry(r"board_3d\.step", "stage8", "Board in 3D",
+          "The populated board as one STEP assembly, every part where the layout put it, "
+          "for opening in mechanical CAD."),
+    Entry(r"models_report\.json", "stage8", "3D models, part by part",
+          "For each part, whether it has a 3D model and whether the file was found, "
+          "and what the STEP export left out.", "reports"),
     Entry(rf"review_panel(_{_STAMP})?\.json", "review-panel", "Review panel",
           "Findings from several models reviewing the same board, merged, with who raised each.",
           "reports"),
