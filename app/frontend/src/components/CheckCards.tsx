@@ -1,0 +1,690 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { encodePath, getJSON } from "../api";
+import { boardArtifact } from "../board";
+
+// The Stage 7 checks and the simulation, each as a card that opens.
+//
+// They used to be pills: a name, pass or fail, and a count. Everything behind
+// the count — which violation, on which pad, which waiver and why, which
+// subcircuit warned — was in files under .pipeline/, a folder the tree hides
+// and whose layout is only in the documentation. A count nobody can open is a
+// verdict without evidence, so each card now carries its own detail, says in
+// one line what the check is, and names the file it read with a way to open it.
+
+type Sev = "error" | "warning" | "info";
+
+type Waiver = {
+  description?: string;
+  type?: string;
+  rule_id?: string;
+  components?: string[];
+  accepted_reason?: string;
+};
+
+export type Check = {
+  ok: boolean;
+  skipped: boolean;
+  reason?: string;
+  note?: string;
+  exit_code?: number;
+  stdout_tail?: string;
+  stderr_tail?: string;
+  violation_count?: number;
+  unconnected_count?: number;
+  schematic_parity_count?: number;
+  accepted?: Waiver[];
+  accepted_count?: number;
+  open_connections?: { count?: number; by_kind?: Record<string, number>; error?: string };
+  results?: { file: string; ok: boolean; exit_code?: number; stdout_tail?: string; stderr_tail?: string }[];
+};
+
+export type Validation = {
+  ok: boolean;
+  klc_symbols?: Check;
+  erc?: Check;
+  drc?: Check;
+  coverage?: Check & { total?: number; hit?: number; needs_variant?: number; miss?: number };
+};
+
+// Simulation has four outcomes, not two, and the three that are not "it passed"
+// all look like silence if you only count failures: nobody ran it, nothing was
+// simulatable, or every testbench ran and measured nothing.
+export type Simulation = {
+  ok?: boolean;
+  skipped?: boolean;
+  nothing_to_simulate?: boolean;
+  nothing_measured?: boolean;
+  reason?: string;
+  headline?: string;
+  simulator?: string;
+  parasitics?: boolean;
+  parasitics_note?: string;
+  counts?: { total: number; pass: number; warn: number; fail: number; skip: number };
+};
+
+/** One item kicad-cli reports: a violation, an unconnected pair, a parity error. */
+type KicadItem = {
+  description: string;
+  severity?: Sev;
+  type: string;
+  items?: { description: string; pos?: { x: number; y: number } }[];
+};
+type ErcReport = {
+  source?: string;
+  sheets?: { path?: string; violations?: KicadItem[] }[];
+  /** Older kicad-cli wrote the list at the top level, with no sheets. */
+  violations?: KicadItem[];
+};
+type DrcReport = {
+  source?: string;
+  violations?: KicadItem[];
+  unconnected_items?: KicadItem[];
+  schematic_parity?: KicadItem[];
+};
+type OpenConnections = {
+  count: number;
+  by_kind?: Record<string, number>;
+  items?: {
+    net: string;
+    kind: string;
+    reason: string;
+    distance_mm?: number;
+    fix?: string;
+    ends?: { what: string }[];
+  }[];
+};
+type CoverageReport = {
+  rows?: {
+    local_id: string;
+    mpn?: string;
+    status: string;
+    symbol_query?: string;
+    footprint_query?: string;
+  }[];
+};
+type SpiceReport = {
+  simulation_results?: {
+    subcircuit_type: string;
+    reference?: string;
+    rail?: string;
+    status: string;
+    note?: string;
+    model_note?: string;
+    components?: string[];
+    expected?: Record<string, unknown>;
+    simulated?: Record<string, unknown>;
+    delta?: Record<string, unknown>;
+  }[];
+};
+
+type Ctx = {
+  projectId: string;
+  board: string | null;
+  /** Open a project file in the central panel; absent where nothing can. */
+  onOpenFile?: (path: string) => void;
+};
+
+type State = "ok" | "fail" | "skip";
+const STATE_WORD: Record<State, string> = { ok: "pass", fail: "fail", skip: "skipped" };
+
+function CheckCard({
+  label,
+  state,
+  stateWord,
+  sub,
+  what,
+  children,
+}: {
+  label: string;
+  state: State;
+  stateWord?: string;
+  sub?: string;
+  /** One sentence on what this check is, for someone who has not met it. */
+  what: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`check-card ${state}`}>
+      <button
+        type="button"
+        className="check-head"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        title={open ? `Hide the ${label} detail` : `Show what ${label} checked and what it found`}
+      >
+        <span className="check-name">{label}</span>
+        <span className="check-state">{stateWord ?? STATE_WORD[state]}</span>
+        {sub && <span className="check-sub">{sub}</span>}
+        <span className="chevron">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="check-body">
+          <p className="muted small">{what}</p>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Fetch one pipeline file while its card is open. "missing" is an answer. */
+function useArtifact<T>(ctx: Ctx, name: string): T | null | "missing" {
+  const [data, setData] = useState<T | null | "missing">(null);
+  const file = artifactName(name, ctx.board);
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    getJSON<T>(`/api/projects/${ctx.projectId}/artifacts/${encodePath(file)}`)
+      .then((d) => live && setData(d))
+      .catch(() => live && setData("missing"));
+    return () => {
+      live = false;
+    };
+  }, [ctx.projectId, file]);
+  return data;
+}
+
+/**
+ * Where a pipeline file is for a board. Top-level reports carry the board in
+ * the filename; Stage 8's analyzer folder carries it in the folder name
+ * (`review/spice.json` is `review.core/spice.json`).
+ */
+export function artifactName(name: string, board: string | null): string {
+  const cut = name.indexOf("/");
+  if (cut < 0) return boardArtifact(name, board);
+  return `${board ? `${name.slice(0, cut)}.${board}` : name.slice(0, cut)}${name.slice(cut)}`;
+}
+
+function FileLink({ ctx, name, label }: { ctx: Ctx; name: string; label?: string }) {
+  const file = artifactName(name, ctx.board);
+  const path = `.pipeline/${file}`;
+  return (
+    <div className="check-file muted small">
+      {label ?? "Read from"} <code>{path}</code>
+      {ctx.onOpenFile && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => ctx.onOpenFile!(path)}
+            title={`Open ${file} in the View / Edit tab`}
+          >
+            open the file
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Tail({ label, text }: { label: string; text?: string }) {
+  if (!text || !text.trim()) return null;
+  return (
+    <details className="check-group">
+      <summary>{label}</summary>
+      <pre className="log">{text}</pre>
+    </details>
+  );
+}
+
+/** kicad-cli items grouped by their type, the way they are triaged. */
+function ItemGroups({ items, unit }: { items: KicadItem[]; unit: string }) {
+  if (items.length === 0) return null;
+  const groups = new Map<string, KicadItem[]>();
+  for (const it of items) (groups.get(it.type) ?? groups.set(it.type, []).get(it.type)!).push(it);
+  const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  return (
+    <div className="check-groups">
+      {ordered.map(([type, list]) => (
+        <details key={type} className="check-group">
+          <summary>
+            <span className={`sev ${list[0].severity ?? "error"}`} />
+            <code>{type}</code> <span className="issue-count">{list.length}</span>{" "}
+            <span className="muted small">{list[0].description}</span>
+          </summary>
+          <ul className="check-items">
+            {list.map((it, i) => (
+              <li key={i}>
+                {(it.items ?? []).map((part, j) => (
+                  <div key={j}>
+                    {part.description}
+                    {part.pos && (
+                      <span className="muted small mono">
+                        {" "}
+                        @ {part.pos.x}, {part.pos.y} {unit}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {(it.items ?? []).length === 0 && <div>{it.description}</div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function Waivers({ waivers }: { waivers?: Waiver[] }) {
+  if (!waivers || waivers.length === 0) return null;
+  return (
+    <details className="check-group">
+      <summary>
+        {waivers.length} accepted in project.yaml{" "}
+        <span className="muted small">— counted above, not failing the check</span>
+      </summary>
+      <ul className="check-items">
+        {waivers.map((w, i) => (
+          <li key={i}>
+            <div>
+              <code>{w.rule_id ?? w.type}</code>{" "}
+              {w.components && w.components.length > 0 && (
+                <span className="muted small mono">{w.components.join(", ")}</span>
+              )}
+            </div>
+            <div>{w.description}</div>
+            <div className="rec">Accepted because: {w.accepted_reason || "no reason recorded"}</div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** What kicad-cli said when it produced no report to read. */
+function ToolOutput({ c }: { c: Check }) {
+  return (
+    <>
+      <Tail label={`kicad-cli output (exit code ${c.exit_code ?? "?"})`} text={c.stdout_tail} />
+      <Tail label="kicad-cli errors" text={c.stderr_tail} />
+    </>
+  );
+}
+
+function KlcDetail({ c }: { c: Check }) {
+  if (c.skipped) return <p>Not run: {c.reason}</p>;
+  const results = c.results ?? [];
+  if (results.length === 0)
+    return (
+      <p>
+        {c.note ?? "No symbols to check"}. Only symbols the pipeline generated itself (Stage 3,
+        in <code>generated/symbols/</code>) are checked; parts that resolved to a library symbol
+        are not.
+      </p>
+    );
+  return (
+    <ul className="check-items">
+      {results.map((r) => (
+        <li key={r.file}>
+          <div>
+            <span className={`badge ${r.ok ? "ok" : "fail"}`}>{r.ok ? "pass" : "fail"}</span>{" "}
+            <code>{r.file.split("/").pop()}</code>
+          </div>
+          {!r.ok && <pre className="log">{(r.stdout_tail || r.stderr_tail || "").trim()}</pre>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ErcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
+  const report = useArtifact<ErcReport>(ctx, "erc_report.json");
+  if (c.skipped) return <p>Not run: {c.reason}</p>;
+  if (report === null) return <p className="muted">Loading the ERC report…</p>;
+  if (report === "missing")
+    return (
+      <>
+        <p>
+          kicad-cli wrote no ERC report, which usually means it could not load the schematic. Its
+          own output is the only explanation:
+        </p>
+        <ToolOutput c={c} />
+      </>
+    );
+  const all = [
+    ...(report.violations ?? []),
+    ...(report.sheets ?? []).flatMap((s) => s.violations ?? []),
+  ];
+  return (
+    <>
+      {report.source && (
+        <p className="muted small">
+          Schematic checked: <code>{report.source}</code>
+        </p>
+      )}
+      {all.length === 0 && <p>No violations.</p>}
+      <ItemGroups items={all} unit="(sheet position)" />
+      <Waivers waivers={c.accepted} />
+      <FileLink ctx={ctx} name="erc_report.json" />
+    </>
+  );
+}
+
+function DrcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
+  const report = useArtifact<DrcReport>(ctx, "drc_report.json");
+  const open = useArtifact<OpenConnections>(ctx, "open_connections.json");
+  if (c.skipped) return <p>Not run: {c.reason}</p>;
+  if (report === null) return <p className="muted">Loading the DRC report…</p>;
+  if (report === "missing")
+    return (
+      <>
+        <p>kicad-cli wrote no DRC report. Its own output is the only explanation:</p>
+        <ToolOutput c={c} />
+      </>
+    );
+  const violations = report.violations ?? [];
+  const parity = report.schematic_parity ?? [];
+  const unconnected = report.unconnected_items ?? [];
+  const openItems = open && open !== "missing" ? open.items ?? [] : [];
+  const kinds = c.open_connections?.by_kind ?? {};
+  return (
+    <>
+      {report.source && (
+        <p className="muted small">
+          Board checked: <code>{report.source}</code>
+        </p>
+      )}
+      {violations.length + parity.length + unconnected.length === 0 && <p>No violations.</p>}
+      {violations.length > 0 && <h4>Rule violations ({violations.length})</h4>}
+      <ItemGroups items={violations} unit="mm" />
+      {parity.length > 0 && (
+        <>
+          <h4>Board and schematic disagree ({parity.length})</h4>
+          <ItemGroups items={parity} unit="mm" />
+        </>
+      )}
+      {unconnected.length > 0 && (
+        <>
+          <h4>
+            Open connections ({unconnected.length})
+            {Object.keys(kinds).length > 0 && (
+              <span className="muted small">
+                {" "}
+                —{" "}
+                {Object.entries(kinds)
+                  .map(([k, n]) => `${n} ${k}`)
+                  .join(", ")}
+              </span>
+            )}
+          </h4>
+          {openItems.length > 0 ? (
+            <OpenConnectionGroups items={openItems} />
+          ) : (
+            <ItemGroups items={unconnected} unit="mm" />
+          )}
+        </>
+      )}
+      <Waivers waivers={c.accepted} />
+      <FileLink ctx={ctx} name="drc_report.json" />
+      {openItems.length > 0 && (
+        <FileLink ctx={ctx} name="open_connections.json" label="Open connections explained in" />
+      )}
+    </>
+  );
+}
+
+/** Open connections by net: a rail open in twelve places is one thing to fix. */
+function OpenConnectionGroups({ items }: { items: NonNullable<OpenConnections["items"]> }) {
+  const nets = new Map<string, typeof items>();
+  for (const it of items) (nets.get(it.net) ?? nets.set(it.net, []).get(it.net)!).push(it);
+  const ordered = [...nets.entries()].sort((a, b) => b[1].length - a[1].length);
+  return (
+    <div className="check-groups">
+      {ordered.map(([net, list]) => (
+        <details key={net} className="check-group">
+          <summary>
+            <code>{net}</code> <span className="issue-count">{list.length}</span>{" "}
+            <span className="muted small">{list[0].kind}</span>
+          </summary>
+          <ul className="check-items">
+            {list.map((it, i) => (
+              <li key={i}>
+                <div>{(it.ends ?? []).map((e) => e.what).join("  ↔  ")}</div>
+                {it.distance_mm != null && (
+                  <div className="muted small">{it.distance_mm} mm apart</div>
+                )}
+                {it.fix && <div className="rec">{it.fix}</div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function CoverageDetail({ c, ctx }: { c: NonNullable<Validation["coverage"]>; ctx: Ctx }) {
+  const report = useArtifact<CoverageReport>(ctx, "coverage_report.json");
+  if (c.skipped) return <p>Not run: {c.reason}</p>;
+  if (report === null) return <p className="muted">Loading the coverage report…</p>;
+  if (report === "missing") return <p>No coverage report on disk — run Stage 2.</p>;
+  const open = (report.rows ?? []).filter((r) => r.status !== "hit");
+  return (
+    <>
+      {open.length === 0 ? (
+        <p>Every part resolved to a library symbol and footprint.</p>
+      ) : (
+        <table className="check-table">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>MPN</th>
+              <th>Status</th>
+              <th>Symbol asked for</th>
+              <th>Footprint asked for</th>
+            </tr>
+          </thead>
+          <tbody>
+            {open.map((r) => (
+              <tr key={r.local_id}>
+                <td className="mono">{r.local_id}</td>
+                <td className="mono">{r.mpn}</td>
+                <td>
+                  <span className={`badge ${r.status === "miss" ? "fail" : "warn"}`}>
+                    {r.status === "needs_variant" ? "needs a variant" : r.status}
+                  </span>
+                </td>
+                <td className="mono">{r.symbol_query}</td>
+                <td className="mono">{r.footprint_query}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <FileLink ctx={ctx} name="coverage_report.json" />
+    </>
+  );
+}
+
+function countLabel(c: Check): string {
+  const parts: string[] = [];
+  if (c.violation_count) parts.push(`${c.violation_count} violations`);
+  if (c.accepted_count) parts.push(`${c.accepted_count} accepted`);
+  if (c.unconnected_count) parts.push(`${c.unconnected_count} unconnected`);
+  if (c.schematic_parity_count) parts.push(`${c.schematic_parity_count} schematic mismatches`);
+  return parts.join(" · ");
+}
+
+function stateOf(c: Check): State {
+  return c.skipped ? "skip" : c.ok ? "ok" : "fail";
+}
+
+export function ValidationCards({
+  validation,
+  ...ctx
+}: Ctx & { validation: Validation | null | "missing" }) {
+  if (validation === null) return <div className="muted pad">Loading validation…</div>;
+  if (validation === "missing")
+    return <div className="muted pad">No validation yet — run <code>stage7</code>.</div>;
+
+  const { klc_symbols: klc, erc, drc, coverage: cov } = validation;
+  return (
+    <section className="report-block">
+      <h3>Validation (Stage 7)</h3>
+      <div className="check-list">
+        {klc && (
+          <CheckCard
+            label="KLC"
+            state={stateOf(klc)}
+            sub={klc.skipped ? klc.reason : klc.note}
+            what="KiCad Library Convention check: KiCad's own rules for how a symbol is drawn and named, run on the symbols the pipeline generated."
+          >
+            <KlcDetail c={klc} />
+          </CheckCard>
+        )}
+        {erc && (
+          <CheckCard
+            label="ERC"
+            state={stateOf(erc)}
+            sub={erc.skipped ? erc.reason : countLabel(erc)}
+            what="Electrical rules check on the schematic, by kicad-cli: pins that conflict, inputs nothing drives, power pins with no source."
+          >
+            <ErcDetail c={erc} ctx={ctx} />
+          </CheckCard>
+        )}
+        {drc && (
+          <CheckCard
+            label="DRC"
+            state={stateOf(drc)}
+            sub={drc.skipped ? drc.reason : countLabel(drc)}
+            what="Design rules check on the board, by kicad-cli: clearances, track widths, courtyards, connections not yet routed, and whether the board still matches the schematic."
+          >
+            <DrcDetail c={drc} ctx={ctx} />
+          </CheckCard>
+        )}
+        {cov && (
+          <CheckCard
+            label="Coverage"
+            state={stateOf(cov)}
+            sub={
+              cov.skipped
+                ? cov.reason
+                : cov.total != null
+                  ? `${cov.hit}/${cov.total} hit · ${cov.miss} miss${
+                      cov.needs_variant ? ` · ${cov.needs_variant} need a variant` : ""
+                    }`
+                  : ""
+            }
+            what="How many BOM parts resolved to a real library symbol and footprint (Stage 2). A miss becomes a placeholder part on the board."
+          >
+            <CoverageDetail c={cov} ctx={ctx} />
+          </CheckCard>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A subcircuit's numbers, as the simulator named them: `fc_hz: 1012`. */
+function Values({ v }: { v?: Record<string, unknown> }) {
+  const entries = Object.entries(v ?? {});
+  if (entries.length === 0) return <span className="muted">—</span>;
+  return (
+    <>
+      {entries.map(([k, val]) => (
+        <div key={k} className="mono">
+          {k}: {typeof val === "object" ? JSON.stringify(val) : String(val)}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function SimulationDetail({ sim, ctx }: { sim: Simulation; ctx: Ctx }) {
+  const report = useArtifact<SpiceReport>(ctx, "review/spice.json");
+  const rows = report && report !== "missing" ? report.simulation_results ?? [] : [];
+  return (
+    <>
+      {(sim.headline || sim.reason) && <p>{sim.headline || sim.reason}</p>}
+      {sim.parasitics_note && <p className="muted small">{sim.parasitics_note}</p>}
+      {report === null && <p className="muted">Loading the simulation results…</p>}
+      {rows.length > 0 && (
+        <table className="check-table">
+          <thead>
+            <tr>
+              <th>Parts</th>
+              <th>Subcircuit</th>
+              <th>Rail</th>
+              <th>Result</th>
+              <th>Expected</th>
+              <th>Simulated</th>
+              <th>Difference</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td className="mono">{r.reference ?? (r.components ?? []).join("/")}</td>
+                <td>{r.subcircuit_type}</td>
+                <td className="mono">{r.rail}</td>
+                <td>
+                  <span
+                    className={`badge ${
+                      r.status === "pass" ? "ok" : r.status === "fail" ? "fail" : "warn"
+                    }`}
+                  >
+                    {r.status}
+                  </span>
+                </td>
+                <td><Values v={r.expected} /></td>
+                <td><Values v={r.simulated} /></td>
+                <td><Values v={r.delta} /></td>
+                <td>
+                  {r.note}
+                  {r.model_note && <div className="muted small">Model: {r.model_note}</div>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {report !== null && report !== "missing" && <FileLink ctx={ctx} name="review/spice.json" />}
+    </>
+  );
+}
+
+export function SimulationCard({
+  simulation: sim,
+  ...ctx
+}: Ctx & { simulation: Simulation | undefined }) {
+  if (!sim) return null;
+
+  // The banner above says "no blockers" off placeholder and emitter counts
+  // alone. Analog correctness is not in that verdict, so an unrun simulation
+  // has to say so here rather than leaving the page reading as a clean pass.
+  // The same for a run that failed outright: ok false with no counts used to
+  // read as a pass with zeros.
+  const c = sim.counts;
+  const unverified =
+    sim.skipped || sim.nothing_to_simulate || sim.nothing_measured || (sim.ok === false && !c);
+  const state: State = unverified ? "skip" : c && c.fail > 0 ? "fail" : "ok";
+
+  return (
+    <section className="report-block">
+      <h3>Simulation (SPICE)</h3>
+      <div className="check-list">
+        <CheckCard
+          label={sim.simulator ? sim.simulator.split("/").pop()! : "SPICE"}
+          state={state}
+          stateWord={unverified ? "nothing verified" : undefined}
+          sub={
+            unverified
+              ? sim.headline || sim.reason || "Simulation did not run."
+              : `${c?.total ?? 0} subcircuits ${
+                  sim.parasitics ? "with PCB parasitics" : "on ideal nets"
+                } — ${c?.pass ?? 0} pass, ${c?.warn ?? 0} warn, ${c?.fail ?? 0} fail, ${
+                  c?.skip ?? 0
+                } skip`
+          }
+          what="Each subcircuit the review recognised (a regulator, a filter, a decoupling group) is simulated in ngspice and compared with what the design expects."
+        >
+          <SimulationDetail sim={sim} ctx={ctx} />
+        </CheckCard>
+      </div>
+    </section>
+  );
+}

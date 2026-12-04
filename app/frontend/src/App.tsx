@@ -163,6 +163,32 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const phone = useMediaQuery(PHONE_QUERY);
   const [pane, setPane] = useState<PhonePane>("view");
   const toView = () => phone && setPane("view");
+
+  // Opening a file in the central panel, from the tree or from a link in a
+  // tab. Text and PDFs go to View/Edit (a PDF to the pane that says whether
+  // the server will let it render), a KiCad file to its renderer, anything
+  // else to the browser. Each pane switch asks first if there are unsaved
+  // edits; see openFromTree. On a phone the file is on another screen, so
+  // that screen comes forward.
+  const openNode = (n: TreeNode) =>
+    openFromTree(n, openFile?.path ?? null, unsaved.guard, {
+      pane: (node, where) => {
+        setRenamedFrom(null);
+        setOpenFile(node);
+        setTab(where);
+        toView();
+      },
+      browser: (node) =>
+        window.open(
+          `/api/projects/${selected}/blob?path=${encodeURIComponent(node.path)}`,
+          "_blank",
+        ),
+    });
+  // A report names the file it read; this opens it. Reports live under
+  // .pipeline/, which the tree hides, so a link is the only way most people
+  // will ever reach one.
+  const openPath = (path: string) =>
+    openNode({ path, name: path.split("/").pop() ?? path, dir: false, role: "artifact" });
   useEffect(() => (phone ? onAskChat(() => setPane("chat")) : undefined), [phone]);
 
   const projectPicker = (
@@ -265,26 +291,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
               f && (f.path === path || f.path.startsWith(`${path}/`)) ? null : f,
             )
           }
-          onOpen={(n) =>
-            // Text and PDFs go to View/Edit (a PDF to the pane that says
-            // whether the server will let it render), a KiCad file to its
-            // renderer, anything else to the browser. Each pane switch asks
-            // first if there are unsaved edits; see openFromTree. On a phone
-            // the file is on another screen, so that screen comes forward.
-            openFromTree(n, openFile?.path ?? null, unsaved.guard, {
-              pane: (node, where) => {
-                setRenamedFrom(null);
-                setOpenFile(node);
-                setTab(where);
-                toView();
-              },
-              browser: (node) =>
-                window.open(
-                  `/api/projects/${selected}/blob?path=${encodeURIComponent(node.path)}`,
-                  "_blank",
-                ),
-            })
-          }
+          onOpen={openNode}
         />
       </Section>
       <Section id="pipeline" title="Pipeline" defaultOpen={false}>
@@ -374,7 +381,12 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       )}
       {tab === "modules" && <ModuleLibrary projectId={selected} reloadToken={reloadToken} />}
       {tab === "reports" && (
-        <Reports projectId={selected} board={board} reloadToken={reloadToken} />
+        <Reports
+          projectId={selected}
+          board={board}
+          reloadToken={reloadToken}
+          onOpenFile={openPath}
+        />
       )}
       {tab === "release" && <ReleasePanel projectId={selected} board={board} reloadToken={reloadToken} />}
       {tab === "artifacts" && (

@@ -5841,9 +5841,17 @@ def move_path(
     }
 
 
-@app.get("/api/projects/{project_id}/artifacts/{name}")
+@app.get("/api/projects/{project_id}/artifacts/{name:path}")
 def read_artifact(project_id: str, name: str, user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope)):
+    """One pipeline output, by its path under .pipeline/.
+
+    A path, not a bare name: Stage 8's analyzers write into a folder
+    (review/spice.json, review.<board>/emc.json), and the Reports tab's
+    simulation detail is in there. With a bare name those files could only be
+    reached by showing hidden files in the tree and knowing where to look.
+    Both readers below refuse anything that resolves outside .pipeline/.
+    """
     proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
     if workspace_files.enabled():
         data = workspace_files.read_artifact(proj, name)
