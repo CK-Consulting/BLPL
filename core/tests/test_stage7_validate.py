@@ -95,3 +95,82 @@ def test_validation_report_json_is_written(tmp_path: Path) -> None:
     assert "klc_symbols" in loaded
     assert "drc" in loaded
     assert "coverage" in loaded
+
+
+# --- KLC: the verdict is read from what the checker says ----------------------
+
+_FAKE_CHECKER = '''
+import sys
+name = sys.argv[1]
+if "old" in name:
+    print('Could not parse library: %s. (Version of symbol file is "20211014", not "20251024")' % name)
+    print('Error: Version of symbol file is "20211014", not "20251024"')
+    sys.exit(0)                      # the real one exits 0 here too
+if "bad" in name:
+    print("Checking component 'X:X':")
+    print("  Violating S4.2 - https://klc.kicad.org/symbol/s4/s4.2/")
+    print("    Pins should be grouped by function")
+    print("  Violating S3.1 - https://klc.kicad.org/symbol/s3/s3.1/")
+    sys.exit(2)
+sys.exit(0)
+'''
+
+
+@pytest.fixture()
+def fake_klc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    script = tmp_path / "check_symbol.py"
+    script.write_text(_FAKE_CHECKER)
+    monkeypatch.setattr(s7, "_CHECK_SYMBOL_PY", script)
+    return script
+
+
+def _syms(folder: Path, *names: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (folder / f"{n}.kicad_sym").write_text("(kicad_symbol_lib)")
+
+
+def test_a_symbol_file_the_checker_cannot_read_is_not_a_pass(tmp_path: Path, fake_klc) -> None:
+    # check_symbol.py exits 0 on a library saved by an older KiCad, having
+    # checked nothing. Trusting the exit code counted that as passing.
+    _syms(tmp_path, "old_module", "good")
+    out = s7._run_klc_symbol_checks(sorted(tmp_path.glob("*.kicad_sym")))
+    by_name = {Path(r["file"]).stem: r for r in out["results"]}
+    assert by_name["good"]["state"] == "pass" and by_name["good"]["ok"] is True
+    assert by_name["old_module"]["state"] == "unreadable" and by_name["old_module"]["ok"] is False
+    assert "20211014" in by_name["old_module"]["reason"]
+    assert out["ok"] is False
+
+
+def test_a_failing_symbol_names_the_rules_and_keeps_the_checkers_words(tmp_path: Path, fake_klc) -> None:
+    _syms(tmp_path, "bad_pins")
+    (r,) = s7._run_klc_symbol_checks(sorted(tmp_path.glob("*.kicad_sym")))["results"]
+    assert r["state"] == "violations" and r["rules"] == ["S3.1", "S4.2"]
+    assert "Pins should be grouped by function" in r["stdout_tail"]
+
+
+def test_the_projects_own_symbols_are_checked_and_do_not_decide_the_verdict(
+    tmp_path: Path, fake_klc
+) -> None:
+    proj = tmp_path / "proj"
+    (proj / ".pipeline").mkdir(parents=True)
+    _write_coverage(proj / ".pipeline" / "coverage_report.json", hit=1, miss=0)
+    _syms(proj / "libraries" / "symbols", "bad_vendor", "old_vendor", "good")
+    report = s7.run(proj)
+
+    mine = report["klc_project_symbols"]
+    assert mine["advisory"] is True and mine["ok"] is False
+    assert {Path(r["file"]).stem: r["state"] for r in mine["results"]} == {
+        "bad_vendor": "violations", "old_vendor": "unreadable", "good": "pass"}
+    # A vendor's symbol drawn its own way does not fail the board.
+    assert report["klc_symbols"]["ok"] is True and report["ok"] is True
+
+
+def test_a_generated_symbol_that_fails_still_fails_validation(tmp_path: Path, fake_klc) -> None:
+    proj = tmp_path / "proj"
+    (proj / ".pipeline").mkdir(parents=True)
+    _write_coverage(proj / ".pipeline" / "coverage_report.json", hit=1, miss=0)
+    _syms(proj / "generated" / "symbols", "bad_generated")
+    report = s7.run(proj)
+    assert report["klc_symbols"]["ok"] is False and report["ok"] is False
+    assert report["klc_project_symbols"]["note"] == "no symbols to check"
