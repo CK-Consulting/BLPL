@@ -272,3 +272,23 @@ def test_a_part_whose_pins_share_a_side_is_never_hung_on_a_wire():
     hdm = _hdm(U_A, j)
     blocks, placed, pin_nets, _ = _layout(hdm)
     assert next(p for p in placed if p.ref == "J1").hook is None
+
+
+def test_a_board_too_big_for_any_sheet_wraps_into_rows_not_one_long_one():
+    # 220 forty-pin connectors fit no sheet up to A0. Every row width then
+    # ranked the same and the lowest sheet won, which is a single row: a real
+    # 161-part board was emitted 5.6 m wide and 0.5 m tall. The rows wrap now,
+    # to the proportions of a standard landscape sheet.
+    parts = [
+        _part(f"J{i}", "Connector_Generic:Conn_01x40",
+              {str(p): f"N{i}_{p}" for p in range(1, 41)}, i, 0)
+        for i in range(220)
+    ]
+    blocks, placed, pin_nets, texts = _layout(_hdm(*parts))
+    width = max(b.x1 for b in blocks) - min(b.x0 for b in blocks)
+    height = max(b.y1 for b in blocks) - min(b.y0 for b in blocks)
+    widest, tallest = sch_layout.SHEETS[-1]
+    assert width > widest or height > tallest, "the fixture must not fit A0"
+    assert len({b.y0 for b in blocks}) > 1, "everything is still in one row"
+    # Within one block's width of the sheet shape, 1.41 wide for 1 tall.
+    assert 0.9 < width / height < 2.2, (width, height)

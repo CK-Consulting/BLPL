@@ -650,7 +650,14 @@ def layout(
         for rank, (pw, ph) in enumerate(SHEETS):
             if w + 2 * origin[0] <= pw and h + reserve <= ph:
                 return (rank, h, w)
-        return (len(SHEETS), h, w)
+        # Too big for A0. Ranking these by height too made every width a tie
+        # that the lowest sheet won, and the lowest sheet is one row of
+        # everything: a 161-part board came out 5.6 m wide and 0.5 m tall.
+        # Rank by the sheet of the standard shape (1 : root 2, landscape) that
+        # would hold it, so the rows wrap until the sheet is as tall as it is
+        # wide in those proportions.
+        sw, sh = w + 2 * origin[0], h + reserve
+        return (len(SHEETS), max(sw, sh * SHEETS[0][0] / SHEETS[0][1]), w)
 
     width = min(candidates, key=sheet) if candidates else max_width
 
