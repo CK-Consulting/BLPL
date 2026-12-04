@@ -186,7 +186,8 @@ KNOWN = [
     "review/spice.json", "review.core/emc.json", "review.core/spice_work/a.cir",
     "review/capability_mode.json", "review_panel.json",
     "review_panel_2026-10-24_052630Z.core.json", "crossboard.json",
-    "analysis/lifecycle_cache.json",
+    "analysis/lifecycle_cache.json", "board_3d.step", "board_3d.core.step",
+    "models_report.core.json",
 ]
 
 

@@ -44,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import board_geometry, impedance, project_manifest, schema
+from . import board_geometry, board_models, impedance, project_manifest, schema
 from .project_manifest import artifact_path
 
 _PIPELINE_ROOT = Path(__file__).resolve().parent.parent
@@ -769,6 +769,54 @@ def _test_point_recommendation(finding: dict, test_points: dict) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def models_block(pcb_path: Path | None, step_path: Path, report_path: Path) -> dict:
+    """Export the board's STEP, write the part-by-part report, and return the
+    short form the review carries: the file, the counts, and the parts that
+    will be missing from the assembly."""
+    if pcb_path is None or not pcb_path.exists():
+        return {"skipped": True, "reason": "no board to export"}
+    try:
+        full = board_models.run(pcb_path, step_path)
+        report_path.write_text(json.dumps(full, indent=2) + "\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the review must not die on the export
+        return {"skipped": True, "reason": f"3D export failed: {exc}"}
+    export = full["export"]
+    return {
+        "skipped": bool(export.get("skipped")),
+        "ok": full["ok"],
+        "reason": export.get("reason", ""),
+        "step": Path(export["step"]).name if export.get("step") else None,
+        "bytes": export.get("bytes", 0),
+        "summary": full["summary"],
+        "without_a_body": [
+            {"ref": p["ref"], "footprint": p["footprint"], "state": p["state"], "model": p["model"]}
+            for p in full["parts"] if p["state"] in ("missing_file", "no_model")
+        ],
+    }
+
+
+def _models_markdown(models: dict) -> list[str]:
+    if not models or models.get("skipped"):
+        return ["## 3D model of the board", "",
+                f"Not exported: {(models or {}).get('reason') or 'not run'}", ""]
+    s = models.get("summary") or {}
+    lines = ["## 3D model of the board", ""]
+    if models.get("step"):
+        lines.append(f"`.pipeline/{models['step']}` — the populated board as one STEP assembly, "
+                     f"{s.get('ok', 0)} of {s.get('parts', 0) - s.get('none_needed', 0)} parts with a body.")
+    else:
+        lines.append(f"No STEP was written: {models.get('reason')}")
+    lines.append("")
+    for p in models.get("without_a_body") or []:
+        why = (f"names `{p['model']}`, which is not there" if p["state"] == "missing_file"
+               else "its footprint names no 3D model")
+        lines.append(f"- **{p['ref']}** ({p['footprint']}) — {why}")
+    if models.get("without_a_body"):
+        lines += ["", "These parts are absent from the STEP. Upload a model for each "
+                      "(3D model, in the upload dialog) or name one in the footprint.", ""]
+    return lines
+
+
 def _render_markdown(report: dict) -> str:
     lines = ["# Stage 8 — Design Review", ""]
     if report.get("board"):
@@ -897,6 +945,8 @@ def _render_markdown(report: dict) -> str:
             lines.append(f"- {d.get('rule_id','')} ×{d['count']} — {why}")
         lines.append("")
 
+    if "models" in report:
+        lines += _models_markdown(report["models"])
     return "\n".join(lines) + "\n"
 
 
@@ -1159,6 +1209,12 @@ def run(
         "accepted_reason": f.get("accepted_reason", ""),
     } for f in placement_waived]
 
+    # The populated board as a STEP assembly, for mechanical CAD, and which
+    # parts will be missing from it. Not a gate: a board with no body for its
+    # radio module is a board the enclosure cannot be designed around yet,
+    # not one that cannot be built.
+    models = models_block(pcb_path, _p("board_3d", "step"), _p("models_report"))
+
     report = {
         # A board is not "ok" if the pipeline mis-emitted it, and it is certainly
         # not ok if parts of it are stand-ins. Emitter defects are ours to fix and
@@ -1186,6 +1242,7 @@ def run(
             "reason": lifecycle_reason,
         },
         "test_points": test_points,
+        "models": models,
         "emitter_defects": emitter_defects,
         "design_issues": design_issues,
         "accepted": accepted,
