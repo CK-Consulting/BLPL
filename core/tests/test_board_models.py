@@ -51,14 +51,20 @@ def test_each_part_is_ok_missing_without_a_model_or_needs_none(tmp_path: Path, m
         _fp("FID1", "Fiducial:Fiducial_1mm", attrs=("smd", "exclude_from_bom")),
         _fp("H1", "MountingHole:M3", attrs=("board_only", "exclude_from_pos_files")),
         _fp("R9", "Resistor_SMD:R_0402", attrs=("smd", "dnp")),
+        # Unpopulated parts that name a model, one there and one not: the
+        # export leaves both out, so neither is a body or a missing one.
+        _fp("R10", "Resistor_SMD:R_0402", attrs=("smd", "dnp"), model="nowhere.step"),
+        _fp("C11", "Capacitor_SMD:C_0402", attrs=("smd", "dnp"),
+            model="${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402.step"),
     )
     report = board_models.audit(pcb, models=str(models))
     state = {p["ref"]: p["state"] for p in report["parts"]}
     assert state == {
         "C1": "ok", "C2": "ok", "U3": "missing_file", "U1": "missing_file", "U2": "no_model",
         "FID1": "none_needed", "H1": "none_needed", "R9": "none_needed",
+        "R10": "none_needed", "C11": "none_needed",
     }
-    assert report["summary"] == {"parts": 8, "ok": 2, "missing_file": 2, "no_model": 1, "none_needed": 3}
+    assert report["summary"] == {"parts": 10, "ok": 2, "missing_file": 2, "no_model": 1, "none_needed": 5}
 
 
 def test_a_model_beside_the_board_resolves_by_project_variable_or_relative_path(tmp_path: Path) -> None:

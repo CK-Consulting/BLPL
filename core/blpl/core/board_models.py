@@ -113,13 +113,16 @@ def audit(pcb_path: Path, *, models: str | None = None) -> dict:
                  and len(m) > 1 and isinstance(m[1], str)]
         row = {"ref": ref, "footprint": sexpr.unquote(fp[1]) if len(fp) > 1 else "",
                "value": _prop(fp, "Value"), "model": named[0] if named else None, "file": None}
-        if named:
+        if "dnp" in attrs:
+            # Before the model is looked at: the export leaves an unpopulated
+            # part out (--no-dnp) whether or not its footprint names a model,
+            # so it is neither a body present nor a body missing.
+            row["state"] = "none_needed"
+            row["why"] = "not populated"
+        elif named:
             found = next((r for r in (resolve(n, pcb_path.parent, models) for n in named) if r), None)
             row["state"] = "ok" if found else "missing_file"
             row["file"] = str(found) if found else None
-        elif "dnp" in attrs:
-            row["state"] = "none_needed"
-            row["why"] = "not populated"
         elif attrs & {"exclude_from_bom", "board_only"}:
             row["state"] = "none_needed"
             row["why"] = "copper only: not a part that is bought or placed"
