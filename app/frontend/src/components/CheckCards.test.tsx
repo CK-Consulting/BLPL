@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { artifactName, SimulationCard, ValidationCards, type Validation } from "./CheckCards";
+import { artifactName, ModelsCard, SimulationCard, ValidationCards, type Validation } from "./CheckCards";
 
 /** Serve pipeline files by the path asked for; anything else is a 404. */
 function serve(files: Record<string, unknown>) {
@@ -231,6 +231,44 @@ describe("the simulation card", () => {
     render(<SimulationCard simulation={{ ok: false, reason: "ngspice crashed" }} projectId="p" board={null} />);
     expect(screen.getByText("nothing verified")).toBeTruthy();
     expect(screen.queryByText("pass")).toBeNull();
+  });
+});
+
+describe("the board in 3D card", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  const models = {
+    skipped: false, ok: false, reason: "", step: "board_3d.core.step", bytes: 1_087_767,
+    summary: { parts: 53, ok: 37, missing_file: 5, no_model: 1, none_needed: 10 },
+    without_a_body: [
+      { ref: "U2", footprint: "Seeed:Wio-LR2021_V1", state: "no_model" as const, model: null },
+      { ref: "U3", footprint: "v:MAXM10", state: "missing_file" as const, model: "MAX-M10M-20B.stp" },
+    ],
+  };
+
+  it("counts parts with a body, offers the file, and names the parts left out", async () => {
+    serve({});
+    render(<ModelsCard models={models} projectId="p" board="core" />);
+    expect(screen.getByText("37 of 43 parts have a 3D model")).toBeTruthy();
+    expect(screen.getByText("2 without a body")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /STEP/ }));
+    const link = screen.getByRole("link", { name: "Download board_3d.core.step" });
+    expect(link.getAttribute("href")).toBe("/api/projects/p/artifacts/board_3d.core.step");
+    expect(link.getAttribute("download")).toBe("board_3d.core.step");
+    expect(screen.getByText("The footprint names no 3D model.")).toBeTruthy();
+    expect(screen.getByText("MAX-M10M-20B.stp")).toBeTruthy();
+    expect(screen.getByText(/10 footprints have no body to show/)).toBeTruthy();
+  });
+
+  it("says why when nothing was exported, and is absent on a review from before it", () => {
+    serve({});
+    const { container, rerender } = render(
+      <ModelsCard models={{ skipped: true, reason: "kicad-cli not found" }} projectId="p" board={null} />,
+    );
+    expect(screen.getByText("not exported")).toBeTruthy();
+    expect(screen.getByText("kicad-cli not found")).toBeTruthy();
+    rerender(<ModelsCard models={undefined} projectId="p" board={null} />);
+    expect(container.textContent).toBe("");
   });
 });
 
