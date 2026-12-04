@@ -226,6 +226,31 @@ def test_a_deterministic_stage_runs_without_any_key(tmp_path, client) -> None:
     assert "event: done" in body
 
 
+def test_a_run_from_the_app_is_listed_with_the_files_it_wrote(client) -> None:
+    """The worker hands the pipeline its run id, the pipeline names its
+    manifest after it, and /outputs joins the two: one run, by this user, with
+    the file Stage 0 wrote described and marked current."""
+    sign_in(client)
+    client.post("/api/projects/init", json=init_body("scratch"))
+    client.put("/api/projects/scratch/files/board.md", json={"content": (
+        "# T\n\n## BOM\n\n| Ref | MPN | Manufacturer | Package | Qty |\n|---|---|---|---|---|\n"
+        "| R1 | RC0402FR-0710KL | Yageo | 0402 | 1 |\n")})
+    with running_worker():
+        with client.stream("POST", "/api/projects/scratch/stages/stage0-det") as r:
+            assert r.status_code == 200
+            "".join(r.iter_text())
+
+    (run_row,) = client.get("/api/projects/scratch/runs").json()
+    out = client.get("/api/projects/scratch/outputs").json()
+    (run,) = out["runs"]
+    assert run["run_id"] == str(run_row["id"]) and run["source"] == "app"
+    assert run["kind"] == run_row["kind"] and run["by"]
+    files = {f["path"]: f for s in run["steps"] for f in s["files"]}
+    parsed = files["design_artifact.deterministic.json"]
+    assert parsed["state"] == "current" and parsed["title"] == "Parsed design"
+    assert out["unrecorded"] == []
+
+
 # -- file editing -----------------------------------------------------------
 
 

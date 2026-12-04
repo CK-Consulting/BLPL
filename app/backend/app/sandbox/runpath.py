@@ -43,6 +43,7 @@ RUN_ENV_ALLOW = frozenset({
     "BLPL_QUARANTINE_REQUIRE_SCAN",
     "BLPL_EXTRACT_MAX_TOKENS",      # datasheet extraction's output budget
     "TZ", "LANG", "LC_ALL",         # timestamps and decoding in reports
+    "BLPL_RUN_ID",                  # names the run's manifest of written files
 })
 
 

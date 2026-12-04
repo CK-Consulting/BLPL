@@ -6141,6 +6141,43 @@ def list_artifacts(project_id: str, board: str | None = None,
     return {"artifacts": artifacts}
 
 
+@app.get("/api/projects/{project_id}/outputs")
+def list_outputs(project_id: str, board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> dict:
+    """The pipeline's outputs grouped by the run that wrote them, each file
+    with what it is. See app.outputs.build for the shape and the rules."""
+    from blpl.core import run_manifest
+
+    from . import outputs
+
+    proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
+    board = _resolve_board(proj, board)
+    try:
+        man = (workspace_files.manifest(proj) if workspace_files.enabled()
+               else project_manifest.discover(proj))
+        boards = [] if man.implicit else [b.name for b in man.boards]
+    except project_manifest.ManifestError:
+        boards = []
+    if workspace_files.enabled():
+        on_disk, manifests = workspace_files.list_outputs(proj)
+    else:
+        pipeline = proj / ".pipeline"
+        on_disk = {path: (size, ns / 1e9)
+                   for path, (ns, size) in run_manifest.snapshot(pipeline).items()}
+        manifests = run_manifest.load_all(proj)
+    project = _project_or_404(session, user, project_id)
+    ids = [m["run_id"] for m in manifests if m.get("source") == "app"]
+    app_runs: dict[str, dict] = {}
+    if ids:
+        for r in session.scalars(
+            select(Run).where(Run.project_id == project.id, Run.id.in_(ids))
+        ):
+            app_runs[str(r.id)] = {"kind": r.kind, "status": r.status,
+                                   "by": r.user.email if r.user else ""}
+    return outputs.build(on_disk, manifests, boards=boards, board=board, app_runs=app_runs)
+
+
 # Artifacts that describe the project rather than any one board.
 _PROJECT_LEVEL_ARTIFACTS = {"crossboard.json"}
 

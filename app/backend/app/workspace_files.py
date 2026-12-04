@@ -920,6 +920,44 @@ def list_artifacts(checkout: Path) -> list[dict]:
     return out
 
 
+def list_outputs(checkout: Path) -> tuple[dict[str, tuple[int, float]], list[dict]]:
+    """Every file under .pipeline/ as ``path -> (size, mtime)``, and the run
+    manifests in .pipeline/runs/ — what app.outputs.build takes."""
+    import json as _json
+
+    with agent(checkout) as c:
+        try:
+            # KiCad's local history is a git repository of its own in here;
+            # archive/ is the rotated boards. Neither is an output.
+            listing = c.list(str(checkout), ".pipeline", skip=[".history", "archive"],
+                             max_depth=6)
+        except AgentCallError as exc:
+            if exc.status == 404:
+                return {}, []
+            raise
+        on_disk: dict[str, tuple[int, float]] = {}
+        manifest_paths: list[str] = []
+        for e in listing["entries"]:
+            if e["dir"]:
+                continue
+            rel = e["path"][len(".pipeline/"):]
+            if rel.startswith("runs/"):
+                if rel.endswith(".json"):
+                    manifest_paths.append(e["path"])
+                continue
+            on_disk[rel] = (e["bytes"], e["mtime"])
+        manifests = []
+        for path in manifest_paths:
+            try:
+                rec = _json.loads(c.read(str(checkout), path, max_bytes=2_000_000))
+            except (AgentCallError, ValueError):
+                continue
+            if isinstance(rec, dict) and isinstance(rec.get("steps"), list) and rec.get("run_id"):
+                manifests.append(rec)
+    manifests.sort(key=lambda r: str(r.get("started") or ""), reverse=True)
+    return on_disk, manifests
+
+
 def read_artifact(checkout: Path, name: str) -> bytes | None:
     parts = [p for p in name.split("/") if p]
     if not parts or ".." in parts or name.startswith("/"):
