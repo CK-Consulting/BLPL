@@ -22,6 +22,8 @@ type OutFile = {
   path: string;
   size: number | null;
   modified: string | null;
+  /** The size on disk now. For an overwritten file this is not `size`. */
+  disk_size: number | null;
   state: "current" | "replaced" | "gone";
   stage: string;
   title: string;
@@ -162,8 +164,10 @@ export function Outputs({
 
   const toggle = (id: string) => setOpen((cur) => (cur === id ? null : id));
   const view: Viewable | null =
-    selected && selected.size != null
-      ? { path: selected.path, size: selected.size, plain: plainName(selected.path, selected.board) }
+    // Opening a file reads what is on disk now, so the viewer is told that
+    // size: an overwritten report may have grown past what it will draw.
+    selected && selected.disk_size != null
+      ? { path: selected.path, size: selected.disk_size, plain: plainName(selected.path, selected.board) }
       : null;
 
   return (

@@ -125,6 +125,27 @@ def test_a_board_sees_its_files_and_the_projects_but_not_another_boards() -> Non
     assert paths == ["bom.core.json", "crossboard.json"]
 
 
+def test_a_file_recorded_for_another_board_does_not_come_back_as_unrecorded() -> None:
+    # Codex, PR #127. gaps.json has no board in its name; the step that wrote
+    # it does. Viewing core must not list sb-ant's gaps as an earlier output.
+    man = _man("1", "2027-01-01T00:00:00Z", [
+        {"step": "stage3", "board": "sb-ant", "exit_code": 0, "files": [_f("gaps.json", 1, T1)]}])
+    out = outputs.build({"gaps.json": (1, T1)}, [man], boards=["core", "sb-ant"], board="core")
+    assert out == {"runs": [], "unrecorded": []}
+    # Its own board still sees it, in its run.
+    own = outputs.build({"gaps.json": (1, T1)}, [man], boards=["core", "sb-ant"], board="sb-ant")
+    assert own["runs"][0]["steps"][0]["files"][0]["path"] == "gaps.json"
+
+
+def test_an_overwritten_file_carries_the_size_it_has_on_disk_now() -> None:
+    # Opening it reads today's bytes, so the viewer's size limit must be
+    # judged on today's size, not the one the old run left.
+    old = _man("1", "2027-01-01T00:00:00Z", [
+        {"step": "stage7", "board": None, "exit_code": 0, "files": [_f("drc_report.json", 10, T1)]}])
+    (row,) = outputs.build({"drc_report.json": (5_000_000, T2)}, [old], boards=[])["runs"][0]["steps"][0]["files"]
+    assert (row["state"], row["size"], row["disk_size"]) == ("replaced", 10, 5_000_000)
+
+
 def test_the_apps_own_record_of_a_run_is_joined_by_id() -> None:
     man = _man("77", "2027-01-01T00:00:00Z", [
         {"step": "stage1", "board": None, "exit_code": 0, "files": [_f("bom.json", 1, T1)]}])

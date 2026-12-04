@@ -8,7 +8,7 @@ import { Outputs } from "./Outputs";
 
 function file(path: string, extra: Record<string, unknown> = {}) {
   return {
-    path, size: 120, modified: "2027-01-02T00:00:00Z", state: "current", stage: "stage7",
+    path, size: 120, disk_size: 120, modified: "2027-01-02T00:00:00Z", state: "current", stage: "stage7",
     title: "", what: "", shown_in: "", board: null, known: true, ...extra,
   };
 }
@@ -43,8 +43,8 @@ const listing = {
         {
           step: "stage7", board: null, exit_code: 0, work: { count: 0, bytes: 0 },
           files: [
-            file("drc_report.core.json", { title: "DRC report", state: "replaced" }),
-            file("erc_report.core.json", { title: "ERC report", state: "gone", size: null }),
+            file("drc_report.core.json", { title: "DRC report (old)", state: "replaced", disk_size: 9_000_000 }),
+            file("erc_report.core.json", { title: "ERC report", state: "gone", size: null, disk_size: null }),
           ],
         },
       ],
@@ -107,6 +107,16 @@ describe("the Outputs tab", () => {
     const gone = screen.getByRole("button", { name: /ERC report/ });
     expect((gone as HTMLButtonElement).disabled).toBe(true);
     expect(within(gone).getByText("no longer on disk")).toBeTruthy();
+  });
+
+  it("judges an overwritten file by its size on disk now, not the size the old run left", async () => {
+    const asked = serve({ "drc_report.core.json": "{}" });
+    render(<Outputs projectId="p" board="core" reloadToken={0} />);
+    await userEvent.click(await screen.findByRole("button", { name: /blpl stage7/ }));
+    await userEvent.click(screen.getByRole("button", { name: /DRC report \(old\)/ }));
+    // 120 B when that run wrote it; 9 MB today, so it is not fetched and drawn.
+    expect(await screen.findByText(/too large to show here/)).toBeTruthy();
+    expect(asked.filter((u) => u.includes("/artifacts/"))).toEqual([]);
   });
 
   it("opens markdown rendered, with the text one click away", async () => {

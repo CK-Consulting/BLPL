@@ -114,21 +114,30 @@ def build(
                 if not isinstance(path, str) or not listable(path):
                     continue
                 row = _file(path, f.get("size"), f.get("modified"), boards)
+                disk = on_disk.get(path)
+                # What a run accounts for is decided before what this view
+                # shows (Codex, PR #127): a file another board's step wrote
+                # was filtered out here and then, unclaimed, came back under
+                # "Earlier outputs" with no step to say whose it was.
+                if row["work"]:
+                    claimed.add(path)
+                elif disk is not None and same_file(f, disk[0], disk[1]):
+                    claimed.add(path)
                 if not _wanted(row["board"], step.get("board"), board):
                     continue
                 if row["work"]:
                     work["count"] += 1
                     work["bytes"] += int(f.get("size") or 0)
-                    claimed.add(path)
                     continue
-                disk = on_disk.get(path)
                 if disk is None:
                     row["state"] = "gone"
-                elif same_file(f, disk[0], disk[1]):
+                elif path in claimed and same_file(f, disk[0], disk[1]):
                     row["state"] = "current"
-                    claimed.add(path)
                 else:
                     row["state"] = "replaced"
+                # The size on disk now, which is what opening the file reads:
+                # for an overwritten file it is not the size this run left.
+                row["disk_size"] = disk[0] if disk is not None else None
                 files.append(row)
             if files or work["count"]:
                 steps.append({"step": step.get("step"), "board": step.get("board"),
@@ -171,6 +180,7 @@ def build(
             w["bytes"] += size
             continue
         row["state"] = "current"
+        row["disk_size"] = size
         by_stage.setdefault(row["stage"] or "", []).append(row)
     # Generated KiCad files are never overwritten: every compile leaves a new
     # set, and a project has dozens. With no run to file them under, only the
