@@ -497,6 +497,61 @@ width: it comes from the fab's impedance calculator for the stackup being
 ordered. The `controlled-impedance` skill has the full procedure — which
 interfaces need what, routing, termination, and what to order.
 
+## Design rules to settle while authoring
+
+Each of these is cheap in the document and a board revision later. They come
+from Predictable Designs' "21 hardware design rules you should never break"
+(John Teel); the protection and firmware rules from the same list are in the
+`protection-circuits` skill, the layout checks in `routed-board-review`, and
+the enclosure rules in `enclosure-design`. Raise each one that applies before
+the BOM is finished, and write the answer in the design doc.
+
+- **A radio is a pre-certified module, not a bare chip**, unless the user has
+  the volume to pay for it: a chip-down design needs full radio certification
+  in every market, a failed test is a board spin and a retest, and the module
+  already holds the crystal, flash and antenna circuit the chip would need
+  added. If size is the reason, look for the vendor's smaller module first.
+  The module's antenna keep-out from its datasheet goes in project.yaml as a
+  `boundaries.keepouts` entry anchored to the module, on all copper layers.
+- **A battery product has a sleep-current budget.** A regulator's quiescent
+  current flows whether or not the product is doing anything: the AMS1117 on
+  so many development boards draws about 5 mA, which empties 1000 mAh in
+  about eight days. Each regulator row's Notes give its quiescent current
+  from the datasheet. The doc lists everything that draws around the clock —
+  regulators, a battery-sense divider, an LED, pull-ups held low — and adds
+  it up against the battery. The schematic is not the measurement: the doc
+  says the sleep current is to be measured on the prototype with a meter
+  that reads microamps.
+- **A ceramic capacitor is chosen by what is left of it.** X5R and X7R parts
+  lose capacitance under DC voltage; a small 10 µF 6.3 V part can be nearer
+  3 µF at 5 V. A regulator needs a minimum output capacitance to stay
+  stable. For each regulator's input and output capacitors the row gives
+  value, voltage rating, dielectric and package, and the effective value at
+  the rail's voltage is read from the manufacturer's DC-bias curve and
+  compared with the regulator's minimum — not from the voltage rating. A
+  larger package or a second capacitor is the usual fix. Stage 8 reports it
+  as TH-001.
+- **Test points are part of the design.** Every power rail, every
+  communication bus and the programming and debug nets get one.
+  `test_points.policy` in project.yaml defaults to `power`, which covers the
+  rails only; add `include` patterns for the buses and programming nets, or
+  use `all` on a small board.
+- **Cable connectors go on one edge**, with no regulator or clock between
+  them, and each has `placement.hints.<ref>.edge`. This is settled with the
+  enclosure, not at layout.
+- **One solid ground plane.** No star ground and no split between analog and
+  digital on a board with a microcontroller or a radio: fast signals need
+  their return directly underneath. Unless nearly all routing can stay on
+  the top layer, ask for four layers with a dedicated ground plane rather
+  than two.
+- **Every FET gate and driver enable driven by a GPIO has a resistor holding
+  it off** (about 10 kΩ), as a BOM row with a Connections row, and the
+  reset state of the chosen pin is checked in the datasheet.
+- **Firmware needs room on the board**: flash for two firmware images, and
+  programming pins that stay reachable in production.
+- **No mains on the board**: a certified external adapter, or a pre-certified
+  AC-to-DC module.
+
 ## Known pitfalls — patterns that have broken the pipeline before
 
 - **Grouped pin ranges**: `| 1-5 | Power |` in a pinout table prevents Stage 0 from mapping any of those pins to a refdes. Enumerate every pin individually, even when the signal is identical. Example fix: list pins 1, 2, 3, 4, 5 each on their own row.

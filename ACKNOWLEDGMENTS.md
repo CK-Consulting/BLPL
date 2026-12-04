@@ -86,6 +86,23 @@ with plane pours and their vias. Two things of theirs are used here:
 
 License text in `licenses/kicad-routing-tools.txt`.
 
+## Predictable Designs
+
+John Teel, https://predictabledesigns.com
+
+Two of his published checklists are the substance of design rules in BLPL's
+skills (under `core/blpl/skills/`), restated in our words and turned into
+checks against a BLPL project:
+
+- "Production-Grade Protection Circuits Checklist" (PRT-07 rev A): the seven
+  protections in `protection-circuits`.
+- "21 hardware design rules you should never break": the rest of
+  `protection-circuits`, the "Design rules to settle while authoring" in
+  `hardware-design`, steps 4 and 5 of `routed-board-review`, and
+  `enclosure-design`.
+
+Neither document is redistributed here. Each skill names its source.
+
 ## KiCad — GPL / CC-BY-SA
 
 <https://www.kicad.org> — the KiCad project and its contributors.

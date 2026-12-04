@@ -36,7 +36,7 @@ _PACKAGE_SKILLS = Path(__file__).resolve().parent.parent / "skills"
 # fab-prep skills (distributor APIs, order prep) are opt-in via --all/--skill —
 # they activate on vocabulary common enough that installing them everywhere
 # would make Claude load them on unrelated conversations.
-DEFAULT_SET = ["hardware-design", "protection-circuits", "design-guidelines", "controlled-impedance", "erc-drc-resolution", "routed-board-review", "plane-mappings", "kicad", "emc", "bom", "datasheets", "spice"]
+DEFAULT_SET = ["hardware-design", "protection-circuits", "design-guidelines", "controlled-impedance", "erc-drc-resolution", "routed-board-review", "plane-mappings", "enclosure-design", "kicad", "emc", "bom", "datasheets", "spice"]
 
 _MARKER = ".blpl-installed"
 
@@ -56,11 +56,12 @@ def available(source: Path | None = None) -> dict[str, Path]:
     default looks at BLPL_KICAD_HAPPY and the in-tree submodule, same as
     Stage 8 does — one locator, not two that drift.
     """
-    skills: dict[str, Path] = {}
-    for name in ("hardware-design", "protection-circuits", "design-guidelines", "controlled-impedance",
-                 "erc-drc-resolution", "routed-board-review", "plane-mappings"):
-        if (_PACKAGE_SKILLS / name / "SKILL.md").exists():
-            skills[name] = _PACKAGE_SKILLS / name
+    # Whatever the package holds, not a list of names kept beside it: the app's
+    # read_skill lists the directory too, and a skill added to one and not the
+    # other would be offered to the chat agent and not to `blpl skills`.
+    skills: dict[str, Path] = {
+        d.name: d for d in sorted(_PACKAGE_SKILLS.iterdir()) if (d / "SKILL.md").exists()
+    }
 
     base = Path(source) if source else _find_kicad_happy()
     if base is not None:

@@ -8,7 +8,8 @@ blpl skills install --project-dir <p> --all     # + sourcing/fab skills
 blpl skills list --project-dir <p>              # what's available / installed
 ```
 
-- **`hardware-design`** (ships inside the blpl package): the input/output contract for design markdown — the table shapes Stage 0 parses, the naming conventions Stage 4 assumes, the accumulated pitfalls.
+- **`hardware-design`** (ships inside the blpl package): the input/output contract for design markdown — the table shapes Stage 0 parses, the naming conventions Stage 4 assumes, the accumulated pitfalls, and the design rules to settle while authoring.
+- **The design and review rules** (also in the package): `protection-circuits` (what a board needs to survive the field, and the firmware requirements that need hardware behind them), `design-guidelines` (datasheet reference circuits), `controlled-impedance`, `plane-mappings`, `erc-drc-resolution`, `routed-board-review` (sign-off of a routed board), and `enclosure-design` (the mechanical rules: connector positions, metal near the antenna, moulded parts, snap fits).
 - **The kicad-happy set** (the submodule, or `BLPL_KICAD_HAPPY`): `kicad` (design review), `emc`, `bom`, `datasheets`, `spice` in the default set; the distributor/fab skills (`digikey`, `mouser`, `lcsc`, `element14`, `jlcpcb`, `pcbway`) are opt-in via `--all` or `--skill` because they trigger on broad vocabulary.
 
 Installation is a **copy** into `<project>/.claude/skills/` — deliberately not a symlink, so the snapshot travels with the git-backed project to any machine or container. Each installed skill carries a `.blpl-installed` marker; refresh with `--force` (which will overwrite hand edits — a skill without the marker is never touched without `--force` either).
