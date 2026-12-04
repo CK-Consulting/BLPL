@@ -82,6 +82,7 @@ from . import (
     diaglog,
     chat as chat_mod,
     clerk_auth,
+    csrf,
     components,
     egress,
     gitidentity,
@@ -511,6 +512,19 @@ def require_user(
     except clerk_auth.ClerkAuthError as exc:
         logger.info("rejected a request: %s", exc)
         raise HTTPException(status_code=401, detail="not signed in")
+    # A cookie is attached by the browser to a request from any site, so on
+    # its own it says who the person is and not what asked. A request that
+    # changes something and has no Bearer token must say it came from here.
+    # After verification, so an unauthenticated caller learns nothing new.
+    by_header = bool(authorization and authorization.lower().startswith("bearer "))
+    if not by_header and request.method not in csrf.SAFE_METHODS and not csrf.same_site(
+        request.headers.get("origin"), request.headers.get("referer"), request.headers.get("host")
+    ):
+        logger.warning(
+            "refused a cookie-authenticated %s %s from origin %r",
+            request.method, request.url.path, request.headers.get("origin"),
+        )
+        raise HTTPException(status_code=403, detail="cross-site request refused")
     user = users.get_or_create(session, who)
     # Stashed for the dependencies below, which need the session id to find this
     # user's unlocked key but must not re-verify the token to get it.
