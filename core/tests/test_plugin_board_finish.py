@@ -146,3 +146,31 @@ def test_the_real_plugin_board_keeps_everything_through_kicad(tmp_path):
     names = [n.lower() for n in zipfile.ZipFile(odb).namelist()]
     assert any("/layers/f.cu/" in n for n in names)
     assert not [n for n in names if "/layers/" in n and "mask" in n]
+
+
+def test_the_plugins_board_gets_the_models_project_yaml_assigns(tmp_path):
+    """The plugin places each footprint as its library has it, so a model
+    assigned in project.yaml has to be put on the saved board here, or a
+    board built through pcbnew keeps the body the setting exists to replace."""
+    hdm = _hdm()
+    board = _as_pcbnew_saves_it(hdm, tmp_path)
+    q = sexpr.quote
+    board += [
+        ["footprint", q("v:MAXM10"), ["property", q("Reference"), q("U3")],
+         ["model", q("MAX-M10M-20B.stp")]],
+        ["footprint", q("Capacitor_SMD:C_0402"), ["property", q("Reference"), q("C1")],
+         ["model", q("${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402.step")]],
+    ]
+    hdm["components"] = {
+        "U3": {"model": {"file": "libraries/3dmodels/ublox.3dshapes/MAX-M10M.step",
+                         "offset": [0, 0, 0], "rotate": [0, 0, 90], "scale": [1, 1, 1]}},
+        "C1": {},
+    }
+    finished = pcb.finish_plugin_board(board, hdm)
+    models = {sexpr.unquote(sexpr.find(fp, "property")[2]): [sexpr.unquote(m[1]) for m in sexpr.find_all(fp, "model")]
+              for fp in finished if isinstance(fp, list) and fp[:1] == ["footprint"]}
+    assert models == {
+        "U3": ["${KIPRJMOD}/../libraries/3dmodels/ublox.3dshapes/MAX-M10M.step"],
+        # A part with nothing assigned keeps its library's model.
+        "C1": ["${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402.step"],
+    }

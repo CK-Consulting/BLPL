@@ -1556,6 +1556,8 @@ def finish_plugin_board(board: sexpr.Node, hdm: dict) -> sexpr.Node:
       any it had, keeping every other setup entry KiCad wrote;
     - the layer table loses the mask or silk layers a ``none`` colour says the
       board does not have.
+    - a footprint whose part has a 3D model assigned in project.yaml carries
+      that model in place of its library's.
 
     The copper rows are the plugin's own, and must be the stackup's: a board
     whose copper count differs from ``project.stackup.layers`` is refused
@@ -1602,6 +1604,19 @@ def finish_plugin_board(board: sexpr.Node, hdm: dict) -> sexpr.Node:
     at = next((i + 1 for i, n in enumerate(kept) if isinstance(n, list) and n[:1] == ["tenting"]), 0)
     kept[at:at] = [ours[t] for t in _HDM_SETUP if t in ours]
     setup[1:] = ([stackup] if stackup else []) + kept
+
+    # The 3D models project.yaml assigns (Codex, PR #128). The plugin places
+    # each footprint as its library has it, so without this a board built
+    # through pcbnew kept the missing or wrong body the setting exists to
+    # replace, and Stage 8's STEP came out without the part.
+    components = hdm.get("components") or {}
+    for fp in board:
+        if not (isinstance(fp, list) and fp and fp[0] == "footprint"):
+            continue
+        ref = next((sexpr.unquote(c[2]) for c in fp
+                    if isinstance(c, list) and len(c) > 2 and c[0] == "property"
+                    and sexpr.unquote(c[1]) == "Reference"), None)
+        _set_model(fp, (components.get(ref) or {}).get("model"))
     return board
 
 
