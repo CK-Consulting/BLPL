@@ -44,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import board_geometry, board_models, impedance, project_manifest, schema
+from . import board_geometry, board_models, enclosure_handoff, impedance, project_manifest, schema
 from .project_manifest import artifact_path
 
 _PIPELINE_ROOT = Path(__file__).resolve().parent.parent
@@ -776,7 +776,10 @@ def models_block(pcb_path: Path | None, step_path: Path, report_path: Path) -> d
     if pcb_path is None or not pcb_path.exists():
         return {"skipped": True, "reason": "no board to export"}
     try:
-        full = board_models.run(pcb_path, step_path)
+        # The emitter draws the board with its 0, 0 at this point of the sheet.
+        from ..emitter import pcb as _pcb
+
+        full = board_models.run(pcb_path, step_path, origin=(_pcb._ORIGIN_X, _pcb._ORIGIN_Y))
         report_path.write_text(json.dumps(full, indent=2) + "\n", encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - the review must not die on the export
         return {"skipped": True, "reason": f"3D export failed: {exc}"}
@@ -795,6 +798,32 @@ def models_block(pcb_path: Path | None, step_path: Path, report_path: Path) -> d
     }
 
 
+def handoff_block(hdm: dict, board: str | None, pcb_path: Path | None, step_path: Path,
+                  models_report: Path, mech_path: Path, zip_path: Path) -> dict:
+    """Write mech.json and the enclosure handoff zip; return their names.
+
+    Made whenever the board has been described, with or without a STEP: the
+    outline, the holes and the keep-outs are worth handing over on their own.
+    """
+    if not (hdm.get("components") or hdm.get("board_geometry")):
+        return {"skipped": True, "reason": "no hardware description for this board (run stage5)"}
+    try:
+        full = json.loads(models_report.read_text(encoding="utf-8")) if models_report.is_file() else None
+        mech = enclosure_handoff.build(hdm, board=board, pcb_path=pcb_path, models=full)
+        mech_path.write_text(json.dumps(mech, indent=2) + "\n", encoding="utf-8")
+        # Only the STEP this run's export wrote (Codex, PR #132): a file left
+        # at that path by an earlier run is another board's shape beside this
+        # board's description.
+        exported = bool(full and (full.get("export") or {}).get("ok")) and step_path.is_file()
+        enclosure_handoff.bundle(mech, step_path if exported else None, zip_path)
+    except Exception as exc:  # noqa: BLE001 - the review must not die on the handoff
+        return {"skipped": True, "reason": f"handoff not written: {exc}"}
+    return {"skipped": False, "mech": mech_path.name, "zip": zip_path.name,
+            "bytes": zip_path.stat().st_size,
+            "counts": {k: len(mech[k]) for k in ("mounting_holes", "connectors", "antennas",
+                                                 "keepouts", "parts")}}
+
+
 def _models_markdown(models: dict) -> list[str]:
     if not models or models.get("skipped"):
         return ["## 3D model of the board", "",
@@ -811,6 +840,11 @@ def _models_markdown(models: dict) -> list[str]:
         why = (f"names `{p['model']}`, which is not there" if p["state"] == "missing_file"
                else "its footprint names no 3D model")
         lines.append(f"- **{p['ref']}** ({p['footprint']}) — {why}")
+    handoff = models.get("handoff") or {}
+    if handoff.get("zip"):
+        lines += ["", f"`.pipeline/{handoff['zip']}` — for whoever designs the enclosure: the STEP, "
+                      "`mech.json` (outline, mounting holes, connectors, antenna keep-outs, every "
+                      "part's position) and a note on how the two line up."]
     if models.get("without_a_body"):
         lines += ["", "These parts are absent from the STEP. Upload a model for each "
                       "(3D model, in the upload dialog) or name one in the footprint.", ""]
@@ -1214,6 +1248,9 @@ def run(
     # radio module is a board the enclosure cannot be designed around yet,
     # not one that cannot be built.
     models = models_block(pcb_path, _p("board_3d", "step"), _p("models_report"))
+    models["handoff"] = handoff_block(
+        hdm if isinstance(hdm, dict) else {}, board, pcb_path,
+        _p("board_3d", "step"), _p("models_report"), _p("mech"), _p("enclosure_handoff", "zip"))
 
     report = {
         # A board is not "ok" if the pipeline mis-emitted it, and it is certainly

@@ -118,6 +118,12 @@ CATALOG: tuple[Entry, ...] = (
     Entry(r"board_3d\.step", "stage8", "Board in 3D",
           "The populated board as one STEP assembly, every part where the layout put it, "
           "for opening in mechanical CAD."),
+    Entry(r"mech\.json", "stage8", "Mechanical description",
+          "What an enclosure has to respect: the outline and thickness, mounting holes, connectors, "
+          "antenna keep-outs and every part's position, in millimetres from the design's own origin."),
+    Entry(r"enclosure_handoff\.zip", "stage8", "Enclosure handoff",
+          "One file for whoever designs the enclosure: the board's STEP, the mechanical "
+          "description and a note on how the two line up."),
     Entry(r"models_report\.json", "stage8", "3D models, part by part",
           "For each part, whether it has a 3D model and whether the file was found, "
           "and what the STEP export left out.", "reports"),

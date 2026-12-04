@@ -137,7 +137,7 @@ def audit(pcb_path: Path, *, models: str | None = None) -> dict:
 
 
 def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
-                timeout: int = 600) -> dict:
+                origin: tuple[float, float] | None = None, timeout: int = 600) -> dict:
     """Write the populated board to ``out`` with kicad-cli.
 
     Returns ``{"ok", "step", "bytes", "left_out": [{"ref", "model"}], "reason"}``.
@@ -150,9 +150,16 @@ def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
                 "reason": "kicad-cli not found; the STEP export needs KiCad"}
     pcb_path, out = Path(pcb_path), Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    # The file of an earlier run must not outlive this one failing: it would
+    # sit at the same path and read as the STEP of the current board.
+    out.unlink(missing_ok=True)
     where = models or model_dir()
     cmd = [cli, "pcb", "export", "step", "--force", "--subst-models", "--no-dnp",
            *[f"--define-var=KICAD{n}_3DMODEL_DIR={where}" for n in (8, 9, 10)],
+           # Where the design's own 0, 0 is on the sheet, so the STEP is
+           # measured from the same corner as project.yaml and mech.json.
+           # Without it the origin is the corner of the drawing sheet.
+           *([f"--user-origin={origin[0]:g}x{origin[1]:g}mm"] if origin else []),
            "--output", str(out), str(pcb_path)]
     # kicad-cli writes its settings under HOME and stops if it cannot.
     env = {**os.environ, "HOME": os.environ.get("HOME") or "/tmp"}
@@ -174,7 +181,8 @@ def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
             "left_out": left_out, "reason": ""}
 
 
-def run(pcb_path: Path, out_step: Path, *, models: str | None = None) -> dict:
+def run(pcb_path: Path, out_step: Path, *, models: str | None = None,
+        origin: tuple[float, float] | None = None) -> dict:
     """Audit the board's models and export the STEP; one record of both.
 
     The two are cross-checked: a part the audit calls ``ok`` that the
@@ -182,7 +190,7 @@ def run(pcb_path: Path, out_step: Path, *, models: str | None = None) -> dict:
     the one whose opinion ends up in the file.
     """
     report = audit(pcb_path, models=models)
-    export = export_step(pcb_path, out_step, models=models)
+    export = export_step(pcb_path, out_step, models=models, origin=origin)
     dropped = {d["ref"] for d in export["left_out"]}
     for p in report["parts"]:
         if p["state"] == "ok" and p["ref"] in dropped:
