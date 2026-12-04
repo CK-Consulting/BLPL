@@ -107,10 +107,17 @@ def build(hdm: dict, *, board: str | None = None, pcb_path: Path | None = None,
         if place.get("x") is None or place.get("y") is None:
             continue
         kind = _kind(ref, comp)
+        rot, side = float(place.get("rot", 0)), str(place.get("side", "top"))
         row = {
             "ref": ref, "kind": kind, "value": str(comp.get("value", "")),
             "x": float(place["x"]), "y": float(place["y"]),
-            "rotation": float(place.get("rot", 0)), "side": str(place.get("side", "top")),
+            # As the design gives it, and as the board has it. They differ on
+            # the bottom side, where the part is flipped: the emitter places
+            # it at 180 - rot (pcb._orient_footprint). An asymmetric
+            # connector's opening is cut from the second.
+            "rotation": rot,
+            "rotation_on_board": (180.0 - rot) % 360.0 if side.lower() == "bottom" else rot % 360.0,
+            "side": side,
             "footprint": comp.get("footprint", ""),
         }
         if comp.get("mpn"):
@@ -151,7 +158,10 @@ def build(hdm: dict, *, board: str | None = None, pcb_path: Path | None = None,
             "in_the_step_file": "Same origin. A point (x, y) here is at (x, -y) in the STEP, "
                                 "because a STEP's y runs up. z = 0 is the bottom face of the "
                                 "board and z = thickness is the top face.",
-            "rotation": "Degrees, counter-clockwise seen from the top, as KiCad places footprints.",
+            "rotation": "'rotation' is what the design gives, in degrees. 'rotation_on_board' is "
+                        "the footprint's orientation in the KiCad board, counter-clockwise seen "
+                        "from the top: the same for a top-side part, and 180 - rotation for a "
+                        "bottom-side one, which is flipped. Orient openings from rotation_on_board.",
         },
         "board": {
             "thickness": thickness,

@@ -150,6 +150,9 @@ def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
                 "reason": "kicad-cli not found; the STEP export needs KiCad"}
     pcb_path, out = Path(pcb_path), Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    # The file of an earlier run must not outlive this one failing: it would
+    # sit at the same path and read as the STEP of the current board.
+    out.unlink(missing_ok=True)
     where = models or model_dir()
     cmd = [cli, "pcb", "export", "step", "--force", "--subst-models", "--no-dnp",
            *[f"--define-var=KICAD{n}_3DMODEL_DIR={where}" for n in (8, 9, 10)],

@@ -70,6 +70,11 @@ def test_each_thing_an_enclosure_cares_about_is_named_for_what_it_is(tmp_path: P
 
     usb = mech["connectors"][0]
     assert (usb["x"], usb["y"], usb["rotation"], usb["side"]) == (58.0, 20.0, 270.0, "top")
+    assert usb["rotation_on_board"] == 270.0
+    # A bottom-side part is flipped: the board has it at 180 - rot.
+    tp = mech["test_points"][0]
+    assert (tp["side"], tp["rotation"], tp["rotation_on_board"]) == ("bottom", 0.0, 180.0)
+    assert "180 - rotation" in mech["coordinates"]["rotation"]
     # Whether its body is in the STEP, so nothing is cleared around nothing.
     assert usb["in_step"] is True
     assert next(p for p in mech["parts"] if p["ref"] == "U1")["in_step"] is False
@@ -139,3 +144,38 @@ def test_the_step_is_exported_from_the_designs_own_origin(tmp_path: Path, monkey
     assert "--user-origin=12.5x12.5mm" in calls[0]
     board_models.export_step(pcb, tmp_path / "b.step")
     assert not [a for a in calls[1] if a.startswith("--user-origin")]
+
+
+def test_a_step_left_by_an_earlier_run_is_not_bundled_when_this_export_failed(tmp_path: Path) -> None:
+    from blpl.core import stage8_review
+
+    stale = tmp_path / "board_3d.step"
+    stale.write_text("ISO-10303-21; an older board")
+    report = tmp_path / "models_report.json"
+    report.write_text(json.dumps({"parts": [], "export": {"ok": False, "reason": "kicad-cli exited 1"}}))
+    block = stage8_review.handoff_block(_hdm(), None, _pcb(tmp_path), stale, report,
+                                        tmp_path / "mech.json", tmp_path / "h.zip")
+    with zipfile.ZipFile(tmp_path / block["zip"]) as z:
+        assert sorted(z.namelist()) == ["READ-ME.txt", "mech.json"]
+
+    report.write_text(json.dumps({"parts": [], "export": {"ok": True}}))
+    stage8_review.handoff_block(_hdm(), None, _pcb(tmp_path), stale, report,
+                                tmp_path / "mech.json", tmp_path / "h.zip")
+    with zipfile.ZipFile(tmp_path / "h.zip") as z:
+        assert "board.step" in z.namelist()
+
+
+def test_a_failed_export_removes_the_file_an_earlier_run_left(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    from blpl.core import board_models
+
+    monkeypatch.setattr(board_models.shutil, "which", lambda _: "/usr/bin/kicad-cli")
+    monkeypatch.setattr(board_models.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom"))
+    pcb = tmp_path / "b.kicad_pcb"
+    pcb.write_text(sexpr.dump_top(["kicad_pcb", ["version", "20240108"]]))
+    out = tmp_path / "board_3d.step"
+    out.write_text("ISO-10303-21; an older board")
+    assert board_models.export_step(pcb, out)["ok"] is False
+    assert not out.exists()

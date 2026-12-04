@@ -811,7 +811,11 @@ def handoff_block(hdm: dict, board: str | None, pcb_path: Path | None, step_path
         full = json.loads(models_report.read_text(encoding="utf-8")) if models_report.is_file() else None
         mech = enclosure_handoff.build(hdm, board=board, pcb_path=pcb_path, models=full)
         mech_path.write_text(json.dumps(mech, indent=2) + "\n", encoding="utf-8")
-        enclosure_handoff.bundle(mech, step_path if step_path.is_file() else None, zip_path)
+        # Only the STEP this run's export wrote (Codex, PR #132): a file left
+        # at that path by an earlier run is another board's shape beside this
+        # board's description.
+        exported = bool(full and (full.get("export") or {}).get("ok")) and step_path.is_file()
+        enclosure_handoff.bundle(mech, step_path if exported else None, zip_path)
     except Exception as exc:  # noqa: BLE001 - the review must not die on the handoff
         return {"skipped": True, "reason": f"handoff not written: {exc}"}
     return {"skipped": False, "mech": mech_path.name, "zip": zip_path.name,
