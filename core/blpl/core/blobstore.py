@@ -296,5 +296,15 @@ def materialise(cfg: Config, sha256: str, dest: Path, cache_dir: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not (dest.is_file() and dest.stat().st_size == src.stat().st_size
             and sha256_file(dest)[0] == sha256):
-        shutil.copyfile(src, dest)
+        # Beside dest and moved into place whole, as fetch does: a copy cut
+        # short would leave a partial file that reads as someone's change,
+        # and pull would then refuse to put the real one back.
+        fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".part")
+        os.close(fd)
+        try:
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dest)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
     return dest

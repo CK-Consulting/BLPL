@@ -39,6 +39,12 @@ def _rel(root: Path, path: Path | str) -> str:
             raise ManifestError(f"{path} is not under {root}") from None
     if ".." in p.parts or not p.parts:
         raise ManifestError(f"{path} is not a path under {root}")
+    # And where it really leads (Codex, PR #130): a folder under root that is
+    # a link to somewhere else passes the test above, and pull would then
+    # write outside root, or add would upload bytes from outside it.
+    real_root = Path(root).resolve()
+    if not (real_root / p).resolve().is_relative_to(real_root):
+        raise ManifestError(f"{path} leads outside {root} through a link")
     return p.as_posix()
 
 

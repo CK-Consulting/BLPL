@@ -287,3 +287,38 @@ def test_the_cli_adds_reports_and_pulls(tmp_path: Path, bucket, monkeypatch, cap
     monkeypatch.delenv("R2_SECRET_KEY")
     assert cli.main(["blobs", "pull", "--dir", str(root)]) == 1
     assert "BLPL_BLOB_SECRET_KEY" in capsys.readouterr().err
+
+
+def test_a_path_that_leaves_the_folder_through_a_link_is_refused(tmp_path: Path, bucket) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "x.step").write_bytes(b"not ours")
+    root = tmp_path / "lib"
+    root.mkdir()
+    (root / "models").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(m.ManifestError, match="through a link"):
+        m.add(CFG, root, "models/x.step")
+    assert bucket.objects == {}
+    # And a manifest that names such a path is not followed either.
+    (root / "blobs.json").write_text(
+        '{"files": {"models/y.step": {"sha256": "%s", "size": 1}}}' % ("a" * 64))
+    with pytest.raises(m.ManifestError, match="through a link"):
+        m.pull(CFG, root, tmp_path / "cache")
+    assert not (outside / "y.step").exists()
+
+
+def test_a_copy_cut_short_leaves_nothing_where_the_file_goes(tmp_path: Path, bucket, monkeypatch) -> None:
+    f = tmp_path / "m.step"
+    f.write_bytes(b"model")
+    digest = b.put_file(CFG, f)["sha256"]
+    b.cached(CFG, digest, tmp_path / "cache")
+
+    def cut_short(src, dst):
+        Path(dst).write_bytes(b"mo")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(b.shutil, "copyfile", cut_short)
+    dest = tmp_path / "lib" / "m.step"
+    with pytest.raises(OSError):
+        b.materialise(CFG, digest, dest, tmp_path / "cache")
+    assert list(dest.parent.iterdir()) == []       # no partial file, no leftover
