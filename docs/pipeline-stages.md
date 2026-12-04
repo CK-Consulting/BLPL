@@ -487,7 +487,7 @@ blpl run --project-dir <proj> --from stage0 --to stage8 [--continue-on-error] [-
 Every command that writes under `.pipeline/` leaves a manifest at
 `.pipeline/runs/<run-id>.json`: the command, the board, start and end, and one
 entry per stage with the files that stage created or changed (path, size,
-time). It is made by listing the folder before and after each stage, so a
+time, and the time in nanoseconds as `mtime_ns`). It is made by listing the folder before and after each stage, so a
 stage does not have to report anything. The run id is the app's run number
 when the app started the run (it sets `BLPL_RUN_ID`), and `cli-<time>-<pid>`
 from a shell. The newest 200 manifests are kept.

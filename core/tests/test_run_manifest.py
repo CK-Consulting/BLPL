@@ -39,6 +39,27 @@ def test_a_step_records_what_is_new_and_what_changed_and_nothing_else(tmp_path: 
     assert {f["path"]: f["size"] for f in step["files"]}["bom.json"] == len("newer and longer")
 
 
+def test_two_writes_in_one_second_at_one_size_are_told_apart(tmp_path: Path) -> None:
+    # Codex, PR #124. The readable time is to the second; the entry also
+    # carries the nanoseconds, or a later run's rewrite of a fixed-name report
+    # would be indistinguishable from the file this run left.
+    report = tmp_path / ".pipeline" / "validation_report.json"
+    first = run_manifest.Recorder(tmp_path, command="stage7", run_id="a")
+    report.parent.mkdir()
+    report.write_text("same size")
+    os.utime(report, ns=(1_800_000_000_100_000_000, 1_800_000_000_100_000_000))
+    first.finish(0)
+    second = run_manifest.Recorder(tmp_path, command="stage7", run_id="b")
+    report.write_text("same size")
+    os.utime(report, ns=(1_800_000_000_600_000_000, 1_800_000_000_600_000_000))
+    second.finish(0)
+
+    a, b = (json.loads(r.path.read_text())["steps"][0]["files"][0] for r in (first, second))
+    assert a["modified"] == b["modified"] and a["size"] == b["size"]
+    assert a["mtime_ns"] != b["mtime_ns"]
+    assert b["mtime_ns"] == report.stat().st_mtime_ns
+
+
 def test_files_no_step_claimed_are_filed_under_the_command(tmp_path: Path) -> None:
     rec = run_manifest.Recorder(tmp_path, command="stage7", run_id="7")
     _write(tmp_path / ".pipeline" / "drc_report.json")

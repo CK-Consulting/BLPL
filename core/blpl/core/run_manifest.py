@@ -16,8 +16,8 @@ directory listing cannot.
 
 What a manifest does **not** do is keep the files. A fixed-name report named
 in an old manifest has since been overwritten by a newer run, and each entry
-records the size and time it had so a reader can tell: if the file on disk is
-newer than the entry, it is no longer that run's.
+records the size and time it had (to the nanosecond) so a reader can tell: if
+the file on disk differs from the entry, it is no longer that run's.
 """
 
 from __future__ import annotations
@@ -96,14 +96,15 @@ def snapshot(pipeline_dir: Path) -> dict[str, tuple[int, int]]:
 
 def changed(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> list[dict]:
     """Files that are new or different in ``after``, oldest write first."""
+    # mtime_ns beside the readable time: a report rewritten within the same
+    # second at the same size is a different file, and a reader comparing an
+    # entry with the file on disk can only tell from the nanoseconds.
     rows = [
-        {"path": path, "size": size, "modified": _stamp(mtime), "_ns": mtime}
+        {"path": path, "size": size, "modified": _stamp(mtime), "mtime_ns": mtime}
         for path, (mtime, size) in after.items()
         if before.get(path) != (mtime, size)
     ]
-    rows.sort(key=lambda r: (r["_ns"], r["path"]))
-    for r in rows:
-        del r["_ns"]
+    rows.sort(key=lambda r: (r["mtime_ns"], r["path"]))
     return rows
 
 
