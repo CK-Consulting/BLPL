@@ -314,3 +314,26 @@ def test_without_the_setting_the_shared_library_is_the_one_the_stages_load(
 
     assert (home / ".blpl/modules/vendor/WIO.step").read_bytes() == b"shared"
     assert "blobs: fetched shared library: vendor/WIO.step" in capsys.readouterr().out
+
+
+def test_a_fetch_told_to_stop_writes_nothing_more(tmp_path: Path, bucket) -> None:
+    """The app cancels a run while its files are being fetched, and waits for
+    this to return before it lets anything else into the checkout."""
+    proj, mods = tmp_path / "proj", tmp_path / "modules"
+    for name in ("a.step", "b.step", "c.step"):
+        _stored(proj / "libraries", name, name.encode())
+    _stored(mods, "vendor/w.step", b"shared")
+    asked = []
+
+    def stop() -> bool:
+        asked.append(1)
+        return (proj / "libraries/a.step").exists()
+
+    report = bf.fetch_missing(proj, modules_root=mods, env=_env(tmp_path), stop=stop)
+    assert report["fetched"] == ["libraries/a.step"] and report["stopped"] is True
+    assert report["failed"] == []
+    assert not (proj / "libraries/b.step").exists() and not (mods / "vendor/w.step").exists()
+    # Not stopped: every file, and no word about stopping.
+    assert "stopped" not in bf.fetch_missing(proj, modules_root=mods, env=_env(tmp_path),
+                                             stop=lambda: False)
+    assert (mods / "vendor/w.step").read_bytes() == b"shared"
