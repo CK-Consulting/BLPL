@@ -35,7 +35,7 @@ import os
 import shutil
 import stat
 from pathlib import Path, PurePosixPath
-from typing import Mapping
+from typing import Callable, Mapping
 
 from . import blob_manifest, blobstore
 
@@ -64,6 +64,10 @@ _SAFE = bool(_NOFOLLOW and _DIRECTORY and os.open in os.supports_dir_fd
              and os.rename in os.supports_dir_fd and os.stat in os.supports_dir_fd)
 
 _last: dict | None = None
+
+
+# Asked before each file: yes means fetch and write nothing more.
+Stop = Callable[[], bool] | None
 
 
 class _Refused(Exception):
@@ -243,7 +247,7 @@ def _one_file(cfg: blobstore.Config | None, folder_fd: int, parts: tuple[str, ..
 
 
 def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: str,
-                  label: str, cache: Path) -> None:
+                  label: str, cache: Path, stop: Stop = None) -> None:
     def name(path: str) -> str:
         return label + (f"{rel}/{path}" if rel else path)
 
@@ -257,6 +261,9 @@ def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: s
         folder_fd = _descend(root_fd, PurePosixPath(rel).parts if rel else ())
         files = _read_manifest(folder_fd)
         for path in sorted(files):
+            if stop is not None and stop():
+                report["stopped"] = True
+                break
             try:
                 state = _one_file(cfg, folder_fd, _parts(path), files[path]["sha256"], cache)
             except (_Refused, blobstore.BlobError, OSError) as exc:
@@ -273,7 +280,7 @@ def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: s
 
 
 def _fetch_folder_plain(report: dict, cfg: blobstore.Config | None, root: Path, rel: str,
-                        label: str, cache: Path) -> None:
+                        label: str, cache: Path, stop: Stop = None) -> None:
     """Where folders cannot be opened link-safely (Windows): the manifest's
     own checks, which resolve each path and refuse one that leaves the folder."""
     folder = root / rel if rel else root
@@ -287,6 +294,9 @@ def _fetch_folder_plain(report: dict, cfg: blobstore.Config | None, root: Path, 
         report["failed"].append({"path": name(blob_manifest.NAME), "error": str(exc)})
         return
     for path in sorted(files):
+        if stop is not None and stop():
+            report["stopped"] = True
+            break
         dest = folder / path
         if dest.is_file():
             continue
@@ -301,7 +311,7 @@ def _fetch_folder_plain(report: dict, cfg: blobstore.Config | None, root: Path, 
 
 
 def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
-                  env: Mapping[str, str] | None = None) -> dict:
+                  env: Mapping[str, str] | None = None, stop: Stop = None) -> dict:
     """Fetch every file a ``blobs.json`` names that is not on disk, in the
     project and in the shared library. Never raises for a file it could not
     get: the report says which, and why.
@@ -310,6 +320,11 @@ def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
     error beside it). ``not_fetched``: absent, and no store is configured to
     ask. Project files are named by their path in the project, the shared
     library's with ``shared library: `` in front.
+
+    ``stop`` is asked before each file. Once it answers yes nothing more is
+    fetched or written and the report carries ``stopped``: whoever cancelled
+    can wait for this to return and know the folders are no longer being
+    written to. A request already on its way is finished first.
     """
     e = os.environ if env is None else env
     try:
@@ -324,7 +339,10 @@ def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
         roots.append((Path(modules_root), "shared library: "))
     for root, label in roots:
         for rel in manifest_dirs(root):
-            one(report, cfg, root, rel, label, cache)
+            if report.get("stopped") or (stop is not None and stop()):
+                report["stopped"] = True
+                break
+            one(report, cfg, root, rel, label, cache, stop)
     remember(report)
     return report
 
