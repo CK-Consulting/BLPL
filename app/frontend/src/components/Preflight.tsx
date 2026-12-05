@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
 import { LaunchKicad } from "./LaunchKicad";
+import { HelpHeading } from "./Help";
 
 /**
  * Preflight — what Stage 0 would drop or misread, before anything runs.
@@ -241,7 +242,10 @@ function BoardReport({
       </div>
 
       <section className="report-block">
-        <h3>What Stage 0 sees</h3>
+        <HelpHeading title="What Stage 0 sees" doc="preflight">
+          What the pipeline will read out of the design documents before anything is run: the
+          parts, pinouts and connections it found, and what it could not make sense of.
+        </HelpHeading>
         <div className="check-grid">
           <div className="check-pill ok">
             <div className="check-top">

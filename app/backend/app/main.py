@@ -6245,6 +6245,31 @@ def list_artifacts(project_id: str, board: str | None = None,
     return {"artifacts": artifacts}
 
 
+@app.get("/api/projects/{project_id}/rules-review")
+def get_rules_review(project_id: str, user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> dict:
+    """The project's design rules review (design-notes/rules-review.json) with
+    the rule titles, counts and what is wrong with the file as a record. See
+    app.rules_review.build for the three states."""
+    from blpl.core import design_rules
+
+    from . import rules_review
+
+    proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
+    text: str | None
+    if workspace_files.enabled():
+        try:
+            text = workspace_files.read_file(proj, design_rules.PATH, design_rules.PATH)["content"]
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            text = None
+    else:
+        path = proj / design_rules.PATH
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    return rules_review.build(text)
+
+
 @app.get("/api/projects/{project_id}/outputs")
 def list_outputs(project_id: str, board: str | None = None,
     user: User = Depends(require_onboarded),

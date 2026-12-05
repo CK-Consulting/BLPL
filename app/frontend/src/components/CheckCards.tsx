@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
+import { HelpHeading } from "./Help";
 
 // The Stage 7 checks and the simulation, each as a card that opens.
 //
@@ -601,7 +602,9 @@ export function ValidationCards({
   const { klc_symbols: klc, erc, drc, coverage: cov } = validation;
   return (
     <section className="report-block">
-      <h3>Validation (Stage 7)</h3>
+      <HelpHeading title="Validation (Stage 7)" doc="stage7">
+        Whether KiCad accepts what BLPL wrote: library checks on the symbols, the electrical rules on the schematic, the design rules on the board. A pass here means a legal KiCad project, not a good design.
+      </HelpHeading>
       <div className="check-list">
         {klc && (
           <CheckCard
@@ -743,7 +746,9 @@ export function SimulationCard({
 
   return (
     <section className="report-block">
-      <h3>Simulation (SPICE)</h3>
+      <HelpHeading title="Simulation (SPICE)" doc="simulation">
+        Stage 8 simulates the circuits it recognises. Only a simulated result is verification; a part with no model, or a circuit it could not find, is reported as not checked and never as passed.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label={sim.simulator ? sim.simulator.split("/").pop()! : "SPICE"}
@@ -802,7 +807,9 @@ export function ModelsCard({ models, ...ctx }: Ctx & { models: Models | undefine
 
   return (
     <section className="report-block">
-      <h3>Board in 3D</h3>
+      <HelpHeading title="Board in 3D" doc="board3d">
+        The populated board as a STEP file for mechanical CAD, and the parts that have no 3D body in it yet.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label="STEP"
@@ -865,6 +872,297 @@ export function ModelsCard({ models, ...ctx }: Ctx & { models: Models | undefine
             </p>
           )}
           {!models.skipped && <FileLink ctx={ctx} name="models_report.json" label="Part by part in" />}
+        </CheckCard>
+      </div>
+    </section>
+  );
+}
+
+// -- Routing (Stage 6a) -------------------------------------------------------
+
+export type Autoroute = {
+  ok?: boolean;
+  attempted?: boolean;
+  reason?: string;
+  unrouted?: number | null;
+  segments?: number | null;
+  finished_at?: string;
+  router?: string;
+};
+
+type AutorouteReport = Autoroute & {
+  steps?: string[];
+  attempts?: { ok?: boolean; unrouted?: number | null; protected?: boolean; search?: Record<string, unknown> }[];
+  kept_attempt?: number | null;
+  layer_violations?: unknown[];
+  layer_checked_nets?: number;
+  stitching_vias?: { placed?: number; no_room?: number };
+  stubs_removed?: number;
+  log?: string;
+};
+
+function RoutingDetail({ ctx }: { ctx: Ctx }) {
+  const report = useArtifact<AutorouteReport>(ctx, "autoroute_report.json");
+  if (report === null) return <p className="muted small">Loading the routing record…</p>;
+  if (report === "missing")
+    return <p className="muted small">The routing record is not on disk any more.</p>;
+  const attempts = report.attempts ?? [];
+  const layer = report.layer_violations ?? [];
+  // kept_attempt counts from zero, over the attempts that were planned. An
+  // attempt that was stopped early has no row, so the number is a row here
+  // only when every planned attempt before it has one. Otherwise no row is
+  // marked: the wrong settings named as the ones that made the board is worse
+  // than none named.
+  const kept = report.kept_attempt;
+  const keptRow = kept != null && kept >= 0 && kept < attempts.length ? kept : null;
+  return (
+    <>
+      {attempts.length > 0 && (
+        <>
+          <h4>Attempts</h4>
+          <table className="check-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Left unrouted</th>
+                <th>Settings tried</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {attempts.map((a, i) => (
+                <tr key={i}>
+                  <td>{i + 1}</td>
+                  <td>{a.unrouted ?? "not counted"}</td>
+                  <td className="mono">
+                    {a.search && Object.keys(a.search).length > 0
+                      ? Object.entries(a.search).map(([k, v]) => `${k}=${String(v)}`).join(", ")
+                      : "the project's settings"}
+                    {a.protected ? " · critical nets locked first" : ""}
+                  </td>
+                  <td>{keptRow === i ? "kept" : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {kept != null && keptRow === null && (
+            <p className="muted small">
+              The board is from planned attempt {kept + 1}. Some attempts were stopped early and
+              have no row, so which row that is cannot be said from this record.
+            </p>
+          )}
+          <p className="muted small">
+            An attempt's count is before the finishing steps (planes, stitching), so the kept
+            attempt can show more than the board ends with.
+          </p>
+        </>
+      )}
+      {layer.length > 0 && (
+        <p>
+          <strong>{layer.length} net(s) ended on a layer the design does not allow.</strong> See the
+          record for which.
+        </p>
+      )}
+      {(report.stitching_vias || report.stubs_removed != null) && (
+        <p className="muted small">
+          {report.stitching_vias
+            ? `Stitching vias: ${report.stitching_vias.placed ?? 0} placed, ${report.stitching_vias.no_room ?? 0} with no room. `
+            : ""}
+          {report.stubs_removed != null ? `Dead-end stubs removed: ${report.stubs_removed}.` : ""}
+        </p>
+      )}
+      {report.steps && report.steps.length > 0 && (
+        <details className="check-group">
+          <summary>The {report.steps.length} routing steps that ran, in order</summary>
+          <ol className="check-items mono small">
+            {report.steps.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ol>
+        </details>
+      )}
+      <Tail label="The end of the router's output" text={report.log} />
+    </>
+  );
+}
+
+/** Routing, from the review's copy of Stage 6a's record. "ok" in that record
+ *  means the router ran to the end, not that the board is routed: a board has
+ *  come back ok with 185 connections open. So the card goes by the count. */
+export function RoutingCard({ autoroute: a, ...ctx }: Ctx & { autoroute: Autoroute | undefined }) {
+  if (!a) return null;
+  const open = a.unrouted ?? null;
+  const state: State = !a.attempted ? "skip" : a.ok === false || open === null || open > 0 ? "fail" : "ok";
+  const word = !a.attempted
+    ? "not run"
+    : a.ok === false
+      ? "failed"
+      : open === null
+        ? "not counted"
+        : open > 0
+          ? `${open} not routed`
+          : "fully routed";
+  const sub = !a.attempted
+    ? a.reason || "Stage 6a has not run for this board."
+    : [
+        a.router,
+        a.segments != null ? `${a.segments} track segments` : "",
+        a.finished_at ? `finished ${a.finished_at.replace("T", " ").slice(0, 16)} UTC` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  return (
+    <section className="report-block">
+      <HelpHeading title="Routing" doc="routing">
+        What the autorouter did with the board, judged by the connections it left open. The settings that steer it are under routing in Project settings.
+      </HelpHeading>
+      <div className="check-list">
+        <CheckCard
+          label="Autoroute"
+          state={state}
+          stateWord={word}
+          sub={sub}
+          what="Stage 6a draws the copper between the pads. What matters is how many connections it left open: a board is routed when that is zero. The DRC card above counts the same open connections from KiCad's side."
+        >
+          {a.attempted && a.ok === false && a.reason && <p>{a.reason}</p>}
+          {a.attempted && open !== null && open > 0 && (
+            <p>
+              {open} connection{open === 1 ? " is" : "s are"} still open. The router finishing is
+              not the board being routed. Change the routing settings in Project settings → Board,
+              or the placement, and run Stage 6a again.
+            </p>
+          )}
+          {a.attempted && open === null && (
+            <p>The record has no count of open connections, so this cannot be called routed.</p>
+          )}
+          {a.attempted && <RoutingDetail ctx={ctx} />}
+          <FileLink ctx={ctx} name="autoroute_report.json" label="The full record is" />
+        </CheckCard>
+      </div>
+    </section>
+  );
+}
+
+// -- Built from (Stage 6's emitter report) ------------------------------------
+
+type GitInfo = { repo?: string; commit?: string; dirty?: boolean; changed_files?: number; remote?: string | null };
+type Provenance = { root: string; git: GitInfo | null; reason?: string; used_for?: string[] };
+type TableNote = { kind?: string; lib?: string; items?: string[]; candidates?: string[]; chosen?: string };
+type EmitterReport = {
+  pwr_flag_nets?: string[];
+  lib_tables?: {
+    symbols?: string[];
+    footprints?: string[];
+    merged?: TableNote[];
+    unresolved?: (TableNote | string)[];
+    conflicts?: TableNote[];
+  };
+  library_provenance?: Provenance[];
+};
+
+/** A library root as a person would name it, not as the container mounts it. */
+export function rootLabel(root: string): string {
+  const m = /\/projects\/[^/]+\/(.+)$/.exec(root);
+  if (m) return `this project: ${m[1]}`;
+  if (/\/modules(\/|$)/.test(root)) return `shared library: ${root.split("/modules")[1].replace(/^\//, "") || "(root)"}`;
+  if (/kicad-symbols/.test(root)) return "KiCad stock symbols";
+  if (/kicad-footprints/.test(root)) return "KiCad stock footprints";
+  return root;
+}
+
+export function BuiltFromCard(ctx: Ctx) {
+  const report = useArtifact<EmitterReport>(ctx, "emitter_report.json");
+  if (report === null || report === "missing") return null;
+  const t = report.lib_tables ?? {};
+  const unresolved = t.unresolved ?? [];
+  const conflicts = t.conflicts ?? [];
+  const prov = report.library_provenance ?? [];
+  const dirty = prov.filter((p) => p.git?.dirty);
+  const state: State = unresolved.length ? "fail" : "ok";
+  const word = unresolved.length
+    ? `${unresolved.length} library not found`
+    : dirty.length
+      ? `${dirty.length} with uncommitted changes`
+      : conflicts.length
+        ? `${conflicts.length} name clash${conflicts.length === 1 ? "" : "es"}`
+        : "recorded";
+  return (
+    <section className="report-block">
+      <HelpHeading title="Built from" doc="compile">
+        The libraries Stage 6 compiled this board from and the commit of each, so a board can be traced to the exact symbols and footprints it used.
+      </HelpHeading>
+      <div className="check-list">
+        <CheckCard
+          label="Libraries"
+          state={state}
+          stateWord={word}
+          sub={`${(t.symbols ?? []).length} symbol and ${(t.footprints ?? []).length} footprint libraries, from ${prov.length} places`}
+          what="Which symbol and footprint libraries this board was compiled from, and at which commit of each. A library fix changes what a part means electrically, so two boards built from different commits are different boards."
+        >
+          {unresolved.length > 0 && (
+            <p>
+              <strong>Not found:</strong>{" "}
+              {unresolved.map((u) => (typeof u === "string" ? u : (u.lib ?? "?"))).join(", ")}. Parts
+              from these have no symbol or footprint in the board.
+            </p>
+          )}
+          {prov.length > 0 && (
+            <table className="check-table">
+              <thead>
+                <tr>
+                  <th>From</th>
+                  <th>For</th>
+                  <th>Commit</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {prov.map((p, i) => (
+                  <tr key={i}>
+                    <td title={p.root}>{rootLabel(p.root)}</td>
+                    <td>{(p.used_for ?? []).join(", ")}</td>
+                    <td className="mono">
+                      {p.git?.commit ? p.git.commit.slice(0, 10) : <span className="muted">not recorded</span>}
+                    </td>
+                    <td>
+                      {p.git
+                        ? p.git.dirty
+                          ? `${p.git.changed_files ?? "some"} uncommitted change(s): the commit does not describe what was used`
+                          : ""
+                        : (p.reason ?? "")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {conflicts.length > 0 && (
+            <details className="check-group">
+              <summary>
+                {conflicts.length} library name{conflicts.length === 1 ? "" : "s"} found in more than
+                one place
+              </summary>
+              <ul className="check-items">
+                {conflicts.map((c, i) => (
+                  <li key={i}>
+                    <div>
+                      <code>{c.lib}</code> <span className="muted small">({c.kind})</span>
+                    </div>
+                    <div className="muted small">
+                      In {(c.candidates ?? []).map(rootLabel).join(" and ")}. The board uses a merged
+                      copy with {(c.items ?? []).join(", ") || "the parts it needs"}.
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {report.pwr_flag_nets && report.pwr_flag_nets.length > 0 && (
+            <p className="muted small">
+              Power flags added on: {report.pwr_flag_nets.join(", ")}.
+            </p>
+          )}
+          <FileLink ctx={ctx} name="emitter_report.json" />
         </CheckCard>
       </div>
     </section>
