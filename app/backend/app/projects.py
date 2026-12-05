@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import json
 import os
 import re
 import subprocess
@@ -854,8 +855,39 @@ class Projects:
         """
         return self._commit(self._checkout("", checkout), message, identity)
 
+    def _untrack_blob_files(self, d: Path) -> None:
+        """Take out of the index every file a ``blobs.json`` in this checkout
+        names. The folder's ignore block keeps such a file from being added,
+        but does nothing for one git already tracks: a datasheet committed
+        last month and uploaded again today into blob storage stayed in every
+        later commit while the upload reported it was in the bucket only
+        (Codex, PR #143). The working copy is kept; history before this
+        commit still has the file, which nothing short of rewriting undoes.
+        """
+        listed = self._git(d, "ls-files", "-z", "--", "blobs.json", "*/blobs.json")
+        named: list[str] = []
+        for manifest in (m for m in listed.split("\0") if m):
+            folder = manifest[: -len("blobs.json")]
+            f = d / manifest
+            if f.is_symlink():
+                continue
+            try:
+                files = json.loads(f.read_text(encoding="utf-8"))["files"]
+                named += [folder + rel for rel in files
+                          if isinstance(rel, str) and rel and not rel.startswith("/")
+                          and ".." not in rel.split("/")]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue                  # not a manifest: nothing it names
+        for i in range(0, len(named), 200):
+            # Literal paths: a name in a manifest is a file, never a pattern.
+            tracked = self._git(d, "--literal-pathspecs", "ls-files", "-z", "--", *named[i : i + 200])
+            paths = [t for t in tracked.split("\0") if t]
+            if paths:
+                self._git(d, "--literal-pathspecs", "rm", "--cached", "--quiet", "--", *paths)
+
     def _commit(self, d: Path, message: str, identity: GitIdentity | None) -> str | None:
         self._git(d, "add", "-A")
+        self._untrack_blob_files(d)
         if not self._is_dirty(d):
             return None
         if identity is None:
