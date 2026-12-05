@@ -1164,8 +1164,11 @@ def _fetch_blobs(proj: Path, cmd: str) -> dict | None:
         # already written these lines to the run's log.
         report = blob_fetch.from_env()
         if report is None:
-            report = blob_fetch.fetch_missing(
-                proj, modules_root=os.environ.get("BLPL_MODULES_ROOT") or None)
+            # The shared library the stages will load from, which without
+            # BLPL_MODULES_ROOT is the one in the home folder (Codex, PR #136).
+            from .symbol_resolution import shared_modules_root
+
+            report = blob_fetch.fetch_missing(proj, modules_root=shared_modules_root())
             for line in blob_fetch.lines(report):
                 print(line, flush=True)
     except Exception as exc:  # noqa: BLE001 - a fetch must not stop a stage that did not need it

@@ -270,3 +270,47 @@ def test_stage_8_says_a_model_was_not_fetched_rather_than_never_uploaded() -> No
         {"summary": {"parts": 1, "ok": 0, "none_needed": 0}, "step": "board_3d.step",
          "without_a_body": [row]}))
     assert "which is not there (in blobs.json but not fetched: the store did not answer)" in text
+
+
+def test_a_file_put_there_while_the_bytes_were_coming_is_not_replaced(
+        tmp_path: Path, bucket, monkeypatch) -> None:
+    """Codex, PR #136: the look for the file is before the download, and a
+    rename into place afterwards would replace what someone saved meanwhile."""
+    proj = tmp_path / "proj"
+    _stored(proj / "libraries", "U1.step", b"from the bucket")
+    real = b.cached
+
+    def slow(cfg, sha256, cache_dir):
+        src = real(cfg, sha256, cache_dir)
+        (proj / "libraries" / "U1.step").write_bytes(b"mine, saved just now")
+        return src
+
+    monkeypatch.setattr(b, "cached", slow)
+    report = bf.fetch_missing(proj, env=_env(tmp_path))
+
+    assert (proj / "libraries" / "U1.step").read_bytes() == b"mine, saved just now"
+    assert report["fetched"] == [] and report["failed"] == []
+    assert [f.name for f in (proj / "libraries").iterdir() if f.name.endswith(".part")] == []
+
+
+def test_without_the_setting_the_shared_library_is_the_one_the_stages_load(
+        tmp_path: Path, bucket, monkeypatch, capsys) -> None:
+    """Codex, PR #136: with BLPL_MODULES_ROOT unset the stages read
+    ~/.blpl/modules, and the fetch looked nowhere."""
+    from blpl.core import cli
+
+    home = tmp_path / "home"
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "board.md").write_text(BOM)
+    _stored(home / ".blpl" / "modules", "vendor/WIO.step", b"shared")
+    for k, v in _env(tmp_path).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("BLPL_MODULES_ROOT", raising=False)
+    monkeypatch.delenv(bf.REPORT_ENV, raising=False)
+
+    cli.main(["stage0-det", "--project-dir", str(proj)])
+
+    assert (home / ".blpl/modules/vendor/WIO.step").read_bytes() == b"shared"
+    assert "blobs: fetched shared library: vendor/WIO.step" in capsys.readouterr().out

@@ -150,15 +150,30 @@ def _parts(path: str) -> tuple[str, ...]:
     return p.parts
 
 
-def _place(dir_fd: int, name: str, src: Path) -> None:
+def _place(dir_fd: int, name: str, src: Path) -> bool:
     """Copy ``src`` to ``name`` in the open folder: written beside it under a
-    temporary name and moved into place whole, as blobstore.materialise does."""
+    temporary name and published whole. False when something appeared at
+    ``name`` while the bytes were coming, which is left as it is.
+
+    Published by a hard link, not a rename: a rename replaces whatever is
+    there, and a download is long enough for someone to put their own file at
+    the path meanwhile (Codex, PR #136). Where the filesystem has no hard
+    links the rename is what is left, after one more look.
+    """
     tmp = f".{name}.{os.getpid()}.part"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o644, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
             shutil.copyfileobj(inp, out, 1024 * 1024)
-        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        try:
+            os.link(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except FileExistsError:
+            return False
+        except OSError:
+            if _is_file(dir_fd, name) is not False:
+                return False
+            os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        return True
     finally:
         try:
             os.unlink(tmp, dir_fd=dir_fd)
@@ -220,8 +235,8 @@ def _one_file(cfg: blobstore.Config | None, folder_fd: int, parts: tuple[str, ..
         src = blobstore.cached(cfg, sha256, cache)
         if parent is None:
             parent = _descend(folder_fd, parts[:-1], create=True)
-        _place(parent, parts[-1], src)
-        return "fetched"
+        # A file that appeared meanwhile is a file that is there.
+        return "fetched" if _place(parent, parts[-1], src) else ""
     finally:
         if parent is not None:
             os.close(parent)
