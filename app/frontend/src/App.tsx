@@ -72,7 +72,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const [showSettings, setShowSettings] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
   const [showSharing, setShowSharing] = useState(false);
-  const [tab, setTab] = useState<TabId>("board");
+  const [tabChoice, setTab] = useState<TabId>("board");
   const sidebar = useResizable("blpl.sidebarWidth", 380);
   // Which board everything below the board panel is about. Null until the
   // board list loads; a single-board project settles on its one implicit board.
@@ -96,6 +96,11 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       const node = typeof next === "function" ? next(mine) : next;
       return node ? { project: selected, node } : null;
     });
+  // The KiCad tab exists only while a KiCad file is open. Left selected after
+  // the file went away (a project switch) it named a tab that is not in the
+  // bar, over an empty panel, so it falls back to the board.
+  const tab: TabId =
+    tabChoice === "kicad" && !(openFile && destinationFor(openFile) === "kicad") ? "board" : tabChoice;
   // The path the open file had before a rename, so the editor knows a new path
   // is the same document and keeps its unsaved draft instead of reloading.
   const [renamedFrom, setRenamedFrom] = useState<string | null>(null);
