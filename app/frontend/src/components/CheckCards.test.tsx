@@ -2,7 +2,16 @@ import userEvent from "@testing-library/user-event";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { artifactName, ModelsCard, SimulationCard, ValidationCards, type Validation } from "./CheckCards";
+import {
+  artifactName,
+  BuiltFromCard,
+  ModelsCard,
+  rootLabel,
+  RoutingCard,
+  SimulationCard,
+  ValidationCards,
+  type Validation,
+} from "./CheckCards";
 
 /** Serve pipeline files by the path asked for; anything else is a 404. */
 function serve(files: Record<string, unknown>) {
@@ -307,5 +316,96 @@ describe("artifactName", () => {
     expect(artifactName("drc_report.json", "core")).toBe("drc_report.core.json");
     expect(artifactName("review/spice.json", null)).toBe("review/spice.json");
     expect(artifactName("review/spice.json", "core")).toBe("review.core/spice.json");
+  });
+});
+
+describe("RoutingCard", () => {
+  const ctx = { projectId: "p", board: "core" };
+
+  it("goes by the open connections, not by the router having finished", async () => {
+    serve({
+      "autoroute_report.core.json": {
+        ok: true, attempted: true, unrouted: 185, kept_attempt: 2,
+        attempts: [{ unrouted: 190, search: {} }, { unrouted: 185, search: { max_ripup: 6 }, protected: true }],
+        steps: ["route.py --nets RF"], log: "last lines",
+      },
+    });
+    render(<RoutingCard {...ctx} autoroute={{ ok: true, attempted: true, unrouted: 185, segments: 4788, router: "kicad-routing-tools" }} />);
+    const head = screen.getByRole("button", { name: /Autoroute/ });
+    expect(head.textContent).toContain("185 not routed");
+    expect(head.closest(".check-card")?.className).toContain("fail");
+    await userEvent.click(head);
+    expect(screen.getByText(/185 connections are still open/)).toBeTruthy();
+    expect(await screen.findByText("max_ripup=6 · critical nets locked first")).toBeTruthy();
+    expect(screen.getByText("kept")).toBeTruthy();
+    expect(screen.getByText("The 1 routing steps that ran, in order")).toBeTruthy();
+  });
+
+  it("says fully routed at zero, not run when it was not attempted, and not counted when there is no count", () => {
+    const { rerender } = render(<RoutingCard {...ctx} autoroute={{ ok: true, attempted: true, unrouted: 0 }} />);
+    expect(screen.getByRole("button", { name: /Autoroute/ }).textContent).toContain("fully routed");
+    rerender(<RoutingCard {...ctx} autoroute={{ ok: false, attempted: false, reason: "no router installed" }} />);
+    const head = screen.getByRole("button", { name: /Autoroute/ });
+    expect(head.textContent).toContain("not run");
+    expect(head.textContent).toContain("no router installed");
+    rerender(<RoutingCard {...ctx} autoroute={{ ok: true, attempted: true, unrouted: null }} />);
+    expect(screen.getByRole("button", { name: /Autoroute/ }).closest(".check-card")?.className).toContain("fail");
+    expect(screen.getByRole("button", { name: /Autoroute/ }).textContent).toContain("not counted");
+  });
+
+  it("shows nothing when the review carries no routing record", () => {
+    const { container } = render(<RoutingCard {...ctx} autoroute={undefined} />);
+    expect(container.textContent).toBe("");
+  });
+});
+
+describe("BuiltFromCard", () => {
+  it("lists where the libraries came from, at which commit, and what cannot be trusted", async () => {
+    serve({
+      "emitter_report.json": {
+        pwr_flag_nets: ["GND"],
+        lib_tables: {
+          symbols: ["Device", "power"], footprints: ["Capacitor_SMD"], unresolved: [],
+          conflicts: [{ kind: "footprints", lib: "Package_LGA", items: ["LGA-8"],
+            candidates: ["/app/data/modules/vendor/Package_LGA.pretty", "/app/kicad-footprints/Package_LGA.pretty"] }],
+        },
+        library_provenance: [
+          { root: "/app/data/projects/collar/libraries/symbols", used_for: ["symbols"],
+            git: { commit: "bf5d641e572ea578e02a", dirty: true, changed_files: 2 } },
+          { root: "/app/kicad-symbols", used_for: ["symbols"], git: null, reason: "not a git checkout here" },
+        ],
+      },
+    });
+    render(<BuiltFromCard projectId="p" board={null} />);
+    const head = await screen.findByRole("button", { name: /Libraries/ });
+    expect(head.textContent).toContain("1 with uncommitted changes");
+    expect(head.textContent).toContain("2 symbol and 1 footprint libraries, from 2 places");
+    await userEvent.click(head);
+    expect(screen.getByText("this project: libraries/symbols")).toBeTruthy();
+    expect(screen.getByText("bf5d641e57")).toBeTruthy();
+    expect(screen.getByText(/2 uncommitted change\(s\): the commit does not describe what was used/)).toBeTruthy();
+    expect(screen.getByText("not a git checkout here")).toBeTruthy();
+    expect(screen.getByText("not recorded")).toBeTruthy();
+    expect(screen.getByText(/1 library name found in more than\s+one place/)).toBeTruthy();
+  });
+
+  it("fails when a library was not found, and is absent when the board has no emitter report", async () => {
+    serve({ "emitter_report.json": { lib_tables: { symbols: [], footprints: [], unresolved: [{ lib: "Seeed" }] }, library_provenance: [] } });
+    const { unmount } = render(<BuiltFromCard projectId="p" board={null} />);
+    const head = await screen.findByRole("button", { name: /Libraries/ });
+    expect(head.closest(".check-card")?.className).toContain("fail");
+    expect(head.textContent).toContain("1 library not found");
+    unmount();
+    serve({});
+    const { container } = render(<BuiltFromCard projectId="p" board={null} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+  });
+
+  it("names a library root the way a person would", () => {
+    expect(rootLabel("/app/data/projects/collar/modules/er14505-power")).toBe("this project: modules/er14505-power");
+    expect(rootLabel("/app/data/modules/vendor")).toBe("shared library: vendor");
+    expect(rootLabel("/app/kicad-footprints")).toBe("KiCad stock footprints");
+    expect(rootLabel("/somewhere/else")).toBe("/somewhere/else");
   });
 });

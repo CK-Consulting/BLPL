@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
 import {
+  BuiltFromCard,
   ModelsCard,
+  RoutingCard,
   SimulationCard,
   ValidationCards,
+  type Autoroute,
   type Models,
   type Simulation,
   type Validation,
@@ -29,6 +32,8 @@ type Finding = {
   recommendation?: string;
   components?: string[];
   refdes?: string;
+  /** Why the project accepts it, from its entry under review.accept in project.yaml. */
+  accepted_reason?: string;
 };
 
 type Review = {
@@ -40,8 +45,13 @@ type Review = {
   emitter_defects?: Finding[];
   design_issues?: Finding[];
   expected?: { rule_id: string; count: number }[];
+  /** rule id -> why BLPL expects it, written by Stage 8. */
+  expected_reasons?: Record<string, string>;
+  /** Findings the project has accepted, each with its reason. */
+  accepted?: Finding[];
   simulation?: Simulation;
   models?: Models;
+  autoroute?: Autoroute;
 };
 
 // The mixture-of-experts panel. `sources` and `agreement` are the whole point:
@@ -119,6 +129,14 @@ export function Reports({
         onOpenFile={onOpenFile}
       />
       {review !== null && review !== "missing" && !review.skipped && (
+        <RoutingCard
+          autoroute={review.autoroute}
+          projectId={projectId}
+          board={board}
+          onOpenFile={onOpenFile}
+        />
+      )}
+      {review !== null && review !== "missing" && !review.skipped && (
         <SimulationCard
           simulation={review.simulation}
           projectId={projectId}
@@ -134,6 +152,12 @@ export function Reports({
           onOpenFile={onOpenFile}
         />
       )}
+      <BuiltFromCard
+        key={reloadToken}
+        projectId={projectId}
+        board={board}
+        onOpenFile={onOpenFile}
+      />
       <RulesReview
         projectId={projectId}
         board={board}
@@ -204,6 +228,18 @@ function ReviewSection({ review }: { review: Review | null | "missing" }) {
         </section>
       )}
 
+      {review.accepted && review.accepted.length > 0 && (
+        <section className="report-block">
+          <h3 className="muted-h">Accepted by the project ({review.accepted.length})</h3>
+          <p className="muted small">
+            Findings the project has decided to live with, each with the reason written under{" "}
+            <code>review.accept</code> in project.yaml. They do not count against the board; they
+            are here so the decision can be read and questioned.
+          </p>
+          <AcceptedList findings={review.accepted} />
+        </section>
+      )}
+
       {review.expected && review.expected.length > 0 && (
         <section className="report-block">
           <h3 className="muted-h">Expected — known BLPL limitations</h3>
@@ -211,6 +247,9 @@ function ReviewSection({ review }: { review: Review | null | "missing" }) {
             {review.expected.map((e) => (
               <li key={e.rule_id}>
                 <code>{e.rule_id}</code> ×{e.count}
+                {review.expected_reasons?.[e.rule_id] && (
+                  <div className="muted small">{review.expected_reasons[e.rule_id]}</div>
+                )}
               </li>
             ))}
           </ul>
@@ -318,6 +357,38 @@ function IssueGroup({ rule, items }: { rule: string; items: Finding[] }) {
             <li key={i}>
               <div>{f.summary}</div>
               {f.recommendation && <div className="rec">{f.recommendation}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function AcceptedList({ findings }: { findings: Finding[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="issue-group">
+      <button
+        className="issue-head"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        title={open ? "Hide the accepted findings" : "Show each accepted finding and the reason given for it"}
+      >
+        <span className="issue-count">{findings.length}</span>
+        <span className="issue-preview">
+          {open ? "Each finding, and why the project accepts it" : (findings[0]?.accepted_reason ?? findings[0]?.summary)}
+        </span>
+        <span className="chevron">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <ul className="issue-items">
+          {findings.map((f, i) => (
+            <li key={i}>
+              <div>
+                <code>{f.rule_id ?? f.check}</code> {f.summary}
+              </div>
+              <div className="rec">Accepted because: {f.accepted_reason || "no reason recorded"}</div>
             </li>
           ))}
         </ul>
