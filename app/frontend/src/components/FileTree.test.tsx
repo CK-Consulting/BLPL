@@ -167,6 +167,30 @@ describe("where a click lands", () => {
 
 
 describe("outside files", () => {
+  it("marks a file kept in blob storage, and offers no rename or delete for one that is only there", async () => {
+    const user = userEvent.setup();
+    mockTree([
+      node("references/here.step", { role: "reference", stored: "bucket" }),
+      node("references/elsewhere.step", { role: "reference", stored: "bucket", absent: true }),
+    ]);
+    const onOpen = vi.fn();
+    render(<FileTree projectId="p" reloadToken={0} onOpen={onOpen} />);
+    await user.click(await screen.findByRole("treeitem", { name: /References/ }));
+    expect(screen.getByText("blob storage")).toBeInTheDocument();
+    expect(screen.getByText("in blob storage")).toBeInTheDocument();
+
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByText("here.step") });
+    expect(screen.getByText("Rename")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByText("elsewhere.step") });
+    expect(screen.queryByText("Rename")).not.toBeInTheDocument();
+    expect(screen.queryByText("Delete…")).not.toBeInTheDocument();
+    // It still opens: the route reads it from blob storage.
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByText("elsewhere.step"));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ path: "references/elsewhere.step" }));
+  });
+
   it("groups references and quarantined files, and marks LLM-ignored ones", async () => {
     const user = userEvent.setup();
     mockTree([

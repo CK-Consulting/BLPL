@@ -135,11 +135,30 @@ The fetch cache is `~/.cache/blpl/blobs` inside the worker's container unless
 container is recreated and files are fetched again on the next run that
 needs them.
 
+### Opening a file that is only in the bucket
+
+A file an upload sent to the bucket is in the uploader's checkout. Every
+other member's checkout has the `blobs.json` that names it and not the file,
+until a run of theirs fetches it. The file tree lists it all the same, marked
+**in blob storage**, with the size the manifest records. Opening or
+downloading it reads it from the bucket: the backend fetches it into its own
+cache and serves it from there, under the same rules as any project file (a
+PDF opens in the viewer only on a clean verdict for those bytes). Nothing is
+written into the checkout, so the file cannot be renamed, moved or deleted
+from a checkout that lacks it.
+
+Only a pointer issued to the project is followed, as on the worker. An entry
+that names a hash, or a pointer issued to another project, is answered with
+the reason and no request to the bucket. The assistant's file tools read the
+checkout and do not see a file that is only in the bucket.
+
 `GET /api/blob-store` tells a signed-in member whether a store is configured,
 and tells an administrator its host, or which settings are missing. It never
 returns a key, a key id or the bucket's name.
 
 ## What is not here yet
 
-The app's upload dialog does not send files to the bucket, and files are
-stored as they are: a project's own files are not encrypted before upload.
+Files are stored as they are: a project's own files are not encrypted before
+upload. The app has no screen for the pointer list or for registering
+existing hashes (both are API routes), and the assistant cannot read a file
+that is in the bucket and not in the checkout.
