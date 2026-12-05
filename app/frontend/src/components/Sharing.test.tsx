@@ -88,6 +88,34 @@ describe("what a collaborator may do", () => {
     expect(JSON.parse(String(put?.init?.body))).toEqual({ privileges: ["write"] });
   });
 
+  it("holds the ticks while a change is being saved", async () => {
+    // Each save sends the whole set. A second tick made from the ticks as
+    // they were before the first came back would send ["settings"] and take
+    // Write away again (Codex, PR #147).
+    const calls = serve(project(true));
+    const real = globalThis.fetch;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") await held;
+      return real(url, init);
+    }) as unknown as typeof fetch;
+    render(<Sharing projectId="p" />);
+    await screen.findByText("other@example.com");
+
+    await userEvent.click(tick("Write for other@example.com"));
+    expect(tick("Settings for other@example.com").disabled).toBe(true);
+    await userEvent.click(tick("Settings for other@example.com"));
+    release();
+
+    await waitFor(() => expect(tick("Settings for other@example.com").disabled).toBe(false));
+    expect(calls.filter((c) => c.init?.method === "PUT").length).toBe(1);
+    await userEvent.click(tick("Settings for other@example.com"));
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === "PUT").length).toBe(2));
+    const second = calls.filter((c) => c.init?.method === "PUT")[1];
+    expect(JSON.parse(String(second.init?.body))).toEqual({ privileges: ["write", "settings"] });
+  });
+
   it("shows a collaborator the privileges without letting them change any", async () => {
     serve(project(false));
     render(<Sharing projectId="p" />);

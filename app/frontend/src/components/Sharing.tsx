@@ -40,10 +40,12 @@ function Privileges({
   who,
   value,
   onChange,
+  busy = false,
 }: {
   who: string;
   value: ProjectPrivilege[];
   onChange?: (next: ProjectPrivilege[]) => void;
+  busy?: boolean;
 }) {
   return (
     <span className="privileges" role="group" aria-label={`What ${who} may do`}>
@@ -53,7 +55,7 @@ function Privileges({
           <input
             type="checkbox"
             checked={value.includes(p)}
-            disabled={!onChange}
+            disabled={!onChange || busy}
             aria-label={`${PRIVILEGE_LABELS[p].label} for ${who}`}
             onChange={(e) =>
               onChange?.(
@@ -147,8 +149,14 @@ export function Sharing({ projectId }: { projectId: string }) {
     }
   };
 
+  // Whose ticks are being saved. Each save sends the whole set, worked out
+  // from what is on screen, so a second tick made before the first has come
+  // back would be worked out from stale ticks and undo it. Their row waits.
+  const [saving, setSaving] = useState<number | null>(null);
+
   const regrant = async (userId: number, privileges: ProjectPrivilege[]) => {
     setError(null);
+    setSaving(userId);
     try {
       await putJSON(`/api/projects/${projectId}/members/${userId}`, { privileges });
     } catch (err) {
@@ -156,6 +164,7 @@ export function Sharing({ projectId }: { projectId: string }) {
     }
     // Either way: on a refusal the ticks must go back to what the server holds.
     await refresh();
+    setSaving(null);
   };
 
   const remove = async (userId: number) => {
@@ -243,6 +252,7 @@ export function Sharing({ projectId }: { projectId: string }) {
                 who={m.email || `user ${m.id}`}
                 value={m.privileges}
                 onChange={data.owned_by_me ? (next) => regrant(m.id, next) : undefined}
+                busy={saving !== null}
               />
             )}
             {/* The owner's row has no remove control: a project with no owner
