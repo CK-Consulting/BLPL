@@ -160,7 +160,8 @@ The hosted app is a Docker Compose stack: Postgres, the backend and a worker, th
    |---|---|
    | `BLPL_UID`, `BLPL_GID` | **Required.** The owner of `app/data` on the host (`id -u`, `id -g`). Compose refuses to start without them. |
    | `BLPL_CLERK_ISSUER`, `VITE_CLERK_PUBLISHABLE_KEY` | Sign-in. The publishable key is baked in at build time, so changing it needs a rebuild. |
-   | `BLPL_ADMIN_EMAILS` | Who sees Settings > Admin (network access). Nobody when empty. |
+   | `BLPL_SUPER_ADMIN` | The super admin: one verified email. It holds every admin privilege and is the only account that can make other accounts admins. Nobody when empty. See [Administrators](#administrators). |
+   | `BLPL_ADMIN_EMAILS` | The older setting, still honoured: each address is an admin who may change network access and blob storage. Nobody when empty. |
    | `BLPL_WEBAUTHN_RP_ID`, `BLPL_WEBAUTHN_ORIGIN` | Passkeys. Set them to your domain, once: changing the RP ID later breaks every enrolled passkey. |
    | `POSTGRES_PASSWORD` | Change it on anything reachable from outside. |
    | `BLPL_SERVER_KEY` | Optional; generated into `app/data/server.key` on first boot if empty. |
@@ -395,6 +396,25 @@ Being on a project means being able to **read** it, and nothing more unless its 
 They are separate, not levels: Settings without Write is someone who may manage the project and not touch its content. The creator always has all four, and only the creator can invite, remove, or change a collaborator's ticks. A read-only collaborator can still open the project, pull, and set their own commit identity, credential and model routing for it. The project picker marks a project you cannot write to as **read-only**.
 
 Every change to who is on a project, what they may do, and those four settings is written to the activity feed with who made it. They live in the database, so no commit shows them.
+
+### Administrators
+
+Administering the installation is separate from anything to do with a project, and has two roles.
+
+- The **super admin** is the account whose verified email is in `BLPL_SUPER_ADMIN`. It is set in the server's environment and cannot be granted or changed from inside the app. There is one, it holds every privilege, and only it can make or unmake an admin.
+- An **admin** is an account the super admin granted the role to. The role alone is the right to see the admin side. Changing something needs the privilege for that category of configuration:
+
+| Category | Covers |
+|---|---|
+| `network` | The server-wide hosts runs may reach. |
+| `storage` | Uploads and blob storage, including registering files already in the bucket. |
+| `llm` | Models and the admin assistant. |
+| `sandbox` | Workspaces and how runs are isolated. |
+| `quarantine` | Scanning and inspection of files that arrive from outside. |
+
+Who administers is not a category: an admin holding all five still cannot make another admin or add to their own privileges. Every grant, change and removal is recorded with who made it.
+
+Today the categories that gate something are `network` and `storage`; the others are grantable ahead of the settings they will cover. There is no screen for roles yet. The API is `GET /api/admin/roles`, `GET /api/admin/users`, and for the super admin `PUT` and `DELETE /api/admin/roles/{user_id}` with `{"privileges": [...]}`.
 
 ---
 
