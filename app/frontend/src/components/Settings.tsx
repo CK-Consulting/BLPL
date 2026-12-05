@@ -11,6 +11,7 @@ import {
 import { PasskeyInfo, enrolPasskey, passkeysAvailable } from "../passkey";
 import { CommitIdentitySettings } from "./GitSetup";
 import { NetworkAccess } from "./NetworkAccess";
+import { HelpHeading } from "./Help";
 
 /**
  * Where you declare *where* requests go and *which job* each endpoint serves.
@@ -189,7 +190,10 @@ function Endpoints({
 
   return (
     <section>
-      <h3>Endpoints</h3>
+      <HelpHeading title="Endpoints" doc="localModels">
+        An endpoint is a model provider or a model server of your own, with its address and key.
+        Task routing, the next tab, decides which endpoint each kind of work goes to.
+      </HelpHeading>
       <p className="muted">
         Named places to send a request. Several of the same kind is normal — each keeps its own key.
       </p>

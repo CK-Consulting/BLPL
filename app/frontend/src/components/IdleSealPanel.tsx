@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, putJSON } from "../api";
+import { HelpHeading } from "./Help";
 
 type Status = { idle_seal_minutes?: number | null; idle_seal_default?: number };
 
@@ -53,7 +54,11 @@ export function IdleSealPanel({ projectId }: { projectId: string }) {
 
   return (
     <section className="proj-idle-seal">
-      <h3>Auto-lock</h3>
+      <HelpHeading title="Auto-lock" doc="sealing">
+        A project is stored encrypted and is only readable while someone has it open. Auto-lock is
+        how long it stays open after the last activity. Elsewhere in the app this is called
+        sealing; it is the same thing.
+      </HelpHeading>
       <p className="muted small">
         The project is sealed again after this many minutes with no file, git or pipeline
         activity. Currently {current ?? fallback} minutes

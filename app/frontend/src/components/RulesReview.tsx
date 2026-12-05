@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
+import { HelpHeading } from "./Help";
 
 // The design rules review: a design checked against BLPL's design and review
 // rules, one row per rule. The pipeline does not write it. A reviewer does, a
@@ -115,7 +116,9 @@ export function RulesReview({
 
   return (
     <section className="rules-review">
-      <h3>Design rules</h3>
+      <HelpHeading title="Design rules" doc="skills">
+        A reviewer, a person or the assistant, checks the design against a fixed list of rules and writes the answers into the project. The pipeline does not write this; it describes the design as it was at the commit shown.
+      </HelpHeading>
       <Body data={data} board={board} onOpenFile={onOpenFile} />
     </section>
   );

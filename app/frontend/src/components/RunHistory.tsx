@@ -6,6 +6,7 @@ import { RunLog } from "./RunLog";
 import { AskChatButton } from "./AskChatButton";
 import { boardArtifact } from "../board";
 import { PIPELINE_ORDER } from "../stages";
+import { HelpHeading } from "./Help";
 
 /**
  * A run's kind carries the board it was about in a trailing parenthesis —
@@ -109,7 +110,10 @@ export function RunHistory({ projectId, reloadToken }: Props) {
 
   return (
     <div className="panel">
-      <h3 className="panel-title">Run history</h3>
+      <HelpHeading className="panel-title" title="Run history" doc="runs">
+        Every pipeline run for this project, newest first. Click one to read its log; a run of
+        several stages is one row.
+      </HelpHeading>
       <ul className="runs">
         {runs.map((r) => (
           <li key={r.id}>

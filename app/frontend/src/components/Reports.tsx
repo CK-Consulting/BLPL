@@ -13,6 +13,7 @@ import {
   type Validation,
 } from "./CheckCards";
 import { RulesReview } from "./RulesReview";
+import { HelpHeading } from "./Help";
 
 // The Reports tab renders what the pipeline already knows but only ever said in
 // terminal text: is this board fabricable, did validation pass, and — the app's
@@ -216,14 +217,20 @@ function ReviewSection({ review }: { review: Review | null | "missing" }) {
 
       {review.emitter_defects && review.emitter_defects.length > 0 && (
         <section className="report-block">
-          <h3 className="danger-h">Emitter defects — fix the pipeline, not the board</h3>
+          <HelpHeading className="danger-h" title="Emitter defects — fix the pipeline, not the board" doc="stage8">
+            Places where the KiCad files do not match what the design documents asked for. These
+            are BLPL getting it wrong, not the design: report them, do not patch the board by hand.
+          </HelpHeading>
           <FindingList findings={review.emitter_defects} />
         </section>
       )}
 
       {review.design_issues && review.design_issues.length > 0 && (
         <section className="report-block">
-          <h3>Design issues ({review.design_issues.length})</h3>
+          <HelpHeading title={`Design issues (${review.design_issues.length})`} doc="stage8">
+            What the design review found in the board itself, grouped by rule. Open a group for
+            each finding and what to do about it.
+          </HelpHeading>
           <GroupedIssues findings={review.design_issues} />
         </section>
       )}

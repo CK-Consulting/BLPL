@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { del, getJSON, readSSE } from "../api";
 import { withBoard } from "../board";
+import { HelpHeading } from "./Help";
 
 /**
  * The last screen before a board leaves for a fab.
@@ -203,7 +204,10 @@ export function ReleasePanel({
 
       {failedChecks.length > 0 && (
         <section className="report-block">
-          <h3>Gate checks that did not pass</h3>
+          <HelpHeading title="Gate checks that did not pass" doc="release">
+            A release is only packaged from a board that passed validation and review. Each line
+            is a check that stopped it, or that was overridden to let it through.
+          </HelpHeading>
           <ul className="finding-list">
             {failedChecks.map((c, i) => (
               <li key={`${c.check_id}-${i}`} className="finding">

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
+import { HelpHeading } from "./Help";
 
 // The Stage 7 checks and the simulation, each as a card that opens.
 //
@@ -601,7 +602,9 @@ export function ValidationCards({
   const { klc_symbols: klc, erc, drc, coverage: cov } = validation;
   return (
     <section className="report-block">
-      <h3>Validation (Stage 7)</h3>
+      <HelpHeading title="Validation (Stage 7)" doc="stage7">
+        Whether KiCad accepts what BLPL wrote: library checks on the symbols, the electrical rules on the schematic, the design rules on the board. A pass here means a legal KiCad project, not a good design.
+      </HelpHeading>
       <div className="check-list">
         {klc && (
           <CheckCard
@@ -743,7 +746,9 @@ export function SimulationCard({
 
   return (
     <section className="report-block">
-      <h3>Simulation (SPICE)</h3>
+      <HelpHeading title="Simulation (SPICE)" doc="simulation">
+        Stage 8 simulates the circuits it recognises. Only a simulated result is verification; a part with no model, or a circuit it could not find, is reported as not checked and never as passed.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label={sim.simulator ? sim.simulator.split("/").pop()! : "SPICE"}
@@ -802,7 +807,9 @@ export function ModelsCard({ models, ...ctx }: Ctx & { models: Models | undefine
 
   return (
     <section className="report-block">
-      <h3>Board in 3D</h3>
+      <HelpHeading title="Board in 3D" doc="board3d">
+        The populated board as a STEP file for mechanical CAD, and the parts that have no 3D body in it yet.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label="STEP"
@@ -993,7 +1000,9 @@ export function RoutingCard({ autoroute: a, ...ctx }: Ctx & { autoroute: Autorou
         .join(" · ");
   return (
     <section className="report-block">
-      <h3>Routing</h3>
+      <HelpHeading title="Routing" doc="routing">
+        What the autorouter did with the board, judged by the connections it left open. The settings that steer it are under routing in Project settings.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label="Autoroute"
@@ -1066,7 +1075,9 @@ export function BuiltFromCard(ctx: Ctx) {
         : "recorded";
   return (
     <section className="report-block">
-      <h3>Built from</h3>
+      <HelpHeading title="Built from" doc="compile">
+        The libraries Stage 6 compiled this board from and the commit of each, so a board can be traced to the exact symbols and footprints it used.
+      </HelpHeading>
       <div className="check-list">
         <CheckCard
           label="Libraries"
