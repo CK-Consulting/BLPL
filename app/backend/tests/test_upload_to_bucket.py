@@ -137,3 +137,25 @@ def test_a_bucket_that_does_not_take_the_file_leaves_it_in_git_and_says_so(unloc
     assert "kept in git" in out["store_note"] and "timed out" in out["store_note"]
     proj = main.PROJECTS_ROOT / "mine"
     assert "references/a.step" in _git(proj, "ls-files") and not (proj / "references/blobs.json").exists()
+
+
+def test_a_file_git_already_tracks_leaves_the_index_when_it_goes_to_the_bucket(unlocked, bucket):
+    """Uploaded last month into git, uploaded again today into blob storage:
+    the ignore block alone does nothing for a file git already tracks."""
+    import app.main as main
+
+    unlocked.post("/api/projects/init", json=init_body("mine"))
+    _upload(unlocked, [("a.step", STEP, {"kind": "reference"}),
+                       ("keep.step", STEP + b"k", {"kind": "reference"})])
+    proj = main.PROJECTS_ROOT / "mine"
+    assert "references/a.step" in _git(proj, "ls-files").splitlines()
+
+    r = _upload(unlocked, [("a.step", STEP, {"kind": "reference", "store": "bucket"})])
+    assert r.status_code == 200, r.text
+    out = r.json()["results"][0]
+    assert out["stored"] == "bucket" and out["path"] == "references/a.step" and r.json()["committed"]
+    tracked = _git(proj, "ls-files").splitlines()
+    assert "references/a.step" not in tracked and "references/keep.step" in tracked
+    assert (proj / "references/a.step").read_bytes() == STEP      # the working copy stays
+    assert _git(proj, "status", "--porcelain").strip() == ""
+    assert "references/a.step" in _git(proj, "show", "--stat", "--format=", "HEAD")
