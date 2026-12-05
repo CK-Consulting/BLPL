@@ -199,6 +199,7 @@ button.danger { background: #3a1a1d; border-color: #5a2a2e; color: #ff8e8e; }
 .check-card.ok .check-state { background: #16351f; color: #6ee7a0; }
 .check-card.fail .check-state { background: #3a1a1d; color: #ff8e8e; }
 .check-card.skip .check-state { background: #24262c; color: #aab3bd; }
+.check-card.warn .check-state { background: #3a2f14; color: #f0c674; }
 .check-head { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; background: transparent; border: none; color: #e6e6e6; padding: .55rem .7rem; font: inherit; cursor: pointer; }
 .check-head:hover { background: #1c2027; }
 .check-head .check-name { font-weight: 600; min-width: 5.5rem; }
@@ -1186,3 +1187,20 @@ header .kicad-launch { margin-left: .4rem; }
 
 /* The line above the schematic viewer: how many sheets, and the PDF. */
 .schematic-bar { padding: .35rem .6rem; border-bottom: 1px solid #2a2e35; flex: 0 0 auto; }
+
+/* The design rules review in Reports: a banner for the blocking rules, then a
+   row per rule that opens, grouped by the skill the rule comes from. */
+.rules-review { display: flex; flex-direction: column; gap: .6rem; }
+.rules-banner { padding: .55rem .7rem; border-radius: 8px; font-size: 13px; }
+.rules-banner.fail { background: #3a1a1d; color: #ffd0d0; border: 1px solid #7a2e33; }
+.rules-banner.ok { background: #16351f; color: #c9f5d8; border: 1px solid #2c6b3f; }
+.rules-banner ul { margin: .35rem 0 0; padding-left: 1.2rem; }
+.rules-counts { display: flex; flex-wrap: wrap; gap: .35rem; }
+.rules-group h4 { margin: .4rem 0 .3rem; font-size: 13px; color: #c9d1d9; }
+.rule-head .rule-id { min-width: 6.5rem; font-weight: 600; }
+.rule-head .rule-title { flex: 1; min-width: 0; }
+.rule-head .chevron { margin-left: 0; }
+.rule-proof { margin: .2rem 0 0; padding-left: 1.2rem; }
+.rules-more > summary { cursor: pointer; font-size: 13px; }
+.rules-more ul { margin: .3rem 0 0; padding-left: 1.2rem; font-size: 13px; }
+.rules-invalid { padding: .55rem .7rem; border-radius: 8px; border: 1px solid #7a2e33; background: #2a1517; display: flex; flex-direction: column; gap: .25rem; }

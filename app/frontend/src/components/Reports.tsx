@@ -9,6 +9,7 @@ import {
   type Simulation,
   type Validation,
 } from "./CheckCards";
+import { RulesReview } from "./RulesReview";
 
 // The Reports tab renders what the pipeline already knows but only ever said in
 // terminal text: is this board fabricable, did validation pass, and — the app's
@@ -133,6 +134,12 @@ export function Reports({
           onOpenFile={onOpenFile}
         />
       )}
+      <RulesReview
+        projectId={projectId}
+        board={board}
+        reloadToken={reloadToken}
+        onOpenFile={onOpenFile}
+      />
       <ReviewSection review={review} />
       <PanelSection panel={panel} />
     </div>
