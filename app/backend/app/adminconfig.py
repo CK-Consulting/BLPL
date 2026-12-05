@@ -39,6 +39,9 @@ class Setting:
     name: str
     category: str
     #: What the server uses when the variable is unset, as it would be shown.
+    #: Empty only where unset really means "none": a limit the code falls
+    #: back to must be written here, or the page reports "not set" for a
+    #: limit that is being enforced (Codex, PR #149).
     default: str
     about: str
 
@@ -53,8 +56,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("BLPL_UPLOAD_MAX_MB", instanceroles.STORAGE, "100",
             "The largest single file an upload may carry, in megabytes. The web "
             "server in front has its own request limit, which must be at least this."),
-    Setting("BLPL_ATTACHMENT_BUDGET_BYTES", instanceroles.STORAGE, "",
-            "How much a conversation's attachments may total before more are refused."),
+    Setting("BLPL_ATTACHMENT_BUDGET_BYTES", instanceroles.STORAGE, "16777216",
+            "How much a conversation's attachments may total, in bytes, before "
+            "more are refused."),
     Setting("BLPL_FETCH_MAX_MB", instanceroles.STORAGE, "50",
             "The largest file a run may fetch from outside, in megabytes."),
     Setting("BLPL_FETCH_HELD_MAX_MB", instanceroles.STORAGE, "500",
@@ -114,7 +118,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("BLPL_LOG_LEVEL", DEPLOYMENT, "PERF", "How much the server logs."),
     Setting("BLPL_LOG_RETAIN_DAYS", DEPLOYMENT, "30", "How long logs are kept."),
     Setting("BLPL_DATA_ROOT", DEPLOYMENT, "/app/data", "Where the server keeps its data."),
-    Setting("BLPL_PROJECTS_ROOT", DEPLOYMENT, "", "Where project checkouts live."),
+    Setting("BLPL_PROJECTS_ROOT", DEPLOYMENT, "projects, under the data root",
+            "Where project checkouts live."),
     Setting("BLPL_MODULES_ROOT", DEPLOYMENT, "", "The shared component library's checkout."),
 )
 

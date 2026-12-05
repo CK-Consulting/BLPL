@@ -239,3 +239,33 @@ def test_the_settings_shown_never_include_a_secret(boss, monkeypatch):
     assert not [n for n in by_name if any(w in n for w in ("KEY", "SECRET", "TOKEN", "PASS"))]
     with pytest.raises(ValueError):
         adminconfig.Setting("BLPL_SERVER_KEY", "deployment", "", "no")
+
+
+def test_a_default_shown_is_the_one_the_code_uses(monkeypatch):
+    """The list repeats defaults that live where each setting is read. Where
+    the code exposes its own, they are compared, so the page cannot go on
+    reporting a limit nobody enforces, or "not set" for one that is (Codex,
+    PR #149: the attachment budget is 16 MiB when unset, and was shown blank).
+    """
+    import os
+
+    from app import adminconfig, admingate, chat, idlepolicy, projects
+
+    shown = {s.name: s.default for s in adminconfig.SETTINGS}
+    # chat reads its budget once, at import. Reloading it here to force the
+    # default would hand later tests a second copy of its exception classes,
+    # so the comparison is made only when the import saw the variable unset.
+    if "BLPL_ATTACHMENT_BUDGET_BYTES" not in os.environ:
+        assert shown["BLPL_ATTACHMENT_BUDGET_BYTES"] == str(chat._ATTACHMENT_BUDGET)
+    monkeypatch.delenv("BLPL_SANDBOX_IDLE_S", raising=False)
+    assert shown["BLPL_SANDBOX_IDLE_S"] == str(idlepolicy.default_minutes() * 60)
+    assert shown["BLPL_ADMIN_IDLE_MINUTES"] == str(admingate.DEFAULT_IDLE_MINUTES)
+    assert shown["BLPL_GIT_ALLOWED_PROTOCOLS"] == projects._DEFAULT_PROTOCOLS
+    # Every numeric limit has a default written down; blank is for a setting
+    # that is genuinely off or absent when unset.
+    for s in adminconfig.SETTINGS:
+        if s.name.endswith(("_MB", "_BYTES", "_S", "_MINUTES", "_DAYS", "_PORT")):
+            assert s.default, s.name
+    for name in ("BLPL_FETCH_MAX_PER_RUN", "BLPL_FETCH_MAX_CONCURRENT"):
+        assert shown[name], name
+
