@@ -399,3 +399,30 @@ def test_a_run_the_worker_executes_itself_is_not_started_when_cancelled_in_the_f
     job = _Job({"PATH": os.environ.get("PATH", "")}, f"open({str(started)!r}, 'w')")
     assert asyncio.run(w._run_job(job)) == jobs.CANCELLED_EXIT
     assert ended == [True] and not started.exists()
+
+
+def test_a_run_the_worker_executes_itself_gets_the_shared_library_it_will_load(tmp_path, monkeypatch):
+    """With no BLPL_MODULES_ROOT the stages load the library in the home
+    folder, and the stage has no key to fetch its files with."""
+    for k, v in STORE.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("BLPL_MODULES_ROOT", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    bucket = Bucket(monkeypatch, tmp_path)
+    w, _ = _worker(monkeypatch, tmp_path)
+    (tmp_path / "projects" / "pathfinder").mkdir(parents=True)
+    from blpl.core.symbol_resolution import shared_modules_root
+
+    home_lib = shared_modules_root()
+    assert str(home_lib).startswith(str(tmp_path / "home"))
+    manifest(home_lib, {"vendor/WIO.step": bucket.put(b"shared")})
+    named = tmp_path / "named"
+    manifest(named, {"vendor/N.step": bucket.put(b"named")})
+
+    job = _Job({"PATH": os.environ.get("PATH", "")}, "pass")
+    assert asyncio.run(w._run_job(job)) == 0
+    assert (home_lib / "vendor/WIO.step").read_bytes() == b"shared"
+    # A run given its own library gets that one fetched.
+    job = _Job({"PATH": os.environ.get("PATH", ""), "BLPL_MODULES_ROOT": str(named)}, "pass")
+    assert asyncio.run(w._run_job(job)) == 0
+    assert (named / "vendor/N.step").read_bytes() == b"named"
