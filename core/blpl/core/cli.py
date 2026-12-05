@@ -1189,7 +1189,10 @@ def _cmd_blobs(args: argparse.Namespace) -> int:
             if not rows:
                 print(f"blobs: no {blob_manifest.NAME} in {root}, or it names no files")
             for r in rows:
-                print(f"blobs: {r['state']:8} {r['path']}  ({r['size']} bytes, {r['sha256'][:12]})")
+                # A pointer entry has no hash to show: the server that issued
+                # the pointer holds it.
+                name = r["sha256"][:12] if "sha256" in r else r["pointer"]
+                print(f"blobs: {r['state']:8} {r['path']}  ({r.get('size', '?')} bytes, {name})")
             # A changed file is the one state that needs a person.
             return 1 if any(r["state"] == "changed" for r in rows) else 0
         cfg = blobstore.Config.from_env()
@@ -1208,8 +1211,12 @@ def _cmd_blobs(args: argparse.Namespace) -> int:
             print(f"blobs: fetched {path}")
         for path in result["changed"]:
             print(f"blobs: left alone {path}: it differs from {blob_manifest.NAME}", file=sys.stderr)
+        for path in result["pointers"]:
+            print(f"blobs: not fetched {path}: it is named by a pointer, which only the server "
+                  "that issued it can resolve", file=sys.stderr)
         print(f"blobs: {len(result['fetched'])} fetched, {len(result['present'])} already there, "
-              f"{len(result['changed'])} changed")
+              f"{len(result['changed'])} changed"
+              + (f", {len(result['pointers'])} behind a pointer" if result["pointers"] else ""))
         return 1 if result["changed"] else 0
     except (blobstore.BlobError, blob_manifest.ManifestError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -28,6 +28,33 @@ SHA-256 (`sha256/9f/9f2c…`), so the same file added twice is stored once, an
 object can never change under a reference to it, and every download is
 checked against the hash that asked for it.
 
+## Pointers: naming a file without its hash
+
+On a BLPL server an entry names its file by a **pointer** instead:
+
+```json
+"3dmodels/Fanstel.3dshapes/BM20BC.step": {"pointer": "bp_k3J9…", "size": 1843211}
+```
+
+A hash is a name anyone can use: a member who learned another project's hash
+could write it into their own `blobs.json` and be handed the file. A pointer is
+issued by the server for one project (or for the shared library), and only the
+server can turn it back into the hash, from a table in its database that also
+records who registered the file and when. A pointer copied into another
+project resolves to nothing.
+
+- A pointer is permanent. It always stands for the same bytes and is never
+  re-pointed, so an old commit's `blobs.json` still means the file it meant.
+  A changed file gets a new pointer.
+- The server takes only pointers: a run there refuses an entry that names a
+  file by hash, and says so in the run log. An administrator registers a
+  project's existing hash entries once (they become pointers in `blobs.json`).
+- Outside a server (the `blpl blobs` commands with your own bucket) entries
+  are hashes, as above. `status` lists a pointer entry as `pointer` and `pull`
+  does not fetch it: there is no hash here to fetch by or compare with.
+- A project cloned from a server carries pointers that only that server can
+  resolve. The files themselves come with the server, not with the clone.
+
 ## Settings
 
 | Setting | Also read as | |

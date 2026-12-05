@@ -141,7 +141,7 @@ def _read_manifest(dir_fd: int) -> dict[str, dict]:
             raise TypeError("files is not a table")
         for path, entry in files.items():
             _parts(path)
-            blobstore.key_for(entry["sha256"])
+            blob_manifest.check_entry(entry)
     except (ValueError, KeyError, TypeError, blobstore.BlobError) as exc:
         raise blob_manifest.ManifestError(f"not a blob manifest: {exc}") from exc
     return files
@@ -219,8 +219,41 @@ def _empty(configured: bool) -> dict:
     return {"configured": configured, "fetched": [], "failed": [], "not_fetched": []}
 
 
+# What turns a pointer into a hash: (scope, pointer) -> sha256, or None for a
+# pointer it does not know in that scope. ``scope`` is "project" or "library".
+Resolve = Callable[[str, str], "str | None"]
+
+
+class _Names:
+    """How entries are turned into the hash to fetch, for one fetch.
+
+    ``pointers_only`` is a server's rule: there, an entry that names a file by
+    its hash is refused, because anyone who learns a hash could otherwise write
+    it into their own project and be handed the file.
+    """
+
+    def __init__(self, resolve: Resolve | None, pointers_only: bool) -> None:
+        self.resolve, self.pointers_only = resolve, pointers_only
+
+    def sha256(self, entry: dict, scope: str) -> str:
+        if "pointer" not in entry:
+            if self.pointers_only:
+                raise _Refused(
+                    "named by its hash; on this server a file is named by a pointer the "
+                    "server issued. An administrator can register it for this project")
+            return entry["sha256"]
+        if self.resolve is None:
+            raise _Refused("named by a pointer, which only the server that issued it can resolve")
+        found = self.resolve(scope, entry["pointer"])
+        if not found:
+            where = "the shared library" if scope == "library" else "this project"
+            raise _Refused(f"pointer {entry['pointer']} was not issued for {where}")
+        blobstore.key_for(found)
+        return found
+
+
 def _one_file(cfg: blobstore.Config | None, folder_fd: int, parts: tuple[str, ...],
-              sha256: str, cache: Path) -> str:
+              entry: dict, names: _Names, scope: str, cache: Path) -> str:
     """Fetch one entry if it is absent. Returns the list it belongs in
     (``fetched`` or ``not_fetched``), or ``""`` for a file already there."""
     try:
@@ -236,7 +269,7 @@ def _one_file(cfg: blobstore.Config | None, folder_fd: int, parts: tuple[str, ..
         if cfg is None:
             return "not_fetched"
         # Into the cache first: a folder is only made for a file that came.
-        src = blobstore.cached(cfg, sha256, cache)
+        src = blobstore.cached(cfg, names.sha256(entry, scope), cache)
         if parent is None:
             parent = _descend(folder_fd, parts[:-1], create=True)
         # A file that appeared meanwhile is a file that is there.
@@ -247,7 +280,9 @@ def _one_file(cfg: blobstore.Config | None, folder_fd: int, parts: tuple[str, ..
 
 
 def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: str,
-                  label: str, cache: Path, stop: Stop = None) -> None:
+                  label: str, cache: Path, names: _Names, stop: Stop = None) -> None:
+    scope = "library" if label else "project"
+
     def name(path: str) -> str:
         return label + (f"{rel}/{path}" if rel else path)
 
@@ -265,7 +300,7 @@ def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: s
                 report["stopped"] = True
                 break
             try:
-                state = _one_file(cfg, folder_fd, _parts(path), files[path]["sha256"], cache)
+                state = _one_file(cfg, folder_fd, _parts(path), files[path], names, scope, cache)
             except (_Refused, blobstore.BlobError, OSError) as exc:
                 report["failed"].append({"path": name(path), "error": str(exc)})
                 continue
@@ -280,7 +315,7 @@ def _fetch_folder(report: dict, cfg: blobstore.Config | None, root: Path, rel: s
 
 
 def _fetch_folder_plain(report: dict, cfg: blobstore.Config | None, root: Path, rel: str,
-                        label: str, cache: Path, stop: Stop = None) -> None:
+                        label: str, cache: Path, names: _Names, stop: Stop = None) -> None:
     """Where folders cannot be opened link-safely (Windows): the manifest's
     own checks, which resolve each path and refuse one that leaves the folder."""
     folder = root / rel if rel else root
@@ -304,14 +339,16 @@ def _fetch_folder_plain(report: dict, cfg: blobstore.Config | None, root: Path, 
             report["not_fetched"].append(name(path))
             continue
         try:
-            blobstore.materialise(cfg, files[path]["sha256"], dest, cache)
+            sha = names.sha256(files[path], "library" if label else "project")
+            blobstore.materialise(cfg, sha, dest, cache)
             report["fetched"].append(name(path))
-        except (blobstore.BlobError, OSError) as exc:
+        except (_Refused, blobstore.BlobError, OSError) as exc:
             report["failed"].append({"path": name(path), "error": str(exc)})
 
 
 def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
-                  env: Mapping[str, str] | None = None, stop: Stop = None) -> dict:
+                  env: Mapping[str, str] | None = None, stop: Stop = None,
+                  resolve: Resolve | None = None, pointers_only: bool = False) -> dict:
     """Fetch every file a ``blobs.json`` names that is not on disk, in the
     project and in the shared library. Never raises for a file it could not
     get: the report says which, and why.
@@ -325,6 +362,10 @@ def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
     fetched or written and the report carries ``stopped``: whoever cancelled
     can wait for this to return and know the folders are no longer being
     written to. A request already on its way is finished first.
+
+    ``resolve`` turns an entry's pointer into its hash; without it a pointer
+    entry fails with the reason. ``pointers_only`` refuses entries that name a
+    file by hash (see ``_Names``).
     """
     e = os.environ if env is None else env
     try:
@@ -334,6 +375,7 @@ def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
     report = _empty(cfg is not None)
     cache = cache_dir(e)
     one = _fetch_folder if _SAFE else _fetch_folder_plain
+    names = _Names(resolve, pointers_only)
     roots = [(Path(project_dir), "")]
     if modules_root and Path(modules_root).is_dir():
         roots.append((Path(modules_root), "shared library: "))
@@ -342,7 +384,7 @@ def fetch_missing(project_dir: Path, *, modules_root: Path | str | None = None,
             if report.get("stopped") or (stop is not None and stop()):
                 report["stopped"] = True
                 break
-            one(report, cfg, root, rel, label, cache, stop)
+            one(report, cfg, root, rel, label, cache, names, stop)
     remember(report)
     return report
 
