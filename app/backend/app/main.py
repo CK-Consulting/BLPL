@@ -1574,6 +1574,102 @@ def blob_store_status(user: User = Depends(require_onboarded)) -> dict:
             "reason": ""}
 
 
+@app.get("/api/projects/{project_id}/blob-pointers")
+def get_blob_pointers(project_id: str, user: User = Depends(require_onboarded),
+                      session: Session = Depends(session_scope)) -> dict:
+    """The files in blob storage this project may fetch: every pointer issued
+    to it, with who registered it and when. Never the hash."""
+    from . import blob_pointers
+
+    project = _project_or_404(session, user, project_id)
+    return {"pointers": blob_pointers.listing(session, project.id)}
+
+
+class RegisterBlobsBody(BaseModel):
+    # The folder holding the blobs.json, relative to the project; "" is its top.
+    folder: str = ""
+
+
+def _manifest_rel(folder: str) -> str:
+    raw = (folder or "").strip().replace("\\", "/").strip("/")
+    parts = [p for p in raw.split("/") if p]
+    if any(p in ("..", ".") or p.startswith(".") for p in parts):
+        raise HTTPException(status_code=400, detail="folder is a path inside the project")
+    return "/".join([*parts, "blobs.json"])
+
+
+@app.post("/api/projects/{project_id}/blob-pointers/register")
+def register_blob_pointers(project_id: str, body: RegisterBlobsBody,
+    user: User = Depends(require_admin),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key)) -> dict:
+    """Turn the hash entries of one blobs.json into pointers issued to this
+    project, and commit the file.
+
+    For files that reached the bucket outside the app (``blpl blobs add``). An
+    administrator's, because it is the one act that makes a hash someone wrote
+    in a file fetchable: a member who could do it could register any hash they
+    had learned. A hash is registered only if the bucket holds it; the rest
+    are named in the answer and left as they are.
+    """
+    from blpl.core import blob_manifest, blobstore
+
+    from . import blob_pointers
+
+    project = _project_or_404(session, user, project_id)
+    proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
+    rel = _manifest_rel(body.folder)
+    try:
+        cfg = blobstore.Config.from_env()
+    except blobstore.NotConfigured as exc:
+        raise HTTPException(status_code=409, detail=f"blob storage is not configured: {exc}")
+    if workspace_files.enabled():
+        text = workspace_files.read_file(proj, rel, rel)["content"]
+    else:
+        target = proj / rel
+        if target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(proj.resolve()):
+            raise HTTPException(status_code=404, detail=f"{rel} is not a file in this project")
+        text = target.read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)
+        files = data["files"]
+        for entry in files.values():
+            blob_manifest.check_entry(entry)
+    except (ValueError, KeyError, TypeError, AttributeError, blobstore.BlobError) as exc:
+        raise HTTPException(status_code=422, detail=f"{rel} is not a blob manifest: {exc}")
+    registered, absent = [], []
+    for path in sorted(files):
+        entry = files[path]
+        if "pointer" in entry:
+            continue
+        try:
+            there = blobstore.exists(cfg, entry["sha256"])
+        except blobstore.BlobError as exc:
+            raise HTTPException(status_code=502, detail=f"the bucket did not answer: {exc}")
+        if not there:
+            absent.append(path)
+            continue
+        pointer = blob_pointers.issue(
+            session, project_id=project.id, sha256=entry["sha256"], size=entry.get("size") or 0,
+            path=f"{rel[:-len('blobs.json')]}{path}", source="register", user_id=user.id)
+        files[path] = {"pointer": pointer, **{k: v for k, v in entry.items() if k != "sha256"}}
+        registered.append(path)
+    commit: dict = {"committed": False}
+    if registered:
+        out = json.dumps({**data, "files": {k: files[k] for k in sorted(files)}},
+                         indent=2, ensure_ascii=False) + "\n"
+        if workspace_files.enabled():
+            workspace_files.write_file(proj, rel, out)
+        else:
+            (proj / rel).write_text(out, encoding="utf-8")
+        activity.record(session, project, user, activity.EDITED,
+                        f"{rel}: {len(registered)} file(s) registered in blob storage")
+        commit = _commit_landed_write(
+            session, user, project, proj,
+            f"blobs: {len(registered)} file(s) in {rel} named by pointer", master_key)
+    return {"manifest": rel, "registered": registered, "not_in_bucket": absent, **commit}
+
+
 @app.get("/api/admin/egress")
 def get_admin_egress(user: User = Depends(require_admin),
                      session: Session = Depends(session_scope)) -> dict:

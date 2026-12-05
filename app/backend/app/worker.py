@@ -132,7 +132,8 @@ async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
     checkout = _checkout(job)
     if checkout is not None:
         cancelled, report = await sandbox_jobs.fetch_blobs_into(
-            checkout, log=stages.write, poll=beat, poll_every=_HEARTBEAT_EVERY,
+            checkout, job.project_name, log=stages.write, poll=beat,
+            poll_every=_HEARTBEAT_EVERY,
             modules_root=_shared_library(env))
         if cancelled:
             stages.write("blpl: run cancelled before it started\n")
