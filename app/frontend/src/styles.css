@@ -1183,3 +1183,6 @@ header .kicad-launch { margin-left: .4rem; }
   .dash-head .seg { order: 3; flex: 1 0 100%; }
   .dash-head .seg button { flex: 1; white-space: nowrap; }
 }
+
+/* The line above the schematic viewer: how many sheets, and the PDF. */
+.schematic-bar { padding: .35rem .6rem; border-bottom: 1px solid #2a2e35; flex: 0 0 auto; }

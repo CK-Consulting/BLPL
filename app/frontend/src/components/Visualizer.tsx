@@ -116,18 +116,27 @@ export function Visualizer({ sources, highlight }: Props) {
  *  so asking twice about U3 highlights it twice. */
 export type Highlight = { designators: string[]; nets: string[]; seq: number };
 
+/** What the server says about the schematic it sent: how many sheets, and the
+ *  PDF Stage 6 exported of them, when there is one. */
+type SchematicInfo = { root: string; pages: number; pdf: string | null };
+
 export function DesignView({
   projectId,
   board,
   reloadToken,
   highlight,
+  part,
 }: {
   projectId: string;
   board: string | null;
   reloadToken: number;
   highlight?: Highlight | null;
+  /** The schematic or the board. Each has its own tab: together in one viewer
+   *  the schematic was a tab inside a tab, and nobody found it. */
+  part: "sch" | "pcb";
 }) {
   const [sources, setSources] = useState<BlobSource[] | null>(null);
+  const [schematic, setSchematic] = useState<SchematicInfo | null>(null);
   const [archived, setArchived] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,7 +144,7 @@ export function DesignView({
     let cancelled = false;
     setError(null);
 
-    fetch(withBoard(`/api/projects/${projectId}/design`, board), {
+    fetch(withBoard(`/api/projects/${projectId}/design?part=${part}`, board), {
       credentials: "same-origin",
     })
       .then(async (r) => {
@@ -149,6 +158,7 @@ export function DesignView({
       .then((d) => {
         if (cancelled) return;
         setSources(d.sources);
+        setSchematic(d.schematic ?? null);
         setArchived(Boolean(d.archived));
       })
       .catch((e) => !cancelled && setError(String(e.message ?? e)));
@@ -162,13 +172,16 @@ export function DesignView({
     // in the deps the first render's failure was the last word — the pane stayed
     // on "has more than one board; say which with ?board=" after the board it
     // was asking about had arrived.
-  }, [projectId, board, reloadToken]);
+  }, [projectId, board, reloadToken, part]);
 
   if (error) {
     return (
       <div className="empty">
         <p>{error}</p>
-        <p className="hint">Run <code>stage6</code> to emit a board, then it will appear here.</p>
+        <p className="hint">
+          Run <code>stage6</code> to emit the {part === "sch" ? "schematic" : "board"}, then it will
+          appear here.
+        </p>
       </div>
     );
   }
@@ -183,6 +196,27 @@ export function DesignView({
         <div className="archived-banner">
           Showing an <strong>archived</strong> board from <code>.pipeline/archive/</code> — Stage 6
           has no current output. Re-run <code>stage6</code> to emit the live board.
+        </div>
+      )}
+      {part === "sch" && schematic && (
+        <div className="schematic-bar muted small">
+          {schematic.pages > 1
+            ? `${schematic.pages} sheets: an index, then a page per block. Pick a page from the list in the viewer, or double-click a box on the index.`
+            : "One sheet."}{" "}
+          {schematic.pdf ? (
+            <a
+              className="link"
+              href={withBoard(`/api/projects/${projectId}/schematic.pdf`, board)}
+              download
+              title="Save every page of this schematic as one PDF, as Stage 6 exported it"
+            >
+              Download as PDF
+            </a>
+          ) : (
+            <span title="Stage 6 writes the PDF when it compiles. A board compiled before that, or on a server without kicad-cli, has none.">
+              No PDF yet: run Stage 6 to export one.
+            </span>
+          )}
         </div>
       )}
       <Visualizer sources={sources} highlight={highlight} />

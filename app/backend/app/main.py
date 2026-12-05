@@ -5953,16 +5953,70 @@ def bom_csv(project_id: str, purpose: str = "all", board: str | None = None, boa
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
+def _schematic_record(pipeline: Path, resolved: str | None) -> dict:
+    """What Stage 6 recorded about the schematic it wrote: the root file, the
+    page files when it took more than one sheet, and how the PDF went. Empty
+    when there is no record, which is every board compiled before paging."""
+    name = f"emitter_report.{resolved}.json" if resolved else "emitter_report.json"
+    try:
+        data = json.loads((pipeline / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    rec = data.get("schematic") if isinstance(data, dict) else None
+    return rec if isinstance(rec, dict) else {}
+
+
+def _schematic_pages(pipeline: Path, root: Path, record: dict) -> list[dict]:
+    """The page files of a paged schematic, as viewer sources.
+
+    Only when the record is about this root: the report is overwritten by each
+    compile, so against an older or archived root it names another emit's
+    pages. Each is named by its path from the root, which is what the root's
+    sheet symbols call it and so what the viewer looks it up by.
+    """
+    if record.get("root") != root.name:
+        return []
+    base = pipeline.resolve()
+    out = []
+    for rel in record.get("pages") or []:
+        if not isinstance(rel, str):
+            continue
+        target = (pipeline / rel).resolve()
+        if (not target.is_relative_to(base) or target.suffix != ".kicad_sch"
+                or not target.is_file()):
+            continue
+        out.append({"filename": target.relative_to(base).as_posix(),
+                    "content": target.read_text(encoding="utf-8", errors="replace")})
+    return out
+
+
+def _schematic_pdf(pipeline: Path, root: Path | None, record: dict, resolved: str | None) -> Path | None:
+    """The PDF of the schematic on screen, or None. The name is fixed, so a PDF
+    left by an earlier compile would otherwise be offered as this one's."""
+    pdf = record.get("pdf") if isinstance(record.get("pdf"), dict) else {}
+    name = f"schematic.{resolved}.pdf" if resolved else "schematic.pdf"
+    if root is None or record.get("root") != root.name or not pdf.get("ok") or pdf.get("pdf") != name:
+        return None
+    target = pipeline / name
+    return target if target.is_file() and not target.is_symlink() else None
+
+
 @app.get("/api/projects/{project_id}/design")
-def design_sources(project_id: str, board: str | None = None,
+def design_sources(project_id: str, board: str | None = None, part: str | None = None,
     user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope)) -> dict:
+    """The emitted KiCad files for the viewer. ``part`` is ``sch`` or ``pcb``
+    for one of them, and absent for both."""
+    if part not in (None, "sch", "pcb"):
+        raise HTTPException(status_code=400, detail="part is 'sch' or 'pcb'")
     proj = _project_dir(session, user, project_id)
     pipeline = proj / ".pipeline"
     resolved = _resolve_board(proj, board)
     sources = []
     archived = False
-    for suffix in (".kicad_sch", ".kicad_pcb"):
+    schematic: dict | None = None
+    wanted = {"sch": (".kicad_sch",), "pcb": (".kicad_pcb",)}.get(part or "", (".kicad_sch", ".kicad_pcb"))
+    for suffix in wanted:
         # Emitted boards carry their board in the stem, so a multi-board project
         # would otherwise show whichever happened to be newest — a different
         # board than the one on screen, with nothing saying so.
@@ -5974,11 +6028,47 @@ def design_sources(project_id: str, board: str | None = None,
             sources.append(
                 {"filename": f.name, "content": f.read_text(encoding="utf-8", errors="replace")}
             )
+            if suffix == ".kicad_sch":
+                # A schematic too large for one sheet is a root and a file per
+                # page. The root alone is an index of boxes, so the pages go
+                # with it.
+                record = _schematic_record(pipeline, resolved)
+                pages = [] if was_archived else _schematic_pages(pipeline, f, record)
+                sources.extend(pages)
+                schematic = {
+                    "root": f.name,
+                    "pages": len(pages) + 1,
+                    "pdf": None if was_archived
+                    else getattr(_schematic_pdf(pipeline, f, record, resolved), "name", None),
+                }
     if not sources:
-        raise HTTPException(status_code=404, detail="no emitted KiCad files — run stage6 first")
+        what = {"sch": "schematic", "pcb": "board"}.get(part or "", "KiCad files")
+        raise HTTPException(status_code=404, detail=f"no emitted {what} — run stage6 first")
     # The viewer badges this: showing a rotated board without saying so would be
     # the worst outcome — you would review a revision you are not about to fab.
-    return {"sources": sources, "archived": archived}
+    return {"sources": sources, "archived": archived, "schematic": schematic}
+
+
+@app.get("/api/projects/{project_id}/schematic.pdf")
+def schematic_pdf(project_id: str, board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> Response:
+    """The schematic as a PDF, every page, as Stage 6 exported it. A download:
+    it is a file this server made, but the app renders no PDF inline."""
+    proj = _project_dir(session, user, project_id)
+    pipeline = proj / ".pipeline"
+    resolved = _resolve_board(proj, board)
+    root, was_archived = _latest_with_origin(
+        pipeline, ".kicad_sch", stem_contains=None if resolved is None else f"_{resolved}_"
+    )
+    target = None if was_archived else _schematic_pdf(
+        pipeline, root, _schematic_record(pipeline, resolved), resolved)
+    if target is None:
+        raise HTTPException(status_code=404,
+                            detail="no PDF for the current schematic — run stage6 to export one")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", proj.name) + (f"-{resolved}" if resolved else "")
+    return Response(target.read_bytes(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{stem}-schematic.pdf"'})
 
 
 # --------------------------------------------------------------------------
