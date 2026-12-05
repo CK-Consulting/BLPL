@@ -1553,6 +1553,27 @@ def require_admin(user: User = Depends(require_onboarded)) -> User:
     return user
 
 
+@app.get("/api/blob-store")
+def blob_store_status(user: User = Depends(require_onboarded)) -> dict:
+    """Whether large files have a bucket to go to, for a screen to say so.
+
+    A yes or no for any member. The host is for an administrator only (a
+    Cloudflare R2 host carries the account's id), and no key, key id or
+    bucket name is ever in the answer."""
+    from urllib.parse import urlparse
+
+    from blpl.core import blobstore
+
+    try:
+        cfg = blobstore.Config.from_env()
+    except blobstore.NotConfigured as exc:
+        return {"configured": False, "host": None,
+                "reason": str(exc) if egress.is_admin(user) else ""}
+    return {"configured": True,
+            "host": urlparse(cfg.endpoint).netloc if egress.is_admin(user) else None,
+            "reason": ""}
+
+
 @app.get("/api/admin/egress")
 def get_admin_egress(user: User = Depends(require_admin),
                      session: Session = Depends(session_scope)) -> dict:

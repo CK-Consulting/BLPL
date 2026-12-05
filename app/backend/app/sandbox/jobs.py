@@ -543,6 +543,66 @@ async def run_job_in_container(
             extra_inject=extra_inject, member=member)
 
 
+def _checkout(cfg: WorkspaceRunConfig, project_name: str, member: str | None) -> Path:
+    """The invoker's checkout, as run_spec_for mounts it."""
+    if member is None:
+        return cfg.projects_root / project_name
+    return cfg.projects_root / ".worktrees" / project_name / member
+
+
+async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
+                       mark=None, ttl=0.0) -> tuple[bool, dict[str, str]]:
+    """Fetch the files the checkout's blobs.json names and lacks, here, before
+    the run's container exists. Returns (cancelled, what to hand the run).
+
+    Here and not in the run, because of what the credentials are. The bucket's
+    key reads, overwrites and deletes every project's files and the shared
+    library's, and a run executes on content the project's members wrote:
+    design files a parser reads, a library a stage loads. Nothing a run needs
+    is worth putting that key in its environment. So this process, which
+    already holds the deployment's secrets, fetches into the invoker's
+    checkout and into the shared library, and the run is told what happened
+    (blob_fetch.REPORT_ENV) so that it neither fetches nor reports a store it
+    was never given.
+
+    The checkout is the members' to arrange and this runs outside the
+    sandbox; blob_fetch opens every folder without following links for that
+    reason. It runs in a thread, with the run's heartbeat kept up: a library
+    of models takes longer to fetch than a run may go without one.
+    """
+    from blpl.core import blob_fetch
+
+    checkout = _checkout(cfg, project_name, member)
+    if not cfg.sees_projects or not checkout.is_dir():
+        return False, {}
+    work = asyncio.create_task(asyncio.to_thread(
+        blob_fetch.fetch_missing, checkout,
+        modules_root=os.environ.get("BLPL_MODULES_ROOT") or None, env=dict(os.environ)))
+    while True:
+        done, _ = await asyncio.wait({work}, timeout=poll_every)
+        if done:
+            break
+        if mark is not None:
+            await mark(True, ttl)
+        if await poll() == CANCELLING:
+            # The thread finishes the request it is in and stops mattering:
+            # a file it puts in place is one the next run will not fetch.
+            work.add_done_callback(lambda t: t.cancelled() or t.exception())
+            return True, {}
+    try:
+        report = work.result()
+    except Exception as exc:  # noqa: BLE001 - a fetch is never why a run does not start
+        log(f"blobs: could not check for files kept in blob storage: {exc}\n")
+        return False, {}
+    for line in blob_fetch.lines(report):
+        log(line + "\n")
+    if not blob_fetch.has_news(report):
+        # Nothing was missing, so the run's own look will find the same and
+        # say nothing; an empty report would only be noise in its environment.
+        return False, {}
+    return False, {blob_fetch.REPORT_ENV: blob_fetch.to_env(report)}
+
+
 async def _run_in_container(driver, cfg, *, project_name, run_id, cmd, env, log, poll, mark,
                             poll_every, snapshot, extra_inject, member) -> int:
     import codecs
@@ -578,9 +638,25 @@ async def _run_in_container(driver, cfg, *, project_name, run_id, cmd, env, log,
     ttl = poll_every * 3
     if mark is not None:
         await mark(True, ttl)
+    blob_report: dict[str, str] = {}
+    if not first_attempt_alive:
+        # After the mark, so a write through the agent waits for this as it
+        # would for the run; and not for a run that is being followed, whose
+        # stages are already reading the tree.
+        cancelled, blob_report = await _fetch_blobs(
+            cfg, project_name, member, log=log, poll=poll, poll_every=poll_every,
+            mark=mark, ttl=ttl)
+        if cancelled:
+            log("blpl: run cancelled before it started\n")
+            if mark is not None:
+                try:
+                    await mark(False, 0)
+                except Exception:  # noqa: BLE001 - it expires on its own
+                    pass
+            return CANCELLED_EXIT
     task = asyncio.create_task(driver.run_container(
         spec, list(cmd),
-        env=run_env(env, {**operation_inject(cmd, env), **(extra_inject or {})}),
+        env=run_env(env, {**operation_inject(cmd, env), **(extra_inject or {}), **blob_report}),
         on_output=sink))
     try:
         while True:
