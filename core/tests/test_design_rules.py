@@ -66,6 +66,22 @@ def test_a_pass_needs_its_proof():
     assert design_rules.problems(review) == []
 
 
+def test_a_proof_of_blank_strings_is_no_proof():
+    review = _review()
+    _row(review, "P7").update(status="pass", proof=["", "   "])
+    assert any("P7" in p and "no proof" in p for p in design_rules.problems(review))
+    _row(review, "P7")["proof"] = ["", "board.md:12"]
+    assert design_rules.problems(review) == []
+
+
+def test_a_rule_judged_for_the_project_and_again_for_a_board_is_reported():
+    review = _review(boards=["core", "sb-ant"])
+    review["rules"].append({"id": "P5", "board": "core", "status": "gap",
+                            "finding": "No fuse.", "action": "Add F1."})
+    found = design_rules.problems(review)
+    assert len(found) == 1 and "P5" in found[0] and "whole project" in found[0] and "core" in found[0]
+
+
 def test_a_gap_needs_an_action():
     review = _review()
     _row(review, "P6").update(status="gap", action=" ")

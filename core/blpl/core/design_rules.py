@@ -115,17 +115,24 @@ def problems(review: dict[str, Any]) -> list[str]:
         if "blocking" in row and bool(row["blocking"]) != rule.blocking:
             out.append(f"{rid}: marked {'blocking' if row['blocking'] else 'not blocking'}, "
                        f"but the rule is {'blocking' if rule.blocking else 'not blocking'}.")
-        if row.get("status") == "pass" and not row.get("proof"):
+        # A proof of blank strings is a list with something in it and no proof.
+        if row.get("status") == "pass" and not any(str(x).strip() for x in row.get("proof") or []):
             out.append(f"{rid}{_on(board)}: says pass with no proof. A pass needs the place it was read.")
         if row.get("status") in ("gap",) and not (row.get("action") or "").strip():
             out.append(f"{rid}{_on(board)}: a gap with no action. Say what to change.")
     for (rid, board), n in seen.items():
         if n > 1:
             out.append(f"{rid}{_on(board)}: {n} rows. One row per rule per board.")
-    # A rule is covered when it has a project-wide row, or a row for each board.
+    # A rule is covered when it has a project-wide row, or a row for each board,
+    # and not both: a pass for the whole project beside a different verdict for
+    # one board is two answers to one question, and the counts would add them.
     multi = len(boards) > 1
     for rule in RULES:
         if (rule.id, None) in seen:
+            also = sorted(k[1] for k in seen if k[0] == rule.id and k[1] is not None)
+            if also:
+                out.append(f"{rule.id}: a row for the whole project and a row for {', '.join(also)}. "
+                           "Judge it once for the project, or once per board.")
             continue
         missing = [b for b in boards if (rule.id, b) not in seen] if multi else (
             [] if any(k[0] == rule.id for k in seen) else ["the board"])
