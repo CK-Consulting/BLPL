@@ -59,6 +59,34 @@ def test_copies_are_made_beside_the_originals_and_never_overwritten_unasked(proj
     assert (project / "kicad/b_edit.kicad_pcb").read_text().endswith(";edited")
 
 
+def test_a_paged_schematic_copy_opens_the_copied_pages_not_the_originals(project):
+    """The root names each page file. A copy that still named the originals
+    left an edit to a page's copy out of the edited schematic."""
+    from blpl.emitter import sexpr
+
+    def root(*files):
+        sheets = "".join(
+            f'(sheet (at 10 10) (size 20 10) (uuid "u{i}") (property "Sheetname" "Page {i + 2}")'
+            f' (property "Sheetfile" "{f}"))' for i, f in enumerate(files))
+        return f'(kicad_sch (version 20250114) (uuid "r") {sheets})'
+
+    kicad = project / "kicad"
+    (kicad / "b.kicad_sch").write_text(root("b-p02.kicad_sch", "b-p03.kicad_sch", "elsewhere.kicad_sch"))
+    (kicad / "b-p02.kicad_sch").write_text('(kicad_sch (version 20250114) (uuid "p2"))')
+    (kicad / "b-p03.kicad_sch").write_text('(kicad_sch (version 20250114) (uuid "p3"))')
+    run(edit_copies._make_edit_copies(_ctx(project), {}))
+
+    tree = sexpr.parse((kicad / "b_edit.kicad_sch").read_text())
+    named = [sexpr.unquote(p[2]) for s in sexpr.find_all(tree, "sheet")
+             for p in sexpr.find_all(s, "property") if sexpr.unquote(p[1]) == "Sheetfile"]
+    # A sheet whose file was not copied keeps its name: there is no copy to open.
+    assert named == ["b-p02_edit.kicad_sch", "b-p03_edit.kicad_sch", "elsewhere.kicad_sch"]
+    assert (kicad / "b-p02_edit.kicad_sch").is_file() and (kicad / "b-p03_edit.kicad_sch").is_file()
+    # The original root is untouched, and a page with no sheets is copied as it is.
+    assert "b-p02.kicad_sch" in (kicad / "b.kicad_sch").read_text()
+    assert (kicad / "b-p02_edit.kicad_sch").read_text() == (kicad / "b-p02.kicad_sch").read_text()
+
+
 def test_an_original_is_never_edited(project):
     ctx = _ctx(project)
     with pytest.raises(ToolDenied, match="make_edit_copies"):
