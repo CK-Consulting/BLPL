@@ -28,6 +28,33 @@ describe("the Release tab", () => {
     expect(readSSE.mock.calls[0][0]).toBe("/api/projects/p/release?board=base");
   });
 
+  it("lists the packages built before the newest, each under the time it was built", async () => {
+    vi.spyOn(api, "getJSON").mockImplementation(async (url: string) =>
+      url.includes("/releases")
+        ? {
+            releases: [
+              { created: "2026-11-02_152427Z", latest: true, quotable: true, options: {}, incomplete: [], bytes: 10 },
+              { created: "2026-10-01_090000Z", latest: false, quotable: false, options: { lcsc: true, odb: false },
+                incomplete: ["odb"], bytes: 2 * 1024 * 1024 },
+              { created: "2026-09-30_010101Z", latest: false, unreadable: true },
+            ],
+          }
+        : { exists: true, quotable: true, created: "2026-11-02_152427Z", options: {} },
+    );
+    render(<ReleasePanel projectId="p" board="base" reloadToken={0} />);
+
+    // The newest is the download above, not a row of its own.
+    expect(await screen.findByText("Earlier packages (2)")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "release_2026-10-01_090000Z.zip" });
+    expect(link.getAttribute("href")).toBe("/api/projects/p/release/2026-10-01_090000Z.zip?board=base");
+    expect(screen.getByText("not cleared")).toBeTruthy();
+    expect(screen.getByText(/did not export: odb/)).toBeTruthy();
+    expect(screen.getByText("2.0 MB")).toBeTruthy();
+    // A build with no manifest and no zip is said to be that, with nothing to click.
+    expect(screen.getByText("did not finish")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /2026-09-30/ })).toBeNull();
+  });
+
   it("asks for LCSC part numbers from a checkbox rather than a command line flag", async () => {
     vi.spyOn(api, "getJSON").mockResolvedValue({ exists: false });
     const readSSE = vi.spyOn(api, "readSSE").mockResolvedValue();

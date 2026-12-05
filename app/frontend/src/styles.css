@@ -1214,3 +1214,10 @@ header .kicad-launch { margin-left: .4rem; }
 .rule-help { margin: .3rem 0 .45rem 1.1rem; padding: .35rem .55rem; border-left: 2px solid #3a4250; color: #adb1b6; font-size: 12px; }
 .rule-help strong { color: #d5d9de; font-weight: 600; }
 
+
+/* Earlier release packages: folded under the newest one's download. */
+.release-earlier { margin: 0.5rem 0 0.75rem; }
+.release-earlier summary { cursor: pointer; }
+.release-earlier-table { border-collapse: collapse; margin-top: 0.4rem; }
+.release-earlier-table th,
+.release-earlier-table td { text-align: left; padding: 0.2rem 0.9rem 0.2rem 0; vertical-align: top; }
