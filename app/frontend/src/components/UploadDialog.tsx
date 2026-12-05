@@ -62,7 +62,20 @@ export function libraryProblem(name: string, projectId: string, names: LibraryNa
   return `${n} is ${what}; a project library of that name would take over its parts. Use ${own}a vendor-prefixed name such as vendor_${n}.`;
 }
 
-type Row = { id: number; file: File; kind: UploadKind | ""; mpn: string; library: string; llmIgnore: boolean };
+type Row = {
+  id: number;
+  file: File;
+  kind: UploadKind | "";
+  mpn: string;
+  library: string;
+  llmIgnore: boolean;
+  /** Keep the bytes in blob storage; git keeps a pointer. */
+  bucket: boolean;
+};
+
+/** The kinds blob storage takes: the ones whose file lands whole and alone. A
+ *  symbol or footprint is merged into a library file, and a bundle is many. */
+const takesBucket = (kind: UploadKind | "") => kind === "datasheet" || kind === "reference" || kind === "3d_model";
 
 /** Whether a kind takes an MPN. Only a datasheet is named after its part. */
 const takesMpn = (kind: UploadKind | "") => kind === "datasheet";
@@ -92,6 +105,10 @@ export type UploadResult = {
   inspection?: string;
   scan?: string;
   llm_ignore?: boolean;
+  /** "bucket": the bytes are in blob storage and blobs.json names them. */
+  stored?: string;
+  /** Why a file asked into blob storage is in git instead. */
+  store_note?: string;
 };
 
 function size(bytes: number): string {
@@ -116,6 +133,18 @@ export function UploadDialog({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [names, setNames] = useState<LibraryNames | null>(null);
+  // Whether this server has a bucket. Without one the column is not shown.
+  const [bucket, setBucket] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    getJSON<{ configured?: boolean }>("/api/blob-store")
+      .then((r) => live && setBucket(r?.configured === true))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Best effort: without the list the dialog only checks the shape of a name,
   // and the server still refuses a reserved one with the same message.
@@ -148,6 +177,7 @@ export function UploadDialog({
       // The library libraries/README.md and existing projects use.
       library: projectId,
       llmIgnore: false,
+      bucket: false,
     }));
     setRows((rs) => [...rs, ...incoming]);
     setResults(null);
@@ -174,6 +204,7 @@ export function UploadDialog({
           // Not offered for library files: a symbol merged into the project's
           // library would put that whole shared file on the list.
           llm_ignore: takesLibrary(r.kind) ? false : r.llmIgnore,
+          ...(bucket && r.bucket && takesBucket(r.kind) ? { store: "bucket" } : {}),
         })),
       ),
     );
@@ -243,6 +274,11 @@ export function UploadDialog({
                   <th>
                     LLM ignore<sup>*</sup>
                   </th>
+                  {bucket && (
+                    <th title="Keep the file's bytes in blob storage. Git keeps one line that points to it, so the repository does not carry every version of a large file.">
+                      Blob storage
+                    </th>
+                  )}
                   <th />
                 </tr>
               </thead>
@@ -316,6 +352,25 @@ export function UploadDialog({
                         />
                       )}
                     </td>
+                    {bucket && (
+                      <td>
+                        {takesBucket(r.kind) ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Keep ${r.file.name} in blob storage`}
+                            checked={r.bucket}
+                            onChange={(e) => update(i, { bucket: e.target.checked })}
+                          />
+                        ) : (
+                          <span
+                            className="muted small"
+                            title="Symbols, footprints and bundles are kept in git: they are small, and merged into library files"
+                          >
+                            —
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <button className="link" onClick={() => remove(i)} aria-label={`Remove ${r.file.name}`}>
                         remove
@@ -401,6 +456,8 @@ export function UploadDialog({
                         <span className="muted small"> (stored; this file type is not inspected)</span>
                       )}
                       {r.llm_ignore && <span className="muted small"> · LLM ignore</span>}
+                      {r.stored === "bucket" && <span className="muted small"> · in blob storage</span>}
+                      {r.store_note && <span className="warn small"> · {r.store_note}</span>}
                     </>
                   ) : (
                     <>

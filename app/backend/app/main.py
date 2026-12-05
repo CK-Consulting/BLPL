@@ -5300,6 +5300,7 @@ async def upload_files(
 
     who = user.email or f"user {user.id}"
     project_row = _project_or_404(session, user, project_id)
+    blob_cfg = _bucket_for_upload(specs)
     if any(spec["kind"] in quarantine.LIBRARY_KINDS for spec in specs):
         # A library upload merges into, or relinks, the libraries/ a running
         # stage is reading, which would build from two library states at
@@ -5341,7 +5342,8 @@ async def upload_files(
                 # out of them and inspected here, one by one, as the mounted
                 # route records each entry `accept` inspected.
                 _record_bundle_pdf_verdicts(session, project_row.id, data, user.id)
-            results.append({"name": name, **res})
+            results.append(_keep_in_bucket(
+                session, user, project_row, proj, blob_cfg, spec, {"name": name, **res}, data))
             continue
         def record_member(member: quarantine.Record) -> None:
             # Every PDF `accept` inspects during this upload — a bundle's
@@ -5387,7 +5389,7 @@ async def upload_files(
         if rec.llm_ignore:
             for p in placed:
                 llm_ignore.set_ignored(proj, p, True, by=who)
-        results.append({
+        results.append(_keep_in_bucket(session, user, project_row, proj, blob_cfg, spec, {
             "name": name,
             "state": rec.state,
             "kind": rec.kind,
@@ -5400,7 +5402,7 @@ async def upload_files(
             "inspection": (rec.inspection or {}).get("state", ""),
             "scan": (rec.scan or {}).get("state", ""),
             "llm_ignore": rec.llm_ignore,
-        })
+        }, data))
 
     landed = [r for r in results if r["state"] != "rejected"]
     if landed:
@@ -5422,6 +5424,87 @@ async def upload_files(
         else {"committed": False}
     )
     return {"results": results, **commit}
+
+
+def _bucket_for_upload(specs: list[dict]):
+    """The bucket, when any file of this upload asked to be kept in it; None
+    when none did. Refused before a file is read: an upload that asked for
+    the bucket and silently went to git would put a 90 MB model in history,
+    which is the one thing that cannot be taken back."""
+    from blpl.core import blobstore
+
+    from . import blob_upload
+
+    asked = [spec for spec in specs if spec.get("store") == "bucket"]
+    if not asked:
+        return None
+    for spec in asked:
+        if spec["kind"] not in blob_upload.STORABLE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"a {spec['kind']} is kept in git; blob storage takes "
+                       f"{', '.join(sorted(blob_upload.STORABLE))}")
+    try:
+        return blobstore.Config.from_env()
+    except blobstore.NotConfigured:
+        raise HTTPException(status_code=400,
+                            detail="blob storage is not configured on this server")
+
+
+def _project_text(proj: Path, rel: str) -> str | None:
+    """A text file of the project, or None when there is none."""
+    if workspace_files.enabled():
+        try:
+            return workspace_files.read_file(proj, rel, rel)["content"]
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+    target = proj / rel
+    if not target.exists() and not target.is_symlink():
+        return None
+    return _tree_target(proj, rel).read_text(encoding="utf-8")
+
+
+def _keep_in_bucket(session: Session, user: User, project: Project, proj: Path, cfg,
+                    spec: dict, result: dict, data: bytes) -> dict:
+    """``result``, with the file sent to blob storage when the uploader asked
+    and quarantine released it. Never a held file, and never a failure of the
+    upload: a file the bucket did not take stays in git, and the result says
+    so (``store_note``)."""
+    from blpl.core import blob_manifest, blobstore
+
+    from . import blob_pointers, blob_upload
+
+    path = result.get("path")
+    if cfg is None or spec.get("store") != "bucket" or result.get("state") != quarantine.RELEASED or not path:
+        return result
+    folder, rel = blob_upload.manifest_for(path)
+    at = (folder + "/") if folder else ""
+    try:
+        if not workspace_files.enabled() and _sha256(_tree_target(proj, path).read_bytes()) != _sha256(data):
+            # Quarantine may release something other than what came in.
+            return {**result, "store_note": "kept in git: what was released is not the file as uploaded"}
+        stored = blob_upload.put(cfg, data)
+        pointer = blob_pointers.issue(
+            session, project_id=project.id, sha256=stored["sha256"], size=stored["size"],
+            path=path, source="upload", user_id=user.id)
+        manifest, ignore = blob_upload.rewrite(
+            _project_text(proj, at + blob_manifest.NAME), _project_text(proj, at + ".gitignore"),
+            rel, {"pointer": pointer, "size": stored["size"]})
+        for name, text in ((blob_manifest.NAME, manifest), (".gitignore", ignore)):
+            if workspace_files.enabled():
+                workspace_files.write_file(proj, at + name, text)
+            else:
+                target = proj / at / name
+                if target.is_symlink():
+                    raise OSError(f"{at}{name} is a link")
+                target.write_text(text, encoding="utf-8")
+    except (blobstore.BlobError, blob_manifest.ManifestError, OSError, HTTPException) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else exc
+        logger.warning("upload %s not sent to blob storage: %s", path, detail)
+        return {**result, "store_note": f"kept in git: it could not be sent to blob storage ({detail})"}
+    return {**result, "stored": "bucket", "manifest": at + blob_manifest.NAME}
 
 
 def _record_bundle_pdf_verdicts(session: Session, project_id: int, data: bytes,

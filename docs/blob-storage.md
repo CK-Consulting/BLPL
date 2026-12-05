@@ -55,6 +55,20 @@ project resolves to nothing.
 - A project cloned from a server carries pointers that only that server can
   resolve. The files themselves come with the server, not with the clone.
 
+## Uploading into the bucket from the app
+
+Where the server has a bucket, the upload dialog shows a **Blob storage**
+column. Tick it for a datasheet, a reference document or a 3D model and the
+file is sent to the bucket once quarantine has released it; a held file never
+is. The project is issued a pointer for it, the `blobs.json` of the folder it
+landed in (`libraries/`, `datasheets/`, `references/`) names it, and the file
+itself stays in the uploader's checkout and out of git. Symbols, footprints
+and vendor bundles are always kept in git.
+
+If the bucket does not take the file, it is kept in git as any other upload
+and the result says so. Asking for the bucket on a server without one fails
+the upload before anything is written.
+
 ## Settings
 
 | Setting | Also read as | |
