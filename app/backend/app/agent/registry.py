@@ -2285,6 +2285,10 @@ def parts_tools() -> list[ToolSpec]:
                 "enclosure-design: the mechanical rules — connector positions, metal near the "
                 "antenna, moulded parts, undercuts, snap fits — and where each enclosure "
                 "decision is recorded for the board. "
+                "rules-review: check a design against every design and review rule, one row "
+                "per rule with where it was read, and write the result to "
+                "design-notes/rules-review.json, which the Reports tab shows (use when asked "
+                "to review a design against the rules, or whether it is ready to order). "
                 "hardware-design is already in your instructions."
             ),
             input_schema={
