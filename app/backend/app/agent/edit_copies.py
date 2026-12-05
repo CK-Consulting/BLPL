@@ -101,6 +101,31 @@ def _edit_file(ctx: ToolContext, name: str, suffixes: tuple[str, ...]) -> Path:
 # ---------------------------------------------------------------- make copies
 
 
+def _point_sheets_at_copies(text: str, renamed: dict[str, str]) -> str | None:
+    """A schematic's text with each sheet that names a copied file naming the
+    copy instead, or None when it names none.
+
+    A schematic too large for one page is a root and a file per page, and the
+    root names each page file in a sheet's ``Sheetfile``. Copied as it stands,
+    the root's copy still opened the original pages: an edit to a page's copy
+    was absent from the edited schematic, and ERC on it checked the originals
+    (Codex, PR #137). Parsed and rewritten, as every KiCad file here is.
+    """
+    try:
+        tree = sexpr.parse(text)
+    except (sexpr.ParseError, RecursionError):
+        return None
+    changed = False
+    for sheet in sexpr.find_all(tree, "sheet"):
+        for prop in sexpr.find_all(sheet, "property"):
+            if len(prop) > 2 and sexpr.unquote(str(prop[1])) == "Sheetfile":
+                new = renamed.get(sexpr.unquote(str(prop[2])))
+                if new:
+                    prop[2] = sexpr.quote(new)
+                    changed = True
+    return sexpr.dump_top(tree) if changed else None
+
+
 async def _make_edit_copies(ctx: ToolContext, args: dict) -> str:
     overwrite = bool(args.get("overwrite"))
     # Every source and destination is checked before anything is copied: a
@@ -122,12 +147,18 @@ async def _make_edit_copies(ctx: ToolContext, args: dict) -> str:
             raise ToolDenied(f"{dst.parent.name}/{dst.name} is a symbolic link; it is not written through")
         ctx.sandbox.check_write(dst)
         plan.append((src, dst))
+    # Page files sit beside the root and are named by file name alone.
+    renamed = {src.name: dst.name for src, dst in plan if src.suffix == ".kicad_sch"}
     made, kept = [], []
     for src, dst in plan:
         if dst.exists() and not overwrite:
             kept.append(_rel(ctx, dst))
             continue
         shutil.copyfile(src, dst)
+        if dst.suffix == ".kicad_sch":
+            repointed = _point_sheets_at_copies(dst.read_text(encoding="utf-8"), renamed)
+            if repointed is not None:
+                dst.write_text(repointed, encoding="utf-8")
         made.append(_rel(ctx, dst))
     if not made and not kept:
         raise ToolDenied("kicad/ holds no .kicad_pcb, .kicad_sch or .kicad_pro to copy")
