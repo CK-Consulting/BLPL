@@ -8230,6 +8230,82 @@ def download_release(project_id: str, board: str | None = None,
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}Z")
 
 
+def _release_archive(root: Path, stamp: str) -> Path | None:
+    """The zip of the build stamped ``stamp``, or None when it is not there.
+    Named ``<project>[-<board>]-<stamp>.zip`` by the build; found by its
+    stamp so a project renamed since still finds its packages."""
+    if not _STAMP.fullmatch(stamp) or not root.is_dir():
+        return None
+    for f in sorted(root.iterdir()):
+        if f.name.endswith(f"-{stamp}.zip") and f.is_file() and not f.is_symlink():
+            return f
+    return None
+
+
+@app.get("/api/projects/{project_id}/releases")
+def list_releases(project_id: str, board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> dict:
+    """Every package built for this board that is still on disk, newest first.
+
+    A build writes ``release/<stamp>/`` and a zip beside it, and never removes
+    an earlier one; only ``latest`` had a route, so the package that went to
+    the fabricator last month could be had from the server's disk and from
+    nowhere in the app. Each row says what its manifest says: whether the gate
+    cleared it, what it was built with, what did not export.
+    """
+    from blpl.core.release import release_dir
+
+    proj = _project_dir(session, user, project_id)
+    root = release_dir(proj, _resolve_board(proj, board))
+    latest = ""
+    try:
+        latest = str(json.loads((root / "latest.json").read_text(encoding="utf-8")).get("created", ""))
+    except (OSError, ValueError, AttributeError):
+        pass
+    out: list[dict] = []
+    for d in sorted(root.iterdir(), reverse=True) if root.is_dir() else []:
+        if not (_STAMP.fullmatch(d.name) and d.is_dir() and not d.is_symlink()):
+            continue
+        row: dict = {"created": d.name, "latest": d.name == latest}
+        try:
+            m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+            row.update(quotable=bool(m.get("quotable")),
+                       incomplete=list(m.get("incomplete") or []),
+                       # Which exports ran and whether each worked, without the
+                       # detail: "asked for" and "in the zip" are different claims.
+                       steps=[{"step": x.get("step"), "ok": bool(x.get("ok"))}
+                              for x in m.get("steps") or [] if isinstance(x, dict)])
+            # Absent from a package built before options were recorded, and
+            # left absent: unknown is not the same as switched off.
+            if isinstance(m.get("options"), dict):
+                row["options"] = m["options"]
+        except (OSError, ValueError, AttributeError):
+            # A build that died before its manifest: listed, and said to be so.
+            row["unreadable"] = True
+        archive = _release_archive(root, d.name)
+        if archive is not None:
+            row["bytes"] = archive.stat().st_size
+        out.append(row)
+    return {"releases": out}
+
+
+@app.get("/api/projects/{project_id}/release/{stamp}.zip")
+def download_release_of(project_id: str, stamp: str, board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> Response:
+    """One earlier package, by the stamp ``/releases`` lists it under."""
+    from blpl.core.release import release_dir
+
+    proj = _project_dir(session, user, project_id)
+    archive = _release_archive(release_dir(proj, _resolve_board(proj, board)), stamp)
+    if archive is None:
+        raise HTTPException(status_code=404, detail=f"no package {stamp} for this board")
+    return FileResponse(
+        archive, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="release_{stamp}.zip"'})
+
+
 def release_filename(archive: Path) -> str:
     """``release_<when it was built>.zip``, so a downloaded package says which
     build it is. Every download used to be "<project>-release.zip", and two of

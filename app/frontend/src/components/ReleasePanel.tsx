@@ -70,6 +70,85 @@ function human(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** One package still on the server, as `/releases` lists it. */
+type Earlier = {
+  created: string;
+  latest: boolean;
+  quotable?: boolean;
+  options?: Manifest["options"];
+  incomplete?: string[];
+  /** Each export of the build and whether it worked, so "requested" is not
+   *  read as "inside the zip". */
+  steps?: { step: string; ok: boolean }[];
+  bytes?: number;
+  /** The build left no manifest: it did not finish. */
+  unreadable?: boolean;
+};
+
+/**
+ * The packages built before the newest one. A build never removes the one
+ * before it, and the package a fabricator was sent last month is the one a
+ * question about that order is about, so each stays downloadable under the
+ * time it was built. Folded away: most visits want the newest.
+ */
+function EarlierPackages({
+  rows,
+  projectId,
+  board,
+}: {
+  rows: Earlier[];
+  projectId: string;
+  board: string | null;
+}) {
+  const older = rows.filter((r) => !r.latest);
+  if (older.length === 0) return null;
+  return (
+    <details className="release-earlier">
+      <summary>Earlier packages ({older.length})</summary>
+      <table className="release-earlier-table">
+        <thead>
+          <tr>
+            <th>Built</th>
+            <th>Gate</th>
+            <th>Built with</th>
+            <th>Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {older.map((r) => (
+            <tr key={r.created}>
+              <td className="mono">
+                {r.bytes !== undefined ? (
+                  <a
+                    className="link"
+                    href={withBoard(`/api/projects/${projectId}/release/${r.created}.zip`, board)}
+                  >
+                    release_{r.created}.zip
+                  </a>
+                ) : (
+                  <span title="The folder of this build is on the server; its zip is not.">{r.created}</span>
+                )}
+              </td>
+              <td>
+                {r.unreadable
+                  ? "did not finish"
+                  : r.quotable
+                    ? "cleared for quoting"
+                    : "not cleared"}
+                {r.incomplete && r.incomplete.length > 0 && (
+                  <span className="muted small"> · did not export: {r.incomplete.join(", ")}</span>
+                )}
+              </td>
+              <td className="muted small">{r.unreadable ? "" : builtWith({ exists: true, options: r.options, steps: r.steps?.map((s) => ({ ...s, detail: "", outputs: [] })) })}</td>
+              <td className="muted small">{r.bytes !== undefined ? human(r.bytes) : "no zip"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}
+
 export function ReleasePanel({
   projectId,
   board,
@@ -80,6 +159,7 @@ export function ReleasePanel({
   reloadToken: number;
 }) {
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  const [earlier, setEarlier] = useState<Earlier[]>([]);
   const [lines, setLines] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const [lcsc, setLcsc] = useState(false);
@@ -94,6 +174,9 @@ export function ReleasePanel({
     getJSON<Manifest>(withBoard(`/api/projects/${projectId}/release`, board))
       .then(setManifest)
       .catch(() => setManifest({ exists: false }));
+    getJSON<{ releases?: Earlier[] }>(withBoard(`/api/projects/${projectId}/releases`, board))
+      .then((d) => setEarlier(Array.isArray(d?.releases) ? d.releases : []))
+      .catch(() => setEarlier([]));
   }, [projectId, board]);
 
   useEffect(load, [load, reloadToken]);
@@ -182,6 +265,8 @@ export function ReleasePanel({
           <div className="muted small">{builtWith(manifest)}</div>
         </div>
       )}
+
+      <EarlierPackages rows={earlier} projectId={projectId} board={board} />
 
       {manifest?.exists && (
         <div className={`fab-banner ${manifest.quotable ? "ok" : "danger"}`}>
