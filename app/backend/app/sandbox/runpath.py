@@ -84,6 +84,15 @@ def requires_scan(source: Mapping[str, str]) -> bool:
     return scan_policy(source).get("BLPL_QUARANTINE_REQUIRE_SCAN") == "1"
 
 
+def without_blob_store(source: Mapping[str, str]) -> dict[str, str]:
+    """``source`` with no bucket setting in it: for a run the worker executes
+    itself, whose environment is otherwise the backend's whole. The key reads,
+    overwrites and deletes every project's files, and a run executes on what
+    a project's members wrote. The worker fetches first and tells the run
+    what happened; run_env needs no such step, its allowlist names none."""
+    return {k: v for k, v in source.items() if not k.startswith(("R2_", "BLPL_BLOB_"))}
+
+
 def run_env(
     source: Mapping[str, str], inject: Mapping[str, str] | None = None
 ) -> dict[str, str]:
