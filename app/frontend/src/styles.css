@@ -1209,3 +1209,8 @@ header .kicad-launch { margin-left: .4rem; }
 .help-toggle { width: 1.25rem; height: 1.25rem; padding: 0; border-radius: 50%; border: 1px solid #4a5058; background: transparent; color: #adb1b6; font-size: 12px; line-height: 1; cursor: pointer; vertical-align: middle; }
 .help-toggle:hover, .help-toggle[aria-expanded="true"] { color: #fff; border-color: #8b949e; }
 .help-text { color: #adb1b6; font-size: 13px; line-height: 1.45; margin: 0 0 .5rem; max-width: 46rem; }
+
+/* What a violation type means, inside its opened group. */
+.rule-help { margin: .3rem 0 .45rem 1.1rem; padding: .35rem .55rem; border-left: 2px solid #3a4250; color: #adb1b6; font-size: 12px; }
+.rule-help strong { color: #d5d9de; font-weight: 600; }
+

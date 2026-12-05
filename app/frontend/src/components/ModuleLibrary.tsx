@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HelpHeading } from "./Help";
 import { getJSON } from "../api";
 
 /**
@@ -45,9 +46,19 @@ export function ModuleLibrary({
   if (error) return <div className="pad error">{error}</div>;
   if (modules === null) return <div className="pad muted">Loading modules…</div>;
 
+  const heading = (
+    <HelpHeading title="Modules" doc="modules">
+      A module is a block lifted off a finished board, with its parts, libraries and the nets that
+      cross its edge (its ports). A design names a module instead of redrawing the circuit.
+      <strong> project</strong> modules live in this project; <strong>shared</strong> ones are read
+      from the server's shared folder and can be used by any project.
+    </HelpHeading>
+  );
+
   if (modules.length === 0)
     return (
       <div className="pad muted">
+        {heading}
         <p>No modules yet.</p>
         <p>
           A module is a proven block lifted off a finished board — a charger section, an RF
@@ -63,6 +74,7 @@ export function ModuleLibrary({
 
   return (
     <div className="modules">
+      {heading}
       {modules.map((m) => (
         <section key={m.name} className="module-card">
           <header>
