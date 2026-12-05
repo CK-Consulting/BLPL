@@ -20,6 +20,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     UniqueConstraint,
+    false as sa_false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -495,9 +496,12 @@ class ProjectMember(Base):
     — the case that gets forgotten exactly once and then silently allows or
     denies the wrong person.
 
-    ``role`` distinguishes what only an owner may do: share, unshare, delete.
-    Everything else a member can do, which matches "an allowlist of who has
-    permission" rather than a permissions matrix nobody asked for.
+    ``role`` distinguishes what only an owner may do: share, unshare, and say
+    what each member may do. A member's row alone is the right to *read*; the
+    four ``can_`` columns are what its owner granted beyond that, and they are
+    separate columns rather than a level because they do not nest: someone
+    trusted with a project's settings is not thereby trusted to delete it.
+    The owner's row has all four, so no check needs a special case for them.
     """
 
     __tablename__ = "project_member"
@@ -510,6 +514,15 @@ class ProjectMember(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(16), default="member")  # owner | member
+    #: Change the project's content: files, commits and pushes, runs, chat.
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    #: Send the project to the archive.
+    can_archive: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    #: Delete the project.
+    can_delete: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    #: Change the project's own settings: its remote, push and idle policy, and
+    #: what it shares with the component library.
+    can_settings: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     #: This member's commit identity for this project, overriding their account
     #: default. On the membership because it is exactly that: one person in one
@@ -591,6 +604,13 @@ class ProjectInvitation(Base):
     # twice.
     key_nonce: Mapped[bytes | None] = mapped_column(LargeBinary(12), nullable=True)
     key_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # What the invitee will be able to do beyond reading, decided when the
+    # offer is made so that accepting it cannot be how someone gains more than
+    # was offered. Copied onto the membership on acceptance.
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    can_archive: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    can_delete: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    can_settings: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
     project: Mapped[Project] = relationship()
     invitee: Mapped[User] = relationship(foreign_keys=[invitee_id])

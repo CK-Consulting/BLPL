@@ -659,6 +659,9 @@ body.resizing-y * { pointer-events: none; }
 
 /* --- project sharing --- */
 .member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; }
+.privileges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: 12px; }
+.privilege { display: inline-flex; align-items: center; gap: .25rem; color: #c2c8d0; cursor: pointer; }
+.privilege input:disabled { cursor: default; }
 .member-list li { display: flex; align-items: center; gap: .5rem; padding: .35rem .5rem; background: #0f1115; border: 1px solid #6b6f75; border-radius: 6px; font-size: 13px; }
 
 /* --- invitations --- */

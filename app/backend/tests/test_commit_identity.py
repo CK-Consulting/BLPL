@@ -132,7 +132,7 @@ def test_a_member_commits_as_themselves_and_not_as_the_owner(project, second_use
     from app import worktrees
 
     owner, _ = project
-    owner.post("/api/projects/p/members", json={"email": "other@example.com"})
+    owner.post("/api/projects/p/members", json={"email": "other@example.com", "privileges": ["write"]})
     inv = second_user.get("/api/invitations").json()[0]["id"]
     assert second_user.post(f"/api/invitations/{inv}/accept").status_code == 200
     second_user.put("/api/projects/p/files/theirs.md", json={"content": "mine\n"})

@@ -32,6 +32,7 @@ UPLOADED = "uploaded"
 DELETED = "deleted"
 MOVED = "moved"
 SEALED = "sealed"
+SETTINGS = "settings"
 
 # What each kind reads as in a feed. Kept here rather than in the frontend so a
 # new kind cannot appear in the UI as a raw enum nobody recognises.
@@ -46,6 +47,7 @@ PHRASING = {
     DELETED: "deleted",
     MOVED: "moved",
     SEALED: "sealed",
+    SETTINGS: "changed a setting of",
 }
 
 

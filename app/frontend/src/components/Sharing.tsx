@@ -1,17 +1,81 @@
 import { useEffect, useState } from "react";
-import { ProjectMembers, del, getJSON, postJSON } from "../api";
+import {
+  PROJECT_PRIVILEGES,
+  ProjectMembers,
+  ProjectPrivilege,
+  del,
+  getJSON,
+  postJSON,
+  putJSON,
+} from "../api";
 
 /**
- * Who else can open this project.
+ * Who else can open this project, and what each of them may do in it.
  *
  * Shown to every member, not only the owner — you are entitled to know who can
  * read what you are working on. Only the owner gets the controls, which matches
  * what the server enforces rather than hiding a button that would 403 anyway.
+ *
+ * Being on a project is being able to read it. Everything else is a separate
+ * tick, off until the creator turns it on, so nobody is handed more than was
+ * meant by a default.
  */
+
+const PRIVILEGE_LABELS: Record<ProjectPrivilege, { label: string; title: string }> = {
+  write: {
+    label: "Write",
+    title: "Change files, commit and push, start runs, and use the chat assistant",
+  },
+  archive: { label: "Archive", title: "Send the project to the archive" },
+  delete: { label: "Delete", title: "Delete the project" },
+  settings: {
+    label: "Settings",
+    title: "Change the project's remote, push policy, idle limit and library sharing",
+  },
+};
+
+/** The four ticks. Read-only when there is no onChange: a collaborator sees
+ *  what everyone has, and only the creator can change it. */
+function Privileges({
+  who,
+  value,
+  onChange,
+  busy = false,
+}: {
+  who: string;
+  value: ProjectPrivilege[];
+  onChange?: (next: ProjectPrivilege[]) => void;
+  busy?: boolean;
+}) {
+  return (
+    <span className="privileges" role="group" aria-label={`What ${who} may do`}>
+      <span className="chip" title="Everyone on a project can read it">Read</span>
+      {PROJECT_PRIVILEGES.map((p) => (
+        <label key={p} className="privilege" title={PRIVILEGE_LABELS[p].title}>
+          <input
+            type="checkbox"
+            checked={value.includes(p)}
+            disabled={!onChange || busy}
+            aria-label={`${PRIVILEGE_LABELS[p].label} for ${who}`}
+            onChange={(e) =>
+              onChange?.(
+                PROJECT_PRIVILEGES.filter((q) => (q === p ? e.target.checked : value.includes(q))),
+              )
+            }
+          />
+          {PRIVILEGE_LABELS[p].label}
+        </label>
+      ))}
+    </span>
+  );
+}
 
 export function Sharing({ projectId }: { projectId: string }) {
   const [data, setData] = useState<ProjectMembers | null>(null);
   const [email, setEmail] = useState("");
+  // What the next invitation will grant. Starts empty: read-only is the
+  // baseline, and anything more is something the creator chose.
+  const [granting, setGranting] = useState<ProjectPrivilege[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The address the server said has no account, and the re-typed confirmation.
@@ -35,8 +99,9 @@ export function Sharing({ projectId }: { projectId: string }) {
     setError(null);
     setBusy(true);
     try {
-      await postJSON(`/api/projects/${projectId}/members`, { email });
+      await postJSON(`/api/projects/${projectId}/members`, { email, privileges: granting });
       setEmail("");
+      setGranting([]);
       await refresh();
     } catch (err) {
       const message = (err as Error).message;
@@ -61,9 +126,11 @@ export function Sharing({ projectId }: { projectId: string }) {
       await postJSON(`/api/projects/${projectId}/members`, {
         email: confirmEmail,
         confirmed_new_account: true,
+        privileges: granting,
       });
       setNeedsAccount(null);
       setEmail("");
+      setGranting([]);
       await refresh();
     } catch (err) {
       setError((err as Error).message);
@@ -80,6 +147,24 @@ export function Sharing({ projectId }: { projectId: string }) {
     } catch (err) {
       setError((err as Error).message);
     }
+  };
+
+  // Whose ticks are being saved. Each save sends the whole set, worked out
+  // from what is on screen, so a second tick made before the first has come
+  // back would be worked out from stale ticks and undo it. Their row waits.
+  const [saving, setSaving] = useState<number | null>(null);
+
+  const regrant = async (userId: number, privileges: ProjectPrivilege[]) => {
+    setError(null);
+    setSaving(userId);
+    try {
+      await putJSON(`/api/projects/${projectId}/members/${userId}`, { privileges });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    // Either way: on a refusal the ticks must go back to what the server holds.
+    await refresh();
+    setSaving(null);
   };
 
   const remove = async (userId: number) => {
@@ -147,17 +232,29 @@ export function Sharing({ projectId }: { projectId: string }) {
       <h3>Who can open this</h3>
       <p className="muted">
         {data.owned_by_me
-          ? "You own this project. Anyone you add can read and change it."
-          : "This project was shared with you. Only its owner can change who has access."}
+          ? "You created this project. Anyone you add can read it; tick what else each collaborator may do."
+          : "This project was shared with you. Only its creator can change who has access and what they may do."}
       </p>
 
       <ul className="member-list">
         {data.members.map((m) => (
           <li key={m.id}>
             <span className="mono">{m.email || `user ${m.id}`}</span>
-            {m.role === "owner" && <span className="badge ok">owner</span>}
+            {m.role === "owner" ? (
+              <span className="badge ok" title="Has every privilege, always">creator</span>
+            ) : (
+              <span className="chip">collaborator</span>
+            )}
             {m.is_you && <span className="chip">you</span>}
             <span className="spacer" />
+            {m.role !== "owner" && (
+              <Privileges
+                who={m.email || `user ${m.id}`}
+                value={m.privileges}
+                onChange={data.owned_by_me ? (next) => regrant(m.id, next) : undefined}
+                busy={saving !== null}
+              />
+            )}
             {/* The owner's row has no remove control: a project with no owner
                 has nobody who can share it, delete it, or grant access, so the
                 server refuses it and offering the button would only mislead. */}
@@ -183,6 +280,7 @@ export function Sharing({ projectId }: { projectId: string }) {
                 <span className="mono">{inv.email}</span>
                 <span className="chip">pending</span>
                 <span className="spacer" />
+                <Privileges who={inv.email} value={inv.privileges} />
                 {data.owned_by_me && (
                   <button className="link" title="Cancel the invitation; the link stops working" onClick={() => revoke(inv.id)}>
                     Withdraw
@@ -208,6 +306,12 @@ export function Sharing({ projectId }: { projectId: string }) {
             {busy ? "…" : "Share"}
           </button>
         </form>
+      )}
+      {data.owned_by_me && (
+        <div className="row">
+          <span className="muted">They will be able to:</span>
+          <Privileges who="the person you invite" value={granting} onChange={setGranting} />
+        </div>
       )}
       {data.owned_by_me && (
         <div className="gate-hint">

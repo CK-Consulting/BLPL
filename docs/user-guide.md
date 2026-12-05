@@ -383,6 +383,19 @@ Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed wit
 
 **Share** (header) lists who can open the project. The owner can invite by sign-in email; someone without an account gets a one-time link valid for 24 hours, sent only after you type the address twice. Pending invitations can be withdrawn and members removed. Invitations to you appear on the dashboard and in a banner, with **Accept** and **Decline**.
 
+Being on a project means being able to **read** it, and nothing more unless its creator says so. Next to the email box, and on each collaborator's row afterwards, are four ticks:
+
+| Privilege | What it allows |
+|---|---|
+| **Write** | Change files, commit and push, start runs, and use the chat assistant (its conversations are kept in the project, and it edits files). |
+| **Settings** | Change the project's remote, push policy, idle limit and what it shares with the component library. |
+| **Archive** | Send the project to the archive. Recorded now; there is no archive action in the app yet. |
+| **Delete** | Delete the project. Recorded now; there is no delete action in the app yet. |
+
+They are separate, not levels: Settings without Write is someone who may manage the project and not touch its content. The creator always has all four, and only the creator can invite, remove, or change a collaborator's ticks. A read-only collaborator can still open the project, pull, and set their own commit identity, credential and model routing for it. The project picker marks a project you cannot write to as **read-only**.
+
+Every change to who is on a project, what they may do, and those four settings is written to the activity feed with who made it. They live in the database, so no commit shows them.
+
 ---
 
 ## Writing design markdown that the pipeline reads

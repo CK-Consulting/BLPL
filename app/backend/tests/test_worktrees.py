@@ -26,7 +26,7 @@ from app import worktrees  # noqa: E402
 
 
 def _share(owner, invitee, project="mine"):
-    owner.post(f"/api/projects/{project}/members", json={"email": "other@example.com"})
+    owner.post(f"/api/projects/{project}/members", json={"email": "other@example.com", "privileges": ["write"]})
     inv = invitee.get("/api/invitations").json()[0]["id"]
     invitee.post(f"/api/invitations/{inv}/accept")
 

@@ -394,6 +394,8 @@ export type Project = {
   /** You own it, as opposed to it having been shared with you. Only the owner
    *  can change who has access. */
   owned: boolean;
+  /** What you may do here beyond reading. Empty is read-only. */
+  privileges: ProjectPrivilege[];
   /** How many people besides the owner can open it. */
   shared_with: number;
 };
@@ -436,14 +438,26 @@ export type Dashboard = {
   invitations: Invitation[];
 };
 
+/** What a project's creator can grant a collaborator beyond reading it. The
+ *  names are the server's; a membership with none of them is read-only. */
+export const PROJECT_PRIVILEGES = ["write", "archive", "delete", "settings"] as const;
+export type ProjectPrivilege = (typeof PROJECT_PRIVILEGES)[number];
+
 export type ProjectMember = {
   id: number;
   email: string;
   role: string;
   is_you: boolean;
+  privileges: ProjectPrivilege[];
 };
 
-export type PendingInvite = { id: number; email: string; expires_at: string };
+export type PendingInvite = {
+  id: number;
+  email: string;
+  expires_at: string;
+  /** What they will be able to do once they accept. */
+  privileges: ProjectPrivilege[];
+};
 
 export type ProjectMembers = {
   owned_by_me: boolean;

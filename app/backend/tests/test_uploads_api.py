@@ -134,7 +134,7 @@ def test_a_members_upload_lands_and_is_committed_in_their_own_worktree(unlocked,
     from app import worktrees
 
     unlocked.post("/api/projects/init", json=init_body("mine"))
-    unlocked.post("/api/projects/mine/members", json={"email": "other@example.com"})
+    unlocked.post("/api/projects/mine/members", json={"email": "other@example.com", "privileges": ["write"]})
     inv = second_user.get("/api/invitations").json()[0]["id"]
     second_user.post(f"/api/invitations/{inv}/accept")
 
