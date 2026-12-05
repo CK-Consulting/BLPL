@@ -85,6 +85,18 @@ def _checkout(job: runqueue.Claimed) -> Path | None:
     return root / name if member is None else root / ".worktrees" / name / member
 
 
+def _shared_library(env: dict[str, str]) -> Path:
+    """The shared library the stage will load from: its BLPL_MODULES_ROOT,
+    and without one the folder in the home directory, which the stage, being
+    this container's own process, shares with the worker. The stage has no
+    key to fetch that library's files with, so they are fetched here
+    (Codex, PR #140)."""
+    from blpl.core.symbol_resolution import shared_modules_root
+
+    named = env.get("BLPL_MODULES_ROOT")
+    return Path(named) if named else shared_modules_root()
+
+
 def _member(job: runqueue.Claimed) -> str | None:
     """Whose checkout this run works in: None for the project's owner (or
     a run nobody started), ``u<id>`` for a member's worktree."""
@@ -120,7 +132,8 @@ async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
     checkout = _checkout(job)
     if checkout is not None:
         cancelled, report = await sandbox_jobs.fetch_blobs_into(
-            checkout, log=stages.write, poll=beat, poll_every=_HEARTBEAT_EVERY)
+            checkout, log=stages.write, poll=beat, poll_every=_HEARTBEAT_EVERY,
+            modules_root=_shared_library(env))
         if cancelled:
             stages.write("blpl: run cancelled before it started\n")
             return sandbox_jobs.CANCELLED_EXIT

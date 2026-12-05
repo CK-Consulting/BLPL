@@ -576,10 +576,13 @@ async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
                                   poll_every=poll_every, mark=mark, ttl=ttl)
 
 
-async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every,
-                           mark=None, ttl=0.0) -> tuple[bool, dict[str, str]]:
+async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every, mark=None, ttl=0.0,
+                           modules_root: Path | str | None = None) -> tuple[bool, dict[str, str]]:
     """_fetch_blobs for a checkout already chosen: the worker's own, for a run
-    it executes itself rather than in a workspace (worker._follow)."""
+    it executes itself rather than in a workspace (worker._follow).
+
+    ``modules_root`` is the shared library the run will load from, when that
+    is not this process's BLPL_MODULES_ROOT."""
     import threading
 
     from blpl.core import blob_fetch
@@ -589,8 +592,8 @@ async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every,
     stop = threading.Event()
     work = asyncio.create_task(asyncio.to_thread(
         blob_fetch.fetch_missing, checkout,
-        modules_root=os.environ.get("BLPL_MODULES_ROOT") or None, env=dict(os.environ),
-        stop=stop.is_set))
+        modules_root=modules_root or os.environ.get("BLPL_MODULES_ROOT") or None,
+        env=dict(os.environ), stop=stop.is_set))
     while True:
         done, _ = await asyncio.wait({work}, timeout=poll_every)
         if done:
