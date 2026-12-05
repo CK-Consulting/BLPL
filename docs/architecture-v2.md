@@ -517,12 +517,14 @@ that credential:
   and refused (403) with B's. No credential, or a wrong one, gets 407. A
   failing decision is a 403, and a failing authentication is a 407.
 
-**Administrators and the server-wide list.** An administrator is a signed-in
-account whose email, as Clerk's signed session token carries it, is in
-`BLPL_ADMIN_EMAILS` (deployment configuration, passed by compose). The UI
-cannot make anyone an administrator. Settings → Admin → Network access shows
-the shipped defaults read-only, and lists, adds and removes server-wide hosts
-(`/api/admin/egress`, 404 for anyone else). An entry is a hostname or a domain
+**Administrators and the server-wide list.** An administrator is the super
+admin (`BLPL_SUPER_ADMIN`), an account the super admin granted the role, or a
+signed-in account whose email, as Clerk's signed session token carries it, is
+in `BLPL_ADMIN_EMAILS` (see the user guide, Administrators). The admin
+interface at `/admin`, entered with a passkey, has a Network access page that
+shows the shipped defaults read-only, and lists, adds and removes server-wide
+hosts (`/api/admin/egress`, 404 for anyone else; changing needs the `network`
+privilege). An entry is a hostname or a domain
 with one leading dot. IP addresses, wildcards, single labels and
 `.local`/`.internal`-style names are refused. Each change is recorded with who
 and when (`egress_host`, and the append-only `egress_host_event`).

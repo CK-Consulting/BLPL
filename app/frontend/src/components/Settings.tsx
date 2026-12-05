@@ -10,7 +10,6 @@ import {
 } from "../api";
 import { PasskeyInfo, enrolPasskey, passkeysAvailable } from "../passkey";
 import { CommitIdentitySettings } from "./GitSetup";
-import { NetworkAccess } from "./NetworkAccess";
 import { HelpHeading } from "./Help";
 
 /**
@@ -43,7 +42,8 @@ const SECTIONS: { id: SectionId; label: string; hint?: string }[] = [
 
 const ADMIN_SECTION: { id: SectionId; label: string; hint?: string } = {
   id: "admin",
-  label: "Admin — Network access",
+  label: "Admin",
+  hint: "Administering this installation happens in its own interface",
 };
 
 export function SettingsPanel({ onClose }: { onClose: () => void }) {
@@ -115,7 +115,20 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           {tab === "git" && <GitEndpoints onError={setError} />}
           {tab === "identity" && <CommitIdentitySettings onError={setError} />}
           {tab === "security" && <Passkeys onError={setError} />}
-          {tab === "admin" && data.is_admin && <NetworkAccess onError={setError} />}
+          {tab === "admin" && data.is_admin && (
+            // A way there, and nothing administrative here. Network access
+            // used to be edited from this tab; it is now behind the admin
+            // interface's own passkey step with the rest.
+            <section>
+              <p className="muted">
+                Network access, users and roles, diagnostics and configuration are in the admin
+                interface. Entering it takes your passkey, every time.
+              </p>
+              <p>
+                <a className="link" href="/admin">Open the admin interface</a>
+              </p>
+            </section>
+          )}
         </div>
       </div>
     </div>

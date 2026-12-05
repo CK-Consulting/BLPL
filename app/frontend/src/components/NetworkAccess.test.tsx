@@ -58,9 +58,13 @@ describe("Settings → Admin", () => {
       path === "/api/admin/egress" ? view() : { ...SETTINGS, is_admin: true },
     );
     render(<SettingsPanel onClose={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Admin — Network access" }));
-    expect(await screen.findByText("api.digikey.com")).toBeTruthy();
-    expect(screen.getByText("github.com (git over ssh)")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Admin" }));
+    // A way to the admin interface and nothing administrative in the
+    // workspace itself: the hosts list is behind that interface's passkey
+    // step now, so this tab must not ask the server for it.
+    const link = await screen.findByRole("link", { name: "Open the admin interface" });
+    expect(link.getAttribute("href")).toBe("/admin");
+    expect(api.getJSON).not.toHaveBeenCalledWith("/api/admin/egress");
   });
 });
 

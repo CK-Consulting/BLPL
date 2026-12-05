@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from conftest import init_body, sign_in
+from conftest import enter_admin, init_body, sign_in
 
 SHA_A, SHA_B, SHA_GONE = "a" * 64, "b" * 64, "c" * 64
 STORE = {"R2_ENDPOINT": "https://acct.r2.example.com", "R2_BUCKET_NAME": "b",
@@ -83,6 +83,7 @@ def _as_admin(monkeypatch, in_bucket=(SHA_A, SHA_B)):
     from blpl.core import blobstore
 
     monkeypatch.setenv("BLPL_ADMIN_EMAILS", "test@example.com")
+    enter_admin(None)
     for k, v in STORE.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(blobstore, "exists", lambda cfg, sha: sha in in_bucket)

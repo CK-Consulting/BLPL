@@ -59,7 +59,18 @@ export async function enrolPasskey(label: string): Promise<PasskeyInfo> {
 }
 
 export async function unlockWithPasskey(): Promise<void> {
-  const options = await postJSON<any>("/api/passkeys/auth/begin");
+  await assertWithPasskey("/api/passkeys/auth/begin", "/api/passkeys/auth/finish");
+}
+
+/** Enter the admin interface. The same touch as an unlock, answered at a
+ *  different door: the server issues this challenge for the admin side only,
+ *  and going in there does not unlock the workspace. */
+export async function enterAdminWithPasskey(): Promise<void> {
+  await assertWithPasskey("/api/admin/auth/begin", "/api/admin/auth/finish");
+}
+
+async function assertWithPasskey(begin: string, finish: string): Promise<void> {
+  const options = await postJSON<any>(begin);
   const assertion = (await navigator.credentials.get({
     publicKey: {
       ...options,
@@ -91,7 +102,7 @@ export async function unlockWithPasskey(): Promise<void> {
     );
   }
 
-  await postJSON("/api/passkeys/auth/finish", {
+  await postJSON(finish, {
     credential: serialiseAssertion(assertion),
     prf_output: bytesToB64url(prf),
   });

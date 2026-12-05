@@ -36,6 +36,13 @@ export function setUnlockNeededHandler(fn: () => void) {
   onNeedsUnlock = fn;
 }
 
+let onAdminEnterNeeded: () => void = () => {};
+/** Called when an admin route says the passkey step is needed (again). Only
+ *  the admin interface sets this; the workspace never calls an admin route. */
+export function setAdminEnterHandler(fn: () => void) {
+  onAdminEnterNeeded = fn;
+}
+
 /**
  * An HTTP failure that still knows what the server said.
  *
@@ -120,6 +127,11 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     // happened to make the request.
     onNeedsUnlock();
   }
+
+  // The admin interface's door has closed (idle too long, or never opened).
+  // The header, not the status: a 403 is also what an admin without the right
+  // privilege gets, and that one is an answer to show, not a door to reopen.
+  if (res.status === 403 && res.headers.get("X-BLPL-Admin") === "enter") onAdminEnterNeeded();
 
   // 401 anywhere means the session is gone — surface it once, centrally, and
   // let the gate show the sign-in.
@@ -360,6 +372,69 @@ export type Settings = {
 };
 
 /** Settings → Admin → Network access (GET /api/admin/egress). */
+/** Whether this account administers the installation, and whether it has
+ *  gone through the passkey step into the admin interface in this session. */
+export type AdminState = {
+  email: string;
+  role: "super_admin" | "admin";
+  privileges: string[];
+  entered: boolean;
+  has_passkey: boolean;
+  idle_minutes: number;
+};
+
+export type AdminRoles = {
+  super_admin: string | null;
+  categories: string[];
+  admins: {
+    id: number;
+    email: string;
+    role: "admin";
+    privileges: string[];
+    /** Granted here, so changeable here. */
+    granted: boolean;
+    /** Named in the deployment's BLPL_ADMIN_EMAILS, which this page cannot edit. */
+    from_environment: boolean;
+  }[];
+  events: { by: string; who: string; action: string; detail: string; at: string }[];
+};
+
+export type AdminUser = {
+  id: number;
+  email: string;
+  created_at: string;
+  last_seen_at: string;
+  onboarded: boolean;
+  projects: number;
+  role: "super_admin" | "admin" | null;
+  privileges: string[];
+};
+
+export type AdminDiagnostics = {
+  version: string;
+  schema: string | null;
+  accounts: number | null;
+  invited: number | null;
+  projects: number | null;
+  sealed: number | null;
+  open_workspaces: number | null;
+  runs: Record<string, number> | null;
+  disk: { path: string; total: number; used: number; free: number } | null;
+  services: Record<string, boolean | null>;
+};
+
+export type AdminConfig = {
+  categories: string[];
+  settings: {
+    name: string;
+    category: string;
+    about: string;
+    value: string;
+    source: "environment" | "default";
+    applies: string;
+  }[];
+};
+
 export type AdminEgress = {
   /** Whether runs go through the egress proxy at all. */
   enforced: boolean;

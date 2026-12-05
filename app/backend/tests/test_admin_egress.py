@@ -12,7 +12,7 @@ pytest.importorskip("fastapi")
 
 
 def test_the_admin_section_is_for_admins_only(client, monkeypatch):
-    from conftest import sign_in
+    from conftest import enter_admin, sign_in
 
     sign_in(client, email="member@example.com")
     monkeypatch.setenv("BLPL_ADMIN_EMAILS", "admin@example.com")
@@ -22,9 +22,9 @@ def test_the_admin_section_is_for_admins_only(client, monkeypatch):
 
 
 def test_an_admin_adds_and_removes_server_wide_hosts(client, monkeypatch):
-    from conftest import sign_in
+    from conftest import enter_admin, sign_in
 
-    sign_in(client, email="admin@example.com")
+    enter_admin(sign_in(client, email="admin@example.com"))
     monkeypatch.setenv("BLPL_ADMIN_EMAILS", "admin@example.com")
     assert client.get("/api/settings").json()["is_admin"] is True
     view = client.get("/api/admin/egress").json()
@@ -47,9 +47,9 @@ def test_an_admin_marks_an_entry_for_git_over_ssh(client, monkeypatch):
     """Port 22 is per entry and explicit (Codex, PR #20): an entry is HTTPS
     only unless the administrator ticks ssh, and posting the host again with
     the other value changes just that, recorded as a change."""
-    from conftest import sign_in
+    from conftest import enter_admin, sign_in
 
-    sign_in(client, email="admin@example.com")
+    enter_admin(sign_in(client, email="admin@example.com"))
     monkeypatch.setenv("BLPL_ADMIN_EMAILS", "admin@example.com")
     assert client.post("/api/admin/egress/hosts", json={"host": "api.vendor.example"}).json()[
         "ssh"] is False
