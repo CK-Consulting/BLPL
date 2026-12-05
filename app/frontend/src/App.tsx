@@ -21,7 +21,7 @@ import { TabBar } from "./components/TabBar";
 // Named so TabBar is typed on the real set of tabs: an id that is not one of
 // these is a compile error rather than a pane that silently renders nothing.
 type TabId =
-  | "board" | "preflight" | "edit" | "kicad" | "bom" | "lifecycle"
+  | "board" | "schematic" | "preflight" | "edit" | "kicad" | "bom" | "lifecycle"
   | "modules" | "reports" | "release" | "artifacts" | "changes";
 import { Preflight } from "./components/Preflight";
 import { ActiveBoard } from "./components/ActiveBoard";
@@ -314,7 +314,8 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
     <>
       <TabBar
         items={[
-          { id: "board", label: "Board", hint: "The emitted schematic, board and 3D view" },
+          { id: "board", label: "Board", hint: "The emitted board, in 2D and 3D" },
+          { id: "schematic", label: "Schematic", hint: "The emitted schematic, page by page, with a PDF of every page" },
           {
             id: "preflight",
             label: "Preflight",
@@ -348,6 +349,16 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           board={board}
           reloadToken={reloadToken}
           highlight={highlight}
+          part="pcb"
+        />
+      )}
+      {tab === "schematic" && (
+        <DesignView
+          projectId={selected}
+          board={board}
+          reloadToken={reloadToken}
+          highlight={highlight}
+          part="sch"
         />
       )}
       {tab === "preflight" && (
@@ -664,6 +675,8 @@ export function askReference(tab: string, openPath: string | null, board: string
       return openPath ? `\`${openPath}\`` : "";
     case "board":
       return `the emitted board under ${kicad}`;
+    case "schematic":
+      return `the emitted schematic under ${kicad}`;
     case "preflight":
       return "the Preflight checks";
     case "bom":

@@ -330,7 +330,8 @@ Every run, newest first, with board, start time, duration and status (`running`,
 
 | Tab | Shows | Key actions |
 |---|---|---|
-| **Board** | The emitted board (schematic, PCB and 3D) in the built-in viewer. Chat replies that name a part or net highlight it. | If Stage 6 has no current output, an archived board is shown with a banner. |
+| **Board** | The emitted board, in 2D and 3D, in the built-in viewer. Chat replies that name a part or net highlight it. | If Stage 6 has no current output, an archived board is shown with a banner. |
+| **Schematic** | The emitted schematic. One too large for a single A4 is an index sheet and a page per block. | Pick a page in the viewer. **Download as PDF** saves every page as one file. |
 | **Preflight** | The doctor report: what Stage 0 sees (tables used, tables discarded), findings grouped by code with file, line and fix. On multi-board projects, also "Where the boards meet". | Fix each error in the markdown, then check the tab again. |
 | **KiCad** | A `.kicad_sch` or `.kicad_pcb` you opened from the file tree. | **Open the raw file**. |
 | **View/Edit** | Text files rendered (Markdown with math and diagrams, JSON, YAML, code). | **Source** shows line numbers, matching what doctor cites. **Edit** and **Save** (Ctrl/⌘+S) for design documents (`.md`, `.yaml`, `.mmd`). Others are read-only. |
