@@ -58,8 +58,24 @@ bytes, or delete it and `pull`).
 Removing an entry does not delete the object: another folder, or an older
 commit of this one, may name the same bytes.
 
+## Before a run
+
+Every `blpl` command that works on a project fetches what is listed and
+absent before its first stage: in the project (a `blobs.json` at the top or up
+to three folders down) and in the shared library. `blobs`, `init`, `doctor`,
+`skills` and `serve` do not. It fetches only missing files and never replaces
+or hashes one that is there. A file it cannot get is named in the run log and
+left absent; the run goes on, and Stage 8 says which parts have no body
+because of it. See [pipeline-stages.md](pipeline-stages.md).
+
+A caller that has already fetched (the app's worker, which keeps the bucket's
+credentials out of the sandboxed run) hands the command its report in
+`BLPL_BLOB_FETCH_REPORT`. A command that finds that variable takes the fetch
+as done and does not look for a store. Because such a caller runs outside the
+sandbox on a tree the project's members arrange, the fetch opens every folder
+without following links.
+
 ## What is not here yet
 
-The pipeline does not fetch by itself before a stage, the app's upload dialog
-does not send files to the bucket, and files are stored as they are: a
-project's own files are not encrypted before upload.
+The app's upload dialog does not send files to the bucket, and files are
+stored as they are: a project's own files are not encrypted before upload.

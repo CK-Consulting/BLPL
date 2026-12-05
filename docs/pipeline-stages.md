@@ -557,6 +557,32 @@ What each file holds is described in one table,
 `core/blpl/core/artifact_catalog.py`, which the app reads to label its list of
 outputs.
 
+### Files kept in blob storage are fetched first
+
+A project whose large files are in a bucket (see
+[blob-storage.md](blob-storage.md)) is cloned without them. Before its first
+stage, every command that works on a project looks for a `blobs.json` in the
+project (its top folder and up to three folders down, not in dot folders or
+`retrieved/`) and in the shared library (`BLPL_MODULES_ROOT`), and fetches
+each file that is listed and not on disk. Once per command, not per stage.
+
+- A file that is there is left alone and not hashed. Whether it still matches
+  its entry is `blpl blobs status`'s question.
+- No store configured: the run says once which listed files are absent and
+  goes on. A project with no `blobs.json`, or with every file present, is
+  told nothing.
+- A file that cannot be fetched (the store does not answer, the object is
+  gone, the bytes do not match their hash) is named in the run log with the
+  reason, stays absent, and stops nothing. Stage 8 still exports the STEP;
+  a part whose model did not come is listed among the parts without a body
+  as `missing_file`, with `in blobs.json but not fetched: <reason>` beside
+  it in `review.json` and `review.md`.
+- What was fetched, what failed and what was not asked for is in the run's
+  manifest, under `blobs`.
+
+Links are never followed: a `blobs.json` that is a link, or a folder on the
+way to a file that is one, is refused and reported.
+
 ## Multi-board projects
 
 A project is almost never one board. A `project.md` at the project root declares the boards, and each board's design markdown moves into a subdirectory named after it:

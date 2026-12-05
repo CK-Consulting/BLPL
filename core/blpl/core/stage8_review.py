@@ -792,10 +792,23 @@ def models_block(pcb_path: Path | None, step_path: Path, report_path: Path) -> d
         "bytes": export.get("bytes", 0),
         "summary": full["summary"],
         "without_a_body": [
-            {"ref": p["ref"], "footprint": p["footprint"], "state": p["state"], "model": p["model"]}
-            for p in full["parts"] if p["state"] in ("missing_file", "no_model")
+            _without_a_body(p) for p in full["parts"] if p["state"] in ("missing_file", "no_model")
         ],
     }
+
+
+def _without_a_body(part: dict) -> dict:
+    row = {"ref": part["ref"], "footprint": part["footprint"], "state": part["state"],
+           "model": part["model"]}
+    if part["state"] == "missing_file" and part.get("model"):
+        # A model kept in blob storage that this run could not fetch is a
+        # different thing to fix from one nobody ever uploaded: say which.
+        from . import blob_fetch
+
+        why = blob_fetch.reason_for(part["model"])
+        if why:
+            row["why"] = why
+    return row
 
 
 def handoff_block(hdm: dict, board: str | None, pcb_path: Path | None, step_path: Path,
@@ -839,6 +852,8 @@ def _models_markdown(models: dict) -> list[str]:
     for p in models.get("without_a_body") or []:
         why = (f"names `{p['model']}`, which is not there" if p["state"] == "missing_file"
                else "its footprint names no 3D model")
+        if p.get("why"):
+            why += f" ({p['why']})"
         lines.append(f"- **{p['ref']}** ({p['footprint']}) — {why}")
     handoff = models.get("handoff") or {}
     if handoff.get("zip"):
