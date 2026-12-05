@@ -33,6 +33,8 @@ export const DOCS = {
   sealing: { file: "security.md", heading: "Storage at rest" },
   quarantine: { file: "security.md", heading: "Files retrieved from the internet" },
   library: { file: "component-library.md", heading: "What is shared, and what is not" },
+  modules: { file: "user-guide.md", heading: "Modules: start from a board that already works" },
+  libraryPolicy: { file: "component-library.md", heading: "Where responsibility sits" },
   localModels: { file: "local-models.md", heading: null },
   skills: { file: "skills.md", heading: null },
 } as const satisfies Record<string, { file: string; heading: string | null }>;

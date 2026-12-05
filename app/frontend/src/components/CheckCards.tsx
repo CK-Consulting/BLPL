@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { ruleHelp } from "./ruleHelp";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
 import { HelpHeading } from "./Help";
@@ -242,6 +243,18 @@ function Tail({ label, text }: { label: string; text?: string }) {
   );
 }
 
+/** What a violation type means and what settles it, where that can be said
+ *  without knowing the design (ruleHelp.ts). */
+export function TypeHelp({ type }: { type: string | undefined }) {
+  const help = ruleHelp(type);
+  if (!help) return null;
+  return (
+    <p className="rule-help small">
+      <strong>What it means:</strong> {help.means} <strong>What to do:</strong> {help.fix}
+    </p>
+  );
+}
+
 /** kicad-cli items grouped by their type, the way they are triaged. */
 function ItemGroups({ items, unit }: { items: KicadItem[]; unit: string }) {
   if (items.length === 0) return null;
@@ -257,6 +270,7 @@ function ItemGroups({ items, unit }: { items: KicadItem[]; unit: string }) {
             <code>{type}</code> <span className="issue-count">{list.length}</span>{" "}
             <span className="muted small">{list[0].description}</span>
           </summary>
+          <TypeHelp type={type} />
           <ul className="check-items">
             {list.map((it, i) => (
               <li key={i}>
@@ -299,6 +313,7 @@ function Waivers({ waivers }: { waivers?: Waiver[] }) {
               )}
             </div>
             <div>{w.description}</div>
+            <TypeHelp type={w.type} />
             <div className="rec">Accepted because: {w.accepted_reason || "no reason recorded"}</div>
           </li>
         ))}

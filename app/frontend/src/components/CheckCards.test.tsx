@@ -11,7 +11,9 @@ import {
   SimulationCard,
   ValidationCards,
   type Validation,
+  TypeHelp,
 } from "./CheckCards";
+import { RULE_HELP } from "./ruleHelp";
 
 /** Serve pipeline files by the path asked for; anything else is a 404. */
 function serve(files: Record<string, unknown>) {
@@ -223,6 +225,26 @@ describe("the validation cards", () => {
     expect(screen.getByText(/these never fail validation/)).toBeTruthy();
     expect(screen.getByText(/A symbol\s+library saved by an older KiCad stops it/)).toBeTruthy();
     expect(screen.getByText(/Pins should be grouped by function/)).toBeTruthy();
+  });
+});
+
+describe("what a violation type means", () => {
+  it("is said for a type whose meaning does not depend on the design, and not invented for one unknown", () => {
+    const { container, rerender } = render(<TypeHelp type="unconnected_items" />);
+    expect(container.textContent).toContain("the board is not fully routed");
+    expect(container.textContent).toContain("What to do:");
+    rerender(<TypeHelp type="a_type_kicad_adds_next_year" />);
+    expect(container.textContent).toBe("");
+    rerender(<TypeHelp type={undefined} />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("every entry says both what it means and what to do", () => {
+    for (const [type, help] of Object.entries(RULE_HELP)) {
+      expect(help.means.length, type).toBeGreaterThan(20);
+      expect(help.fix.length, type).toBeGreaterThan(10);
+      expect(type).toMatch(/^[a-z_]+$/);
+    }
   });
 });
 

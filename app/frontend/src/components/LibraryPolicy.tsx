@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DocLink } from "./Help";
 import {
   LibraryPolicy,
   LibraryPolicyDefaults,
@@ -84,6 +85,10 @@ export function PolicyFields({
   return (
     <fieldset className="policy-fields">
       <legend>Project permissions for component library</legend>
+      <p className="muted small">
+        What this project gives to the shared component library and what it takes from it. Nothing
+        is shared until you say so here. <DocLink doc="libraryPolicy">Who is responsible for what</DocLink>
+      </p>
       <h4>Contributing</h4>
       {radios("contribute", choices.contribute, CONTRIBUTE_LABELS)}
       <h4>Unique components</h4>

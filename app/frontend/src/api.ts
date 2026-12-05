@@ -611,6 +611,10 @@ export type Run = {
   ended_at: string | null;
   exit_code: number | null;
   running: boolean;
+  /** queued | running | cancelling | done …, as the run queue records it. */
+  status?: string;
+  /** The email of whoever started it; "" for a run nobody started. */
+  by?: string;
 };
 
 /** One board's project.yaml, plus whether it currently validates. */

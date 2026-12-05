@@ -40,6 +40,13 @@ export function duration(run: Pick<Run, "started_at" | "ended_at">): string {
 }
 
 function statusBadge(run: Run) {
+  // A run that is waiting for the worker, or was told to stop and has not
+  // yet, is not "running": the difference is what tells someone whether to
+  // wait or to look at the worker.
+  if (run.running && run.status === "queued")
+    return <span className="badge" title="Waiting for the worker to take it">queued</span>;
+  if (run.running && run.status === "cancelling")
+    return <span className="badge warn" title="Told to stop; the stage has not ended yet">stopping</span>;
   if (run.running) return <span className="badge warn">running</span>;
   if (run.exit_code === 0) return <span className="badge ok">ok</span>;
   if (run.exit_code !== null && run.exit_code < 0) return <span className="badge">stopped</span>;
@@ -130,6 +137,11 @@ export function RunHistory({ projectId, reloadToken }: Props) {
               )}
               <span className="muted">{stamp(r.started_at)}</span>
               <span className="muted">{duration(r)}</span>
+              {r.by && (
+                <span className="muted small" title={`Started by ${r.by}`}>
+                  {r.by.split("@")[0]}
+                </span>
+              )}
               {statusBadge(r)}
             </button>
             {r.running && (
@@ -146,6 +158,17 @@ export function RunHistory({ projectId, reloadToken }: Props) {
                 reference={runHistoryReference(r.kind, r.id, r.exit_code)}
                 label="Ask chat agent about this run"
               />
+            )}
+            {open === r.id && (
+              <a
+                className="link small"
+                href={`/api/runs/${r.id}/log`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="The whole log as plain text in a new tab, every line, whatever the detail level set here"
+              >
+                open the full log
+              </a>
             )}
             {open === r.id && (
               <RunLog
