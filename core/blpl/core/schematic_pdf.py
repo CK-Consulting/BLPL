@@ -29,7 +29,10 @@ def export(sch_path: Path, out: Path, *, timeout: int = 300) -> dict:
     for a machine with no KiCad, where there is nothing to run; any other
     failure is ``ok: False`` with the reason, for the caller to say out loud.
     """
-    sch_path, out = Path(sch_path), Path(out)
+    # Absolute, because the command runs from the schematic's folder: given
+    # out/x.kicad_sch and run from out/, kicad-cli looked for out/out/x.kicad_sch
+    # and wrote no PDF on a machine that has KiCad (Codex, PR #137).
+    sch_path, out = Path(sch_path).resolve(), Path(out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     # The PDF of an earlier compile must not outlive this one failing, or
     # being skipped: it would sit under the same name and read as the

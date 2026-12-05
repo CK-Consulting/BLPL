@@ -309,6 +309,20 @@ def test_a_success_exit_with_no_file_is_not_a_pdf(tmp_path, monkeypatch):
     assert not out.exists()
 
 
+def test_a_relative_output_folder_still_gets_its_pdf(tmp_path, monkeypatch):
+    """The command runs from the schematic's folder, so a path relative to
+    where the pipeline was started pointed at out/out/."""
+    # The fake fails unless the schematic it is handed exists from where it runs.
+    _fake_cli(tmp_path, monkeypatch, 'test -f "$6" || exit 4\nprintf "%%PDF-1.7" > "$5"\n')
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "t.kicad_sch").write_text("(kicad_sch)")
+    monkeypatch.chdir(tmp_path)
+    r = schematic_pdf.export(Path("out/t.kicad_sch"), Path("out/schematic.pdf"))
+    assert r["ok"], r
+    assert (tmp_path / "out" / "schematic.pdf").is_file()
+    assert not (tmp_path / "out" / "out").exists()
+
+
 def test_the_export_is_asked_of_the_root_and_reported(tmp_path, monkeypatch):
     _fake_cli(tmp_path, monkeypatch, 'echo "$@" > "$5.args"\nprintf "%%PDF-1.7" > "$5"\n')
     out = tmp_path / "schematic.core.pdf"
