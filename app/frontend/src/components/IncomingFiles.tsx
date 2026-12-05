@@ -71,9 +71,12 @@ function inspectionWord(i: Entry["inspection"]): string {
 function Row({ e }: { e: Entry }) {
   const [open, setOpen] = useState(false);
   const held = (e.reasons ?? []).length > 0;
+  // "removed": it was released and every file it became has since been
+  // deleted. Not held, and not something that is in the project either.
+  const removed = !held && e.state === "removed";
   const name = e.original_name || e.filename;
   return (
-    <div className={`check-card ${held ? "fail" : "ok"}`}>
+    <div className={`check-card ${held ? "fail" : removed ? "skip" : "ok"}`}>
       <button
         type="button"
         className="check-head"
@@ -85,7 +88,7 @@ function Row({ e }: { e: Entry }) {
         <span className="check-sub">
           {[e.kind?.replace(/_/g, " "), size(e.bytes), when(e.retrieved_at)].filter(Boolean).join(" · ")}
         </span>
-        <span className="check-state">{held ? "held" : "released"}</span>
+        <span className="check-state">{held ? "held" : removed ? "removed" : "released"}</span>
         <span className="chevron">{open ? "▾" : "▸"}</span>
       </button>
       {open && (
@@ -95,6 +98,11 @@ function Row({ e }: { e: Entry }) {
               <strong>Held because {(e.reasons ?? []).join("; ")}.</strong> It stays in{" "}
               <code>retrieved/{e.filename}</code> as evidence and is not used by the pipeline. There
               is no override: get a copy of the file without the problem and upload that.
+            </p>
+          ) : removed ? (
+            <p>
+              It was released into the project, and what it became has since been deleted. Nothing
+              of it is in the project now.
             </p>
           ) : (
             <p>

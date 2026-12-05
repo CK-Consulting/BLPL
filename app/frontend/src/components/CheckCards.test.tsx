@@ -325,7 +325,7 @@ describe("RoutingCard", () => {
   it("goes by the open connections, not by the router having finished", async () => {
     serve({
       "autoroute_report.core.json": {
-        ok: true, attempted: true, unrouted: 185, kept_attempt: 2,
+        ok: true, attempted: true, unrouted: 185, kept_attempt: 1,
         attempts: [{ unrouted: 190, search: {} }, { unrouted: 185, search: { max_ripup: 6 }, protected: true }],
         steps: ["route.py --nets RF"], log: "last lines",
       },
@@ -339,6 +339,16 @@ describe("RoutingCard", () => {
     expect(await screen.findByText("max_ripup=6 · critical nets locked first")).toBeTruthy();
     expect(screen.getByText("kept")).toBeTruthy();
     expect(screen.getByText("The 1 routing steps that ran, in order")).toBeTruthy();
+  });
+
+  it("marks no row as kept when the kept attempt has none", async () => {
+    // Counted from zero over the planned attempts; a stopped one has no row.
+    serve({ "autoroute_report.core.json": { ok: true, attempted: true, unrouted: 0, kept_attempt: 2,
+      attempts: [{ unrouted: 3 }, { unrouted: 3 }] } });
+    render(<RoutingCard {...ctx} autoroute={{ ok: true, attempted: true, unrouted: 0 }} />);
+    await userEvent.click(screen.getByRole("button", { name: /Autoroute/ }));
+    expect(await screen.findByText(/The board is from planned attempt 3\./)).toBeTruthy();
+    expect(screen.queryByText("kept")).toBeNull();
   });
 
   it("says fully routed at zero, not run when it was not attempted, and not counted when there is no count", () => {

@@ -82,6 +82,16 @@ describe("RulesReview", () => {
     expect(screen.getByText("1 pass")).toBeTruthy();
   });
 
+  it("does not say no blocking rule is open of a review that did not judge one", async () => {
+    serve({ ...single, review: { ...single.review, rules: [single.review.rules[0], single.review.rules[2]] },
+      summary: { counts: counts({ gap: 1, pass: 1 }), rows: 2, blocking_open: [] }, problems: [] });
+    render(<RulesReview projectId="p" board={null} reloadToken={0} />);
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("The review is incomplete.");
+    expect(banner.textContent).toContain("P5 Overcurrent");
+    expect(screen.queryByText(/No blocking rule is open/)).toBeNull();
+  });
+
   it("opens a rule to its finding, what to change, and proof that opens the file it names", async () => {
     serve(single);
     const onOpenFile = vi.fn();

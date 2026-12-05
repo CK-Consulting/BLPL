@@ -91,6 +91,19 @@ describe("IncomingFiles", () => {
     expect(screen.queryByRole("button", { name: /model\.step/ })).toBeNull();
   });
 
+  it("does not call a release whose files were deleted released", async () => {
+    serve({ summary: { retrieved: 1, released: 0, held: 0, unscanned: 0 },
+      entries: [{ sha256: "cc33", filename: "cc33-old.kicad_sym", original_name: "old.kicad_sym",
+        state: "removed", released_to: "libraries/symbols", released_as: "", reasons: [] }] });
+    render(<IncomingFiles projectId="p" reloadToken={0} />);
+    const row = await screen.findByRole("button", { name: /old\.kicad_sym/ });
+    expect(row.textContent).toContain("removed");
+    expect(row.closest(".check-card")?.className).toContain("skip");
+    await userEvent.click(row);
+    expect(screen.getByText(/has since been deleted/)).toBeTruthy();
+    expect(screen.queryByText(/Released to/)).toBeNull();
+  });
+
   it("takes a file off the assistant's ignore list and shows the list as it then is", async () => {
     ignored = [{ path: "references/vendor.pdf", added_by: "a member", added_at: "2026-12-01T10:00:00Z" }];
     serve(ledger);

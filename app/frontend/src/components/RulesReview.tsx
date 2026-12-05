@@ -176,6 +176,9 @@ function Body({
   const counts = ORDER.map((s) => [s, rows.filter((r) => r.status === s).length] as const).filter(
     ([, n]) => n > 0,
   );
+  // A blocking rule with no row in view was not judged. "No blocking rule is
+  // open" would then be true of a review that checked nothing.
+  const unjudged = rules.filter((r) => r.blocking && !rows.some((row) => row.id === r.id));
   const skills = [...new Set(rules.map((r) => r.skill))];
   const md = data.path.replace(/\.json$/, ".md");
 
@@ -197,9 +200,24 @@ function Body({
             ))}
           </ul>
         </div>
-      ) : (
+      ) : unjudged.length > 0 ? null : (
         <div className="rules-banner ok">
           No blocking rule is open{several && board ? ` for ${board}` : ""}.
+        </div>
+      )}
+      {unjudged.length > 0 && (
+        <div className="rules-banner fail" role="alert">
+          <strong>The review is incomplete.</strong> It has no answer
+          {several && board ? ` for ${board}` : ""} on {unjudged.length === 1 ? "a" : unjudged.length}{" "}
+          blocking {unjudged.length === 1 ? "rule" : "rules"}, so it cannot say the board is ready
+          to order:
+          <ul>
+            {unjudged.map((r) => (
+              <li key={r.id}>
+                <code>{r.id}</code> {r.title}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

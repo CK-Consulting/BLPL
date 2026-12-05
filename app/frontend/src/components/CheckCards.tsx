@@ -908,6 +908,13 @@ function RoutingDetail({ ctx }: { ctx: Ctx }) {
     return <p className="muted small">The routing record is not on disk any more.</p>;
   const attempts = report.attempts ?? [];
   const layer = report.layer_violations ?? [];
+  // kept_attempt counts from zero, over the attempts that were planned. An
+  // attempt that was stopped early has no row, so the number is a row here
+  // only when every planned attempt before it has one. Otherwise no row is
+  // marked: the wrong settings named as the ones that made the board is worse
+  // than none named.
+  const kept = report.kept_attempt;
+  const keptRow = kept != null && kept >= 0 && kept < attempts.length ? kept : null;
   return (
     <>
       {attempts.length > 0 && (
@@ -933,11 +940,17 @@ function RoutingDetail({ ctx }: { ctx: Ctx }) {
                       : "the project's settings"}
                     {a.protected ? " · critical nets locked first" : ""}
                   </td>
-                  <td>{report.kept_attempt === i + 1 ? "kept" : ""}</td>
+                  <td>{keptRow === i ? "kept" : ""}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {kept != null && keptRow === null && (
+            <p className="muted small">
+              The board is from planned attempt {kept + 1}. Some attempts were stopped early and
+              have no row, so which row that is cannot be said from this record.
+            </p>
+          )}
           <p className="muted small">
             An attempt's count is before the finishing steps (planes, stitching), so the kept
             attempt can show more than the board ends with.
