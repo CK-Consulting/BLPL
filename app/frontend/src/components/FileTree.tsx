@@ -61,6 +61,11 @@ export type TreeNode = {
    *  node_modules, or contents below the depth limit. Deleting it removes
    *  files the tree never showed, so nothing can be promised about them. */
   incomplete?: boolean;
+  /** Named by a `blobs.json`: its bytes are kept in blob storage, not in git. */
+  stored?: "bucket";
+  /** Listed from a manifest and not in this checkout. Opening it reads blob
+   *  storage; there is nothing here to rename, move or delete. */
+  absent?: boolean;
 };
 
 // Order matters: this is the order the groups appear, which is roughly the
@@ -116,6 +121,10 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
  *  would be a menu that lies. */
 const locked = (path: string) =>
   path.split("/").some((seg) => seg === "retrieved" || seg.startsWith("."));
+
+/** `locked`, and a file that is only listed from blob storage: the backend
+ *  has no file at that path to act on. */
+const fixed = (item: { path: string; node?: TreeNode }) => locked(item.path) || !!item.node?.absent;
 
 /** Any segment beginning with a dot. A file in `.pipeline/` is as hidden as
  *  `.gitignore` is, and hiding only the leaf would be half a rule. */
@@ -500,7 +509,7 @@ export function FileTree({
         hint: "Remove one symbol from this library. Boards that use it lose it at their next Stage 5.",
       });
     }
-    if (item.kind !== "group" && !locked(item.path)) {
+    if (item.kind !== "group" && !fixed(item)) {
       out.push({ label: "Rename", run: () => void treeRef.current?.edit(item.id), hint: "Rename in place (F2)" });
       out.push({
         label: "Delete…",
@@ -526,11 +535,11 @@ export function FileTree({
       e.stopPropagation();
       if (item.kind === "file" && item.node) onOpen(item.node);
       else focused.toggle();
-    } else if (e.key === "F2" && item.kind !== "group" && !locked(item.path)) {
+    } else if (e.key === "F2" && item.kind !== "group" && !fixed(item)) {
       e.preventDefault();
       e.stopPropagation();
       void tree.edit(item.id);
-    } else if (e.key === "Delete" && item.kind !== "group" && !locked(item.path)) {
+    } else if (e.key === "Delete" && item.kind !== "group" && !fixed(item)) {
       e.preventDefault();
       e.stopPropagation();
       askDelete(item);
@@ -602,8 +611,8 @@ export function FileTree({
             openByDefault={false}
             initialOpenState={openMap}
             disableMultiSelection
-            disableDrag={(d) => d.kind === "group" || locked(d.path)}
-            disableEdit={(d) => d.kind === "group" || locked(d.path)}
+            disableDrag={(d) => d.kind === "group" || fixed(d)}
+            disableEdit={(d) => d.kind === "group" || fixed(d)}
             // Asked of real paths as well as of rows: the same folder shown in
             // another group is a different row but the same directory, and a
             // folder dropped into its own copy there is still a folder dropped
@@ -849,6 +858,18 @@ function Row({ node, style, dragHandle }: NodeRendererProps<Item>) {
       {n?.llm_ignore && (
         <span className="tree-badge muted small" title="On the LLM-ignore list">
           LLM ignore
+        </span>
+      )}
+      {n?.stored === "bucket" && (
+        <span
+          className="tree-badge muted small"
+          title={
+            n.absent
+              ? "Kept in blob storage and not in this checkout. Opening it reads it from there; a run fetches it first."
+              : "Kept in blob storage, not in git"
+          }
+        >
+          {n.absent ? "in blob storage" : "blob storage"}
         </span>
       )}
       <span className="spacer" />

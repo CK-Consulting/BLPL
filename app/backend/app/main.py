@@ -78,6 +78,7 @@ from . import (
     appconfig,
     attachments,
     autopush,
+    blob_view,
     board_config,
     diaglog,
     chat as chat_mod,
@@ -4230,7 +4231,9 @@ def get_tree(
     """
     proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
     if workspace_files.enabled():
-        return workspace_files.tree(project_id, proj)
+        out = workspace_files.tree(project_id, proj)
+        out["nodes"] = blob_view.mark_tree(out["nodes"], lambda rel: _project_text(proj, rel), _tree_role)
+        return out
     nodes = _walk_tree(proj, proj)
     # Marked on the node so the tree can say which files the assistant has been
     # told to leave alone, rather than that living only in a JSON file.
@@ -4248,6 +4251,9 @@ def get_tree(
         # bring this back as it is?".
         if not node["dir"] and recoverable is not None and node["path"] not in recoverable:
             node["untracked"] = True
+    # After the marks above: a file listed from a manifest is not on disk, so
+    # it is neither ignored by name nor something a delete here could lose.
+    nodes = blob_view.mark_tree(nodes, lambda rel: _project_text(proj, rel), _tree_role)
     # False when git could not answer; the client then promises no recovery.
     return {"project_id": project_id, "nodes": nodes, "git": recoverable is not None}
 
@@ -4445,15 +4451,47 @@ def get_blob(
         project = _project_or_404(session, user, project_id)
         return pdf_verdicts.lookup(session, project.id, digest, proj, ledger=_ledger_reader(proj))
 
-    if workspace_files.enabled():
-        return workspace_files.blob(proj, path, request, verdict_for)
-    target = _tree_target(proj, path)
-    if _is_quarantined(proj, target):
+    try:
+        if workspace_files.enabled():
+            return workspace_files.blob(proj, path, request, verdict_for)
+        target = _tree_target(proj, path)
+    except HTTPException as exc:
+        # Not in this checkout. A file blob storage holds for the project is
+        # still one of its files (app/blob_view.py); anything else stays 404.
+        if exc.status_code != 404:
+            raise
+        target = _bucket_copy(session, user, project_id, proj, path)
+        if target is None:
+            raise
+        return _serve_file(request, target, Path(path).name, verdict_for,
+                           quarantined=_names_quarantine(path))
+    return _serve_file(request, target, target.name, verdict_for,
+                       quarantined=_is_quarantined(proj, target))
+
+
+def _names_quarantine(path: str) -> bool:
+    """Whether a path that is not on disk names something under ``retrieved/``."""
+    return Path(path).parts[:1] == (quarantine.QUARANTINE_DIRNAME,)
+
+
+def _bucket_copy(session: Session, user: User, project_id: str, proj: Path, path: str) -> Path | None:
+    """The bucket's copy of a file this checkout lacks, or None when no
+    ``blobs.json`` of the project names it."""
+    project = _project_or_404(session, user, project_id)
+    return blob_view.cached(session, project.name, lambda rel: _project_text(proj, rel), path)
+
+
+def _serve_file(request: Request, target: Path, name: str, verdict_for, *,
+                quarantined: bool) -> Response:
+    """One file on this backend's disk, under the blob route's rules. ``name``
+    is what the browser is told it is called: a copy from the blob cache is
+    named after its hash on disk."""
+    if quarantined:
         return FileResponse(
             target,
             media_type="application/octet-stream",
             headers={
-                "Content-Disposition": _disposition("attachment", target.name),
+                "Content-Disposition": _disposition("attachment", name),
                 # Without this the browser is free to sniff the bytes, decide it
                 # is a PDF after all, and render it — undoing the whole point.
                 "X-Content-Type-Options": "nosniff",
@@ -4464,7 +4502,7 @@ def get_blob(
     fh, size, head = _open_once(target)
     try:
         if not quarantine.looks_like_pdf(head):
-            media_type, inline = _blob_disposition(target)
+            media_type, inline = _blob_disposition(Path(name))
             # Streamed from the descriptor that was classified. Not a PDF when
             # it was looked at, and the type sent is chosen by name from a list
             # with no PDF in it, so bytes rewritten mid-stream still cannot
@@ -4473,7 +4511,7 @@ def get_blob(
                 # Always: without it the browser may sniff a text file into HTML.
                 "X-Content-Type-Options": "nosniff",
                 "Content-Disposition": _disposition(
-                    "inline" if inline else "attachment", target.name
+                    "inline" if inline else "attachment", name
                 ),
                 # Nothing served from here is a page. Should a browser ever
                 # render one as a document anyway, it runs no script and loads
@@ -4484,7 +4522,7 @@ def get_blob(
         fh.close()
         raise
 
-    return _serve_pdf(request, fh, size, UPLOAD_MAX_BYTES, target.name, verdict_for)
+    return _serve_pdf(request, fh, size, UPLOAD_MAX_BYTES, name, verdict_for)
 
 
 def _serve_pdf(request: Request, fh, size: int, limit: int, name: str, verdict_for) -> Response:
@@ -4761,9 +4799,25 @@ def _ledger_reader(proj: Path):
 
 
 def _verdict_view(proj: Path, session: Session, user: User, project_id: str, path: str) -> dict:
-    if workspace_files.enabled():
-        return _workspace_verdict_view(proj, session, user, project_id, path)
-    target = _tree_target(proj, path)
+    try:
+        if workspace_files.enabled():
+            return _workspace_verdict_view(proj, session, user, project_id, path)
+        target = _tree_target(proj, path)
+    except HTTPException as exc:
+        # As the blob route: what it would serve from the bucket is judged here.
+        if exc.status_code != 404:
+            raise
+        target = _bucket_copy(session, user, project_id, proj, path)
+        if target is None:
+            raise
+        return _file_verdict_view(proj, session, user, project_id, path, target,
+                                  quarantined=_names_quarantine(path))
+    return _file_verdict_view(proj, session, user, project_id, path, target,
+                              quarantined=_is_quarantined(proj, target))
+
+
+def _file_verdict_view(proj: Path, session: Session, user: User, project_id: str, path: str,
+                       target: Path, *, quarantined: bool) -> dict:
     fh, size, head = _open_once(target)
     with fh:
         pdf = quarantine.looks_like_pdf(head)
@@ -4778,7 +4832,7 @@ def _verdict_view(proj: Path, session: Session, user: User, project_id: str, pat
     out = {
         "path": path,
         "pdf": pdf,
-        "quarantined": _is_quarantined(proj, target),
+        "quarantined": quarantined,
         "too_large": too_large,
         "changed": changed,
         "sha256": digest if not too_large and not changed else None,
@@ -4786,7 +4840,7 @@ def _verdict_view(proj: Path, session: Session, user: User, project_id: str, pat
     if not out["pdf"] or too_large or changed:
         return {**out, **pdf_verdicts.describe(None)}
     project = _project_or_404(session, user, project_id)
-    row = pdf_verdicts.lookup(session, project.id, out["sha256"], proj)
+    row = pdf_verdicts.lookup(session, project.id, out["sha256"], proj, ledger=_ledger_reader(proj))
     view = pdf_verdicts.describe(row)
     if out["quarantined"]:
         # The blob route never renders from retrieved/, so neither may this say it will.
@@ -4866,11 +4920,21 @@ def inspect_blob(
     compromised) only carries them.
     """
     proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
-    if workspace_files.enabled():
-        head, size, body = workspace_files.pdf_bytes(
-            proj, workspace_files.tree_rel(payload.path), UPLOAD_MAX_BYTES)
-    else:
-        target = _tree_target(proj, payload.path)
+    try:
+        target = None
+        if workspace_files.enabled():
+            head, size, body = workspace_files.pdf_bytes(
+                proj, workspace_files.tree_rel(payload.path), UPLOAD_MAX_BYTES)
+        else:
+            target = _tree_target(proj, payload.path)
+    except HTTPException as exc:
+        # As the blob route: the bucket's copy is what would be shown.
+        if exc.status_code != 404:
+            raise
+        target = _bucket_copy(session, user, project_id, proj, payload.path)
+        if target is None:
+            raise
+    if target is not None:
         fh, size, head = _open_once(target)
         with fh:
             # The whole file, because pdf_inspect and the scanner take bytes. Only
