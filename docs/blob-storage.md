@@ -75,6 +75,29 @@ as done and does not look for a store. Because such a caller runs outside the
 sandbox on a tree the project's members arrange, the fetch opens every folder
 without following links.
 
+## In the app
+
+`app/docker-compose.yml` passes the settings above from the host's environment
+to the backend and the worker, and to nothing else. Set them in `app/.env`
+(either spelling) and recreate those two containers.
+
+The bucket's key can read, overwrite and delete every project's files and the
+shared library's, and a pipeline run executes on content a project's members
+wrote. So a run is never given the key. The worker fetches what the invoker's
+checkout and the shared library list and lack, before it starts the run's
+container, writes what it did to the run's log (`blobs: fetched …`), and
+hands the run the report. A member's run fetches into that member's worktree
+only. A fetch that fails is said in the log and the run starts anyway.
+
+The fetch cache is `~/.cache/blpl/blobs` inside the worker's container unless
+`BLPL_BLOB_CACHE` says otherwise, so by default it is emptied when the
+container is recreated and files are fetched again on the next run that
+needs them.
+
+`GET /api/blob-store` tells a signed-in member whether a store is configured,
+and tells an administrator its host, or which settings are missing. It never
+returns a key, a key id or the bucket's name.
+
 ## What is not here yet
 
 The app's upload dialog does not send files to the bucket, and files are

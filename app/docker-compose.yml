@@ -210,6 +210,22 @@ services:
       - MOUSER_SEARCH_API_KEY=${MOUSER_SEARCH_API_KEY:-}
       - MOUSER_ORDERS_API_KEY=${MOUSER_ORDERS_API_KEY:-}
       - ELEMENT14_API_KEY=${ELEMENT14_API_KEY:-}
+      # Large files (datasheets, STEP models) in an S3-compatible bucket: see
+      # docs/blob-storage.md. Either spelling; unset, files stay in git as
+      # before. The key can read, overwrite and delete everything in the
+      # bucket, so it is given to the backend and the worker and to nothing
+      # they start: the worker fetches a project's files before a run's
+      # container exists, and neither a run nor a workspace is handed these.
+      - R2_ENDPOINT=${R2_ENDPOINT:-}
+      - R2_BUCKET_NAME=${R2_BUCKET_NAME:-}
+      - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
+      - R2_SECRET_KEY=${R2_SECRET_KEY:-}
+      - R2_REGION=${R2_REGION:-}
+      - BLPL_BLOB_ENDPOINT=${BLPL_BLOB_ENDPOINT:-}
+      - BLPL_BLOB_BUCKET=${BLPL_BLOB_BUCKET:-}
+      - BLPL_BLOB_ACCESS_KEY_ID=${BLPL_BLOB_ACCESS_KEY_ID:-}
+      - BLPL_BLOB_SECRET_KEY=${BLPL_BLOB_SECRET_KEY:-}
+      - BLPL_BLOB_REGION=${BLPL_BLOB_REGION:-}
       # Phase 3 (docs/architecture-v2.md): the file tree, editor, uploads and
       # git routes reach a project through its workspace's agent instead of
       # this container's mount. Off by default. The backend starts workspaces
@@ -381,6 +397,19 @@ services:
       - DIGIKEY_OAUTH_CLIENT_SECRET=${DIGIKEY_OAUTH_CLIENT_SECRET:-}
       - MOUSER_SEARCH_API_KEY=${MOUSER_SEARCH_API_KEY:-}
       - ELEMENT14_API_KEY=${ELEMENT14_API_KEY:-}
+      # The bucket for large files, as on the backend. The worker fetches what
+      # a project's blobs.json names before it starts the run's container;
+      # these are not forwarded into it (sandbox/runpath.py's allowlist).
+      - R2_ENDPOINT=${R2_ENDPOINT:-}
+      - R2_BUCKET_NAME=${R2_BUCKET_NAME:-}
+      - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
+      - R2_SECRET_KEY=${R2_SECRET_KEY:-}
+      - R2_REGION=${R2_REGION:-}
+      - BLPL_BLOB_ENDPOINT=${BLPL_BLOB_ENDPOINT:-}
+      - BLPL_BLOB_BUCKET=${BLPL_BLOB_BUCKET:-}
+      - BLPL_BLOB_ACCESS_KEY_ID=${BLPL_BLOB_ACCESS_KEY_ID:-}
+      - BLPL_BLOB_SECRET_KEY=${BLPL_BLOB_SECRET_KEY:-}
+      - BLPL_BLOB_REGION=${BLPL_BLOB_REGION:-}
       # Phase 2 of docs/architecture-v2.md: run stages in per-project workspace
       # containers instead of in here. Off by default. Turning it on needs the
       # `workspaces` profile up (docker-proxy, squid), the workspace image
