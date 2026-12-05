@@ -183,13 +183,25 @@ def overrides() -> dict[str, int]:
     stamp = (st.st_mtime_ns, st.st_size)
     if _seen[0] == stamp:
         return _seen[1]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.error("admin settings: %s is unreadable (%s); using none of it", path, exc)
+        text = None
+    kept = _valid(text)
+    _seen = (stamp, kept)
+    return kept
+
+
+def _valid(text: str | None) -> dict[str, int]:
+    """The settings in a settings.json's text that may be obeyed."""
     kept: dict[str, int] = {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text) if text is not None else {}
         if not isinstance(data, dict):
             raise ValueError("not an object")
-    except (OSError, ValueError) as exc:
-        logger.error("admin settings: %s is unreadable (%s); using none of it", path, exc)
+    except ValueError as exc:
+        logger.error("admin settings: settings.json is unreadable (%s); using none of it", exc)
         data = {}
     for name, value in data.items():
         setting = BY_NAME.get(name)
@@ -197,7 +209,6 @@ def overrides() -> dict[str, int]:
             logger.error("admin settings: ignoring %s=%r", name, value)
             continue
         kept[name] = value
-    _seen = (stamp, kept)
     return kept
 
 
@@ -221,16 +232,20 @@ def change(name: str, value: int | None, *, by: str) -> str | None:
     if value is not None and not _in_range(setting, value):
         raise OutOfRange(f"{name} must be a whole number from {setting.live[0]} "
                          f"to {setting.live[1]}")
-    current = dict(overrides())
-    before = current.get(name)
-    if value is None:
-        current.pop(name, None)
-        message = f"{name}: back to the deployment's value (was {before})"
-    else:
+
+    def mutate(text: str | None):
+        # From the file as it is now, under the writer's lock: not from the
+        # cached view, which another save may already have overtaken.
+        current = _valid(text)
+        before = current.get(name)
+        if value is None:
+            current.pop(name, None)
+            return current, f"{name}: back to the deployment's value (was {before})"
         current[name] = value
-        message = (f"{name}: {before} to {value}" if before is not None
-                   else f"{name}: set to {value}")
-    return adminrepo.write(adminrepo.SETTINGS, current, by=by, message=message)
+        return current, (f"{name}: {before} to {value}" if before is not None
+                         else f"{name}: set to {value}")
+
+    return adminrepo.update(adminrepo.SETTINGS, mutate, by=by)
 
 
 def effective(env: Mapping[str, str] | None = None) -> list[dict]:

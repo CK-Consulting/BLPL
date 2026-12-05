@@ -124,26 +124,61 @@ def write(name: str, data, *, by: str, message: str) -> str | None:
     Returns the new commit, or None when the file already said this: a save
     that changes nothing is not a change and must not appear as one.
     """
+    return update(name, lambda _text: (data, message), by=by)
+
+
+def update(name: str, mutate, *, by: str) -> str | None:
+    """Read ``name``, change it and commit, as one step no other writer can
+    come between.
+
+    ``mutate`` is given the file's current text (None before its first
+    change) and returns ``(data, message)``. It runs under the writer lock:
+    a caller that read the file first and wrote a whole new one afterwards
+    would let two overlapping saves each start from the same contents, and
+    the second would quietly drop what the first had set (Codex, PR #150).
+
+    If the commit fails the file is put back as it was. Readers obey the file,
+    so leaving the new one in place would be a change in force that the
+    caller is about to be told was not made.
+    """
     if name not in FILES:
         raise ValueError(f"not a file of the admin repository: {name}")
-    text = dump(data)
     with _locked():
         path = root() / name
-        if path.is_file() and path.read_text(encoding="utf-8") == text \
-                and not _git("status", "--porcelain", "--", name).strip():
+        before = path.read_text(encoding="utf-8") if path.is_file() else None
+        data, message = mutate(before)
+        text = dump(data)
+        if before == text and not _git("status", "--porcelain", "--", name).strip():
             return None
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-        _git("add", "--", name)
-        if not _git("status", "--porcelain", "--", name).strip():
-            return None
-        who = (by or "").strip() or "unknown"
-        _git("commit", "-q", "-m", message, "--", name, env={
-            "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": who,
-            "GIT_COMMITTER_NAME": _COMMITTER[0], "GIT_COMMITTER_EMAIL": _COMMITTER[1],
-        })
-        return _git("rev-parse", "HEAD").strip()
+        _replace(path, text)
+        try:
+            _git("add", "--", name)
+            if not _git("status", "--porcelain", "--", name).strip():
+                return None
+            who = (by or "").strip() or "unknown"
+            _git("commit", "-q", "-m", message, "--", name, env={
+                "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": who,
+                "GIT_COMMITTER_NAME": _COMMITTER[0], "GIT_COMMITTER_EMAIL": _COMMITTER[1],
+            })
+            return _git("rev-parse", "HEAD").strip()
+        except Exception:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                _replace(path, before)
+            try:
+                # The index as well, or the next save would find the failed
+                # one staged and commit it under its own message.
+                _git("reset", "-q", "--", name)
+            except RepoError:
+                logger.exception("admin repository: could not unstage %s", name)
+            raise
+
+
+def _replace(path: Path, text: str) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def history(limit: int = 50) -> list[dict]:

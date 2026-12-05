@@ -224,7 +224,7 @@ def test_a_change_whose_record_fails_still_stands_and_says_so(boss, repo, monkey
     def broken(*a, **k):
         raise adminrepo.RepoError("disk full")
 
-    monkeypatch.setattr(adminrepo, "write", broken)
+    monkeypatch.setattr(adminrepo, "update", broken)
     r = boss.post("/api/admin/egress/hosts", json={"host": "api.vendor.example", "ssh": False})
     assert r.status_code == 200 and r.json()["recorded"] is False
     assert "api.vendor.example" in [h["host"] for h in boss.get("/api/admin/egress").json()["hosts"]]
@@ -241,3 +241,83 @@ def test_the_history_is_behind_the_door_and_takes_no_revision_but_a_commit(clien
 
     main.entered = type(main.entered)()
     assert boss.get("/api/admin/history").status_code == 403
+
+
+def test_a_save_whose_commit_fails_leaves_the_old_value_in_force(boss, repo, monkeypatch):
+    """The file is what the server obeys. A failed save that left its new
+    file behind would be in force while the response said it was not made
+    (Codex, PR #150)."""
+    import app.main as main
+    from app import adminrepo
+
+    boss.put("/api/admin/config/BLPL_UPLOAD_MAX_MB", json={"value": 100})
+    real = adminrepo._git
+
+    def no_commits(*args, **kwargs):
+        if args[0] == "commit":
+            raise adminrepo.RepoError("disk full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(adminrepo, "_git", no_commits)
+    r = boss.put("/api/admin/config/BLPL_UPLOAD_MAX_MB", json={"value": 250})
+    assert r.status_code == 500
+    assert main.upload_max_bytes() == 100 * 1024 * 1024
+    assert json.loads((repo / "settings.json").read_text()) == {"BLPL_UPLOAD_MAX_MB": 100}
+
+    # And the failed one is not left staged for the next save to commit.
+    monkeypatch.setattr(adminrepo, "_git", real)
+    assert _git(repo, "status", "--porcelain").strip() == ""
+    boss.put("/api/admin/config/BLPL_ADMIN_IDLE_MINUTES", json={"value": 30})
+    assert json.loads((repo / "settings.json").read_text()) == {
+        "BLPL_UPLOAD_MAX_MB": 100, "BLPL_ADMIN_IDLE_MINUTES": 30}
+
+
+def test_a_first_save_that_fails_leaves_no_file(boss, repo, monkeypatch):
+    from app import adminrepo
+
+    real = adminrepo._git
+    monkeypatch.setattr(adminrepo, "_git", lambda *a, **k: (_ for _ in ()).throw(
+        adminrepo.RepoError("disk full")) if a[0] == "commit" else real(*a, **k))
+    assert boss.put("/api/admin/config/BLPL_UPLOAD_MAX_MB", json={"value": 250}).status_code == 500
+    assert not (repo / "settings.json").exists()
+
+
+def test_two_saves_that_overlap_both_survive(boss, repo):
+    """Each save writes the whole file. Reading it before taking the lock let
+    two overlapping saves start from the same contents, and the second drop
+    the first's setting (Codex, PR #150). The read is now inside the lock:
+    the second waits, and starts from what the first wrote."""
+    import threading
+
+    from app import adminconfig, adminrepo
+
+    inside, release = threading.Event(), threading.Event()
+    real = adminrepo._replace
+
+    def slow(path, text):
+        real(path, text)
+        if not inside.is_set():
+            inside.set()
+            release.wait(5)
+
+    adminrepo._replace = slow
+    try:
+        first = threading.Thread(target=adminconfig.change,
+                                 args=("BLPL_UPLOAD_MAX_MB", 250), kwargs={"by": BOSS})
+        first.start()
+        assert inside.wait(5)
+        second = threading.Thread(target=adminconfig.change,
+                                  args=("BLPL_ADMIN_IDLE_MINUTES", 30), kwargs={"by": BOSS})
+        second.start()
+        second.join(0.5)
+        assert second.is_alive(), "the second save did not wait for the first"
+        release.set()
+        first.join(5)
+        second.join(5)
+    finally:
+        adminrepo._replace = real
+        release.set()
+    assert json.loads((repo / "settings.json").read_text()) == {
+        "BLPL_UPLOAD_MAX_MB": 250, "BLPL_ADMIN_IDLE_MINUTES": 30}
+    assert len(adminrepo.history()) == 2
+
