@@ -22,13 +22,14 @@ import { TabBar } from "./components/TabBar";
 // these is a compile error rather than a pane that silently renders nothing.
 type TabId =
   | "board" | "schematic" | "preflight" | "edit" | "kicad" | "bom" | "lifecycle"
-  | "modules" | "reports" | "release" | "artifacts" | "changes";
+  | "modules" | "reports" | "release" | "artifacts" | "incoming" | "changes";
 import { Preflight } from "./components/Preflight";
 import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
 import { ReleasePanel } from "./components/ReleasePanel";
 import { DiffView } from "./components/DiffView";
 import { Outputs } from "./components/Outputs";
+import { IncomingFiles } from "./components/IncomingFiles";
 import { ChatPanel } from "./components/ChatPanel";
 import { AskChatButton } from "./components/AskChatButton";
 import { onAskChat } from "./askChat";
@@ -335,6 +336,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
           { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
           { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
+          { id: "incoming", label: "Incoming files", hint: "Uploads and fetched datasheets: what was checked, what was held and why, and the files the assistant does not read" },
           { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
         ]}
         active={tab}
@@ -408,6 +410,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           onGoTab={setTab}
         />
       )}
+      {tab === "incoming" && <IncomingFiles projectId={selected} reloadToken={reloadToken} />}
       {tab === "changes" && <DiffView projectId={selected} reloadToken={reloadToken} />}
     </>
   );
@@ -693,6 +696,8 @@ export function askReference(tab: string, openPath: string | null, board: string
       return "the release package";
     case "artifacts":
       return "the pipeline artifacts in `.pipeline/`";
+    case "incoming":
+      return "the quarantine ledger (`retrieved/quarantine.json`) and the LLM-ignore list";
     case "changes":
       return "the uncommitted changes";
     default:

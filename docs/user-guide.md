@@ -341,6 +341,7 @@ Every run, newest first, with board, start time, duration and status (`running`,
 | **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, and the review panel. | Expand a design-issue group to read it. |
 | **Release** | The release builder and the latest package. | **Build release package**, **Look up LCSC part numbers**, **Include ODB++ package as a .zip file**, **Export CircuitHub design package**, and **Download latest package: release_<date-time>.zip**, with a line under it saying which options that package was built with. |
 | **Artifacts** | Every file in `.pipeline/`, with a readable view for the main ones (design artifact, nets with a filter, coverage). | Files over 1.5 MB open raw. |
+| **Incoming files** | Every upload and fetched datasheet: what was checked, whether it was released or held and why. Below it, the files the assistant does not read. | Open a row for the detail. *Let the assistant read it* takes a file off the list. |
 | **Changes** | Everything changed since the last commit, as diffs. | Click a file to expand it. |
 
 Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed with Ctrl/⌘ + scroll, `−`, `+` and **Fit**.
