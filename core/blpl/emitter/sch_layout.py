@@ -100,6 +100,8 @@ class Placed:
     # A small part drawn hanging off one of its anchor's pins: (anchor ref,
     # anchor unit, anchor pin number, this part's pin number on that wire).
     hook: tuple[str, int, str, str] | None = None
+    # The page it is drawn on, when the layout was asked for pages.
+    page: int = 0
 
 
 @dataclass
@@ -139,6 +141,9 @@ class Block:
     y0: float = 0.0
     x1: float = 0.0
     y1: float = 0.0
+    # The page the block is on, when the layout was asked for pages; a block
+    # is never split across two.
+    page: int = 0
 
 
 def _two_pin_rotation(pins: list[dict], nets: dict[str, str]) -> int:
@@ -549,8 +554,14 @@ def layout(
     origin: tuple[float, float] = (25.4, 25.4),
     max_width: float = 380.0,
     extra_height: float = 0.0,
+    page: tuple[float, float] | None = None,
 ) -> list[Placed]:
     """Place every block, and every part in it. Blocks fill rows, left to right.
+
+    With ``page`` (the width and height a page has for blocks, from ``origin``)
+    the rows fill one page and then the next: each block and each part comes
+    back with its ``page``, in coordinates on that page. A block larger than a
+    page is alone on one, which the caller gives a larger sheet.
 
     Inside a block the anchor stands at the left and its small parts fill
     columns to its right, no taller than the anchor (or 60 mm, for a small
@@ -637,6 +648,9 @@ def layout(
             used_w = max(used_w, x)
         return used_w, y + row
 
+    if page is not None:
+        return _paged(measured, sizes, origin, page, pad, title_h)
+
     # The row width that lands on the smallest standard landscape sheet, by
     # trying each one the blocks allow. A fixed width stacked a board of four
     # wide blocks into one column on an A1 sheet that was mostly empty.
@@ -676,4 +690,49 @@ def layout(
         block.x1, block.y1 = snap(cx + bw), snap(cy + bh)
         cx = block.x1 + 2 * pad
         row_h = max(row_h, bh)
+    return placed
+
+
+def _paged(measured, sizes, origin, page, pad, title_h) -> list[Placed]:
+    """Rows of blocks on one page after another, in the blocks' order.
+
+    In order, not best fit: which page a block is on then changes only when
+    something before it grows, and a design edit is not a diff of every page.
+    """
+    # A grid step short of the page: positions are snapped, and a snap may
+    # round a frame's far edge outward.
+    usable_w, usable_h = page[0] - GRID, page[1] - GRID
+    placed: list[Placed] = []
+    number, used = 0, False
+    cx = cy = row_h = 0.0
+    for (block, local, (minx, miny, _maxx, _maxy), ends), (bw, bh) in zip(measured, sizes):
+        if bw > usable_w or bh > usable_h:
+            # Alone on a page of its own, and nothing after it on that page.
+            if used:
+                number += 1
+            cx = cy = row_h = 0.0
+            alone = True
+        else:
+            alone = False
+            if cx and cx + bw > usable_w:
+                cx, cy, row_h = 0.0, cy + row_h + 2 * pad, 0.0
+            if cy and cy + bh > usable_h:
+                number += 1
+                cx = cy = row_h = 0.0
+        offx = snap(origin[0] + cx - minx + pad)
+        offy = snap(origin[1] + cy - miny + pad + title_h)
+        for p in local:
+            placed.append(Placed(p.ref, p.unit, snap(p.x + offx), snap(p.y + offy), p.rot, p.pins, p.hook, number))
+        block.wire_paths = {k: v.moved(offx, offy) for k, v in ends.items()}
+        block.x0, block.y0 = snap(origin[0] + cx), snap(origin[1] + cy)
+        block.x1, block.y1 = snap(origin[0] + cx + bw), snap(origin[1] + cy + bh)
+        block.page = number
+        used = True
+        if alone:
+            number += 1
+            used = False
+            cx = cy = row_h = 0.0
+        else:
+            cx = cx + bw + 2 * pad
+            row_h = max(row_h, bh)
     return placed

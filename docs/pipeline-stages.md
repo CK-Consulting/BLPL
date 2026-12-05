@@ -369,7 +369,7 @@ Three things Stage 5 adds that no BOM row asked for:
 ## Stage 6 — KiCad compilation
 
 **Input**: `hdm.yaml`.
-**Output**: `.pipeline/{project}_{timestamp}.kicad_sch`, `.kicad_pcb`, `.kicad_pro`.
+**Output**: `.pipeline/{project}_{timestamp}.kicad_sch`, `.kicad_pcb`, `.kicad_pro`; the schematic's pages in `{project}_{timestamp}-sheets/` when it takes more than one; `schematic[.<board>].pdf`.
 
 Two implementations, same output shape:
 
@@ -378,9 +378,31 @@ Two implementations, same output shape:
 
 ### How the schematic is drawn
 
-Not as a grid of parts. Each part with more than two pins is the anchor of a framed block; every one- and two-pin part joins the block of the part it serves — the one its Connections row names ("at U3 pin 8"), else the one it shares its rarest net with, else the nearest on the board. Small parts are turned the conventional way round (supply up, ground down, a series part on its side) and end in a power symbol named for the rail where it reads upright, otherwise in a global label. An IC's pins end in labels, and adjacent pins on one net are tied with a single terminal. Every net name is global, the name the board uses, so schematic and board agree (local labels were 87 of one board's parity errors). Blocks are packed onto the smallest landscape sheet that holds them. See `core/blpl/emitter/sch_layout.py`.
+Not as a grid of parts. Each part with more than two pins is the anchor of a framed block; every one- and two-pin part joins the block of the part it serves — the one its Connections row names ("at U3 pin 8"), else the one it shares its rarest net with, else the nearest on the board. Small parts are turned the conventional way round (supply up, ground down, a series part on its side) and end in a power symbol named for the rail where it reads upright, otherwise in a global label. An IC's pins end in labels, and adjacent pins on one net are tied with a single terminal. Every net name is global, the name the board uses, so schematic and board agree (local labels were 87 of one board's parity errors). Blocks are packed onto the smallest landscape sheet that holds them, when that is an A4; a larger design is written as pages (below). See `core/blpl/emitter/sch_layout.py`.
 
 Passives print their engineering value (`47µF`, `4.7kΩ`), parsed from the BOM description, on the schematic and the board alike; the MPN stays in its own field.
+
+### Pages
+
+A schematic that fits one A4 is one file, written exactly as it always was. Anything larger is split, because the sheet otherwise grows with the design: pathfinder-handheld's `core` (161 parts) was a single drawing 1.48 m by 0.94 m. It is written as KiCad hierarchical sheets:
+
+```
+.pipeline/<project>[_<board>]_<stamp>.kicad_sch            the root: an index, and the file to open
+.pipeline/<project>[_<board>]_<stamp>-sheets/
+    <project>[_<board>]_<stamp>-p02.kicad_sch              one file per page, numbered from 2
+    <project>[_<board>]_<stamp>-p03.kicad_sch
+.pipeline/schematic[.<board>].pdf                          every page, in order
+```
+
+- **The root** is page 1. It holds a box per page with the blocks on it written beside it, and the `PWR_FLAG`s. It holds no part.
+- **A page** is an A4 with blocks packed onto it in rows, in the design's own block order: an edit moves what follows it and nothing before it. A block is never split. One too large for an A4 (an MCU with its decoupling) has a page to itself, on the smallest standard sheet that holds it, so not every page is A4.
+- **Nets join by name.** Every net already ends in a global label or a power symbol, so a net on two pages is one net and there are no sheet pins. `#PWR` references are numbered across the pages, not per page.
+- **Everything that takes "the schematic" takes the root**: ERC, the netlist, Stage 8's analyzers and the BOM check all follow it to the pages, and `kicad-cli sch erc` on it reports every sheet. The pages are in a folder so that nothing looking for the newest `*.kicad_sch` in `.pipeline/` can find one of them and check it as if it were the board.
+- **`emitter_report[.<board>].json`** lists the files under `schematic`: `root`, `pages` (paths under `.pipeline/`, in order; empty for one sheet) and `pdf` (`ok`, `skipped`, `reason`).
+
+The PDF is `kicad-cli sch export pdf` on the root: one PDF page per sheet, each at its sheet's paper size, the index first. It is written for a one-sheet schematic too. Where there is no `kicad-cli` it is skipped; where the export fails Stage 6 says so on stderr and in the report and still succeeds. Either way the PDF of an earlier compile is removed first, so one that is there is always this schematic's.
+
+In `kicad/` the pages are published flat beside the root, as `<project>-p02.kicad_sch` and so on, and the root is rewritten (through the s-expression parser) to name them there; `libs/` holds the symbols of every page. Pages a later, shorter run no longer has are removed.
 
 ### The tracked copy: `kicad/`
 
@@ -388,6 +410,7 @@ Passives print their engineering value (`47µF`, `4.7kΩ`), parsed from the BOM 
 
 ```
 <board dir>/kicad/<project>.kicad_pro / .kicad_sch / .kicad_pcb
+<board dir>/kicad/<project>-pNN.kicad_sch   the schematic's pages, when it has them
 <board dir>/kicad/libs/            the symbols and footprints this board uses, and nothing else
 <board dir>/kicad/sym-lib-table    ${KIPRJMOD}-relative, so it opens on anyone's machine
 <board dir>/kicad/fp-lib-table

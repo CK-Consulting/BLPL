@@ -638,7 +638,10 @@ def sourcing_gaps(schematic: Path, *, timeout: int = 180) -> dict:
         return {"ok": True, "skipped": True, "reason": "this kicad-happy checkout has no bom_manager.py"}
 
     try:
-        res = run_script(path, ["analyze", str(schematic), "--json"], timeout=timeout)
+        # --recursive: a schematic written as pages has its parts in the page
+        # files, and without it the analyzer reads the index alone and reports
+        # a board of no parts with nothing missing (68 BOM lines read as 0).
+        res = run_script(path, ["analyze", str(schematic), "--json", "--recursive"], timeout=timeout)
     except Exception as exc:
         return {"ok": False, "skipped": False, "reason": f"{type(exc).__name__}: {exc}"}
     if not isinstance(res.data, dict):

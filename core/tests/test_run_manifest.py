@@ -175,6 +175,9 @@ KNOWN = [
     "nets.sb-ant.json", "hdm.yaml", "hdm.core.yaml", "manual_library_work.md",
     "pathfinder-handheld_core_2026-10-24_052630Z.kicad_sch",
     "pathfinder-handheld_core_2026-10-24_052630Z.kicad_pcb",
+    "pathfinder-handheld_core_2026-10-24_052630Z-sheets/pathfinder-handheld_core_2026-10-24_052630Z-p02.kicad_sch",
+    "verdacor-ear-tag-bm20_2026-11-10_183920Z-sheets/verdacor-ear-tag-bm20_2026-11-10_183920Z-p11.kicad_sch",
+    "schematic.pdf", "schematic.core.pdf", "schematic.sb-ant.pdf",
     "verdacor-ear-tag-bm20_2026-11-10_183920Z.kicad_pro",
     "verdacor-ear-tag-bm20_2026-11-10_183920Z.kicad_prl",
     "sym-lib-table", "fp-lib-table.core", "lib-items.core.json",
@@ -206,6 +209,10 @@ def test_the_board_is_taken_out_of_the_name_wherever_it_is_written() -> None:
     assert s("review.core/spice.json", BOARDS) == ("review/spice.json", "core")
     assert s("review/spice.json", BOARDS) == ("review/spice.json", None)
     assert s("p_core_2026-10-24_052630Z.kicad_pcb", BOARDS) == ("p_2026-10-24_052630Z.kicad_pcb", "core")
+    # A schematic's page has the board in its folder's name and in its own.
+    assert s("p_core_2026-10-24_052630Z-sheets/p_core_2026-10-24_052630Z-p02.kicad_sch", BOARDS) == (
+        "p_2026-10-24_052630Z-sheets/p_2026-10-24_052630Z-p02.kicad_sch", "core")
+    assert s("schematic.sb-ant.pdf", BOARDS) == ("schematic.pdf", "sb-ant")
     # sb-ant, not a board called ant with "sb-" left in the name.
     assert s("bom.sb-ant.json", BOARDS) == ("bom.json", "sb-ant")
     # A report whose own name contains a dot is not a board qualifier.
@@ -229,3 +236,13 @@ def test_working_files_are_marked_so_a_list_can_fold_them_away() -> None:
 def test_a_stage_the_catalogue_names_is_one_the_run_log_names() -> None:
     known = set(cli._STAGE_ORDER) | {"review-panel", "crossboard"}
     assert {e.stage for e in artifact_catalog.CATALOG} <= known
+
+
+def test_a_schematic_page_is_described_as_a_page_and_the_root_as_the_schematic() -> None:
+    page = artifact_catalog.describe(
+        "p_core_2026-10-24_052630Z-sheets/p_core_2026-10-24_052630Z-p02.kicad_sch", BOARDS)
+    root = artifact_catalog.describe("p_core_2026-10-24_052630Z.kicad_sch", BOARDS)
+    assert (page["title"], page["board"], page["stage"]) == ("Schematic page", "core", "stage6")
+    assert (root["title"], root["board"]) == ("Schematic", "core")
+    pdf = artifact_catalog.describe("schematic.core.pdf", BOARDS)
+    assert (pdf["title"], pdf["board"], pdf["shown_in"]) == ("Schematic (PDF)", "core", "schematic")
