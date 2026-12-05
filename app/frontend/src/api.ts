@@ -354,6 +354,9 @@ export type Settings = {
   secrets: SecretMeta[];
   /** Shows Settings → Admin. The admin routes check for themselves. */
   is_admin?: boolean;
+  /** Which administrator this account is, and the categories of configuration
+   *  it may change. An admin with none reads the admin side and no more. */
+  admin?: { role: "super_admin" | "admin" | null; privileges: string[] };
 };
 
 /** Settings → Admin → Network access (GET /api/admin/egress). */

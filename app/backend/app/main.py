@@ -99,6 +99,7 @@ from . import (
     llm_resolver,
     mailer,
     openstate,
+    instanceroles,
     projectacl,
     projectrights,
     projectkey,
@@ -1244,7 +1245,11 @@ def get_settings(
             for m in keystore.list_meta(session, user)
         ],
         # Shows Settings -> Admin; every admin route checks for itself.
-        "is_admin": egress.is_admin(user),
+        "is_admin": instanceroles.is_admin(session, user),
+        # Which kind, and which categories of configuration this account may
+        # change. A role with no privileges reads the admin side and no more.
+        "admin": {"role": instanceroles.role_of(session, user),
+                  "privileges": instanceroles.privileges_of(session, user)},
     }
 
 
@@ -1601,18 +1606,114 @@ def _check_egress(targets: list) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def require_admin(user: User = Depends(require_onboarded)) -> User:
-    """An administrator: BLPL_ADMIN_EMAILS names their verified email.
+def require_admin(user: User = Depends(require_onboarded),
+                  session: Session = Depends(session_scope)) -> User:
+    """An administrator of this installation: the super admin, an account the
+    super admin granted the role, or an address in BLPL_ADMIN_EMAILS.
 
     404 for anyone else, as for a route that does not exist: the admin
-    surface is not something an ordinary account needs to learn about."""
-    if not egress.is_admin(user):
+    surface is not something an ordinary account needs to learn about.
+
+    This is the right to *see* the admin side. A route that changes something
+    asks for the category it changes with ``require_category``."""
+    if not instanceroles.is_admin(session, user):
         raise HTTPException(status_code=404, detail="Not Found")
     return user
 
 
+def require_category(category: str):
+    """A dependency: an administrator who may change ``category``.
+
+    403 rather than 404 for an admin without it. They can already see the
+    admin side, so there is nothing to hide, and "you may read this and not
+    change it" is what they need to be told."""
+    if category not in instanceroles.CATEGORIES:
+        raise ValueError(f"not a configuration category: {category}")
+
+    def check(user: User = Depends(require_admin),
+              session: Session = Depends(session_scope)) -> User:
+        if not instanceroles.can(session, user, category):
+            raise HTTPException(status_code=403, detail=(
+                f"changing this needs the {category} privilege, "
+                "which the super admin can grant you"))
+        return user
+
+    return check
+
+
+def require_super_admin(user: User = Depends(require_admin)) -> User:
+    """The one account the deployment names. 403 for any other admin, for the
+    reason above."""
+    if not instanceroles.is_super_admin(user):
+        raise HTTPException(status_code=403, detail="only the super admin can do that")
+    return user
+
+
+@app.get("/api/admin/roles")
+def get_admin_roles(user: User = Depends(require_admin),
+                    session: Session = Depends(session_scope)) -> dict:
+    """Who administers this installation, what each may change, and the
+    record of every grant. Any admin may read it: who else can change the
+    server is something an administrator is entitled to know."""
+    return instanceroles.listing(session)
+
+
+@app.get("/api/admin/users")
+def get_admin_users(user: User = Depends(require_admin),
+                    session: Session = Depends(session_scope)) -> dict:
+    """Every account that has signed in, with its role here. Metadata only:
+    nothing of a user's keys, endpoints or projects' contents."""
+    rows = session.scalars(select(User).where(User.clerk_user_id.is_not(None))
+                           .order_by(User.email, User.id))
+    return {"users": [
+        {"id": u.id, "email": u.email, "created_at": u.created_at,
+         "last_seen_at": u.last_seen_at, "onboarded": u.profile_completed_at is not None,
+         "projects": len(u.memberships),
+         "role": instanceroles.role_of(session, u),
+         "privileges": instanceroles.privileges_of(session, u)}
+        for u in rows]}
+
+
+class AdminPrivilegesBody(BaseModel):
+    privileges: list[str] = []
+
+
+@app.put("/api/admin/roles/{user_id}")
+def put_admin_role(user_id: int, body: AdminPrivilegesBody,
+                   user: User = Depends(require_super_admin),
+                   session: Session = Depends(session_scope)) -> dict:
+    """Make an account an admin holding exactly these categories, or replace
+    what an admin holds. With none, they read the admin side and change
+    nothing."""
+    target = session.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="no such account")
+    try:
+        held = instanceroles.grant(session, user, target, body.privileges)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except instanceroles.UnknownCategory as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    logger.info("roles: %s set %s to admin (%s)", user.email, target.email,
+                ", ".join(held) or "read only")
+    return {"ok": True, "role": instanceroles.ADMIN, "privileges": held}
+
+
+@app.delete("/api/admin/roles/{user_id}")
+def delete_admin_role(user_id: int, user: User = Depends(require_super_admin),
+                      session: Session = Depends(session_scope)) -> dict:
+    target = session.get(User, user_id)
+    if target is None or not instanceroles.revoke(session, user, target):
+        raise HTTPException(status_code=404, detail="that account holds no granted admin role")
+    logger.info("roles: %s removed %s as admin", user.email, target.email)
+    return {"ok": True}
+
+
 @app.get("/api/blob-store")
-def blob_store_status(user: User = Depends(require_onboarded)) -> dict:
+def blob_store_status(user: User = Depends(require_onboarded),
+                      session: Session = Depends(session_scope)) -> dict:
     """Whether large files have a bucket to go to, for a screen to say so.
 
     A yes or no for any member. The host is for an administrator only (a
@@ -1626,9 +1727,9 @@ def blob_store_status(user: User = Depends(require_onboarded)) -> dict:
         cfg = blobstore.Config.from_env()
     except blobstore.NotConfigured as exc:
         return {"configured": False, "host": None,
-                "reason": str(exc) if egress.is_admin(user) else ""}
+                "reason": str(exc) if instanceroles.is_admin(session, user) else ""}
     return {"configured": True,
-            "host": urlparse(cfg.endpoint).netloc if egress.is_admin(user) else None,
+            "host": urlparse(cfg.endpoint).netloc if instanceroles.is_admin(session, user) else None,
             "reason": ""}
 
 
@@ -1658,7 +1759,7 @@ def _manifest_rel(folder: str) -> str:
 
 @app.post("/api/projects/{project_id}/blob-pointers/register")
 def register_blob_pointers(project_id: str, body: RegisterBlobsBody,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_category(instanceroles.STORAGE)),
     session: Session = Depends(session_scope),
     master_key: bytes = Depends(require_master_key)) -> dict:
     """Turn the hash entries of one blobs.json into pointers issued to this
@@ -1759,7 +1860,8 @@ class EgressHostBody(BaseModel):
 
 
 @app.post("/api/admin/egress/hosts")
-def add_admin_egress_host(body: EgressHostBody, user: User = Depends(require_admin),
+def add_admin_egress_host(body: EgressHostBody,
+                          user: User = Depends(require_category(instanceroles.NETWORK)),
                           session: Session = Depends(session_scope)) -> dict:
     """Allow a host for every run, from the next new connection: Squid asks
     the control plane per host, so nothing is reloaded."""
@@ -1772,7 +1874,8 @@ def add_admin_egress_host(body: EgressHostBody, user: User = Depends(require_adm
 
 
 @app.delete("/api/admin/egress/hosts/{host}")
-def remove_admin_egress_host(host: str, user: User = Depends(require_admin),
+def remove_admin_egress_host(host: str,
+                             user: User = Depends(require_category(instanceroles.NETWORK)),
                              session: Session = Depends(session_scope)) -> dict:
     if not egress.remove_host(session, user, host):
         raise HTTPException(status_code=404, detail=f"{host} is not on the server-wide list")

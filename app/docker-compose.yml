@@ -245,8 +245,14 @@ services:
       # LLM endpoint no run could reach (plain http, a private address).
       - BLPL_RUNS_IN_WORKSPACE=${BLPL_RUNS_IN_WORKSPACE:-0}
       - BLPL_EGRESS_SOCKET=/app/data/egress/decide.sock
-      # Who sees Settings -> Admin (network access): verified emails, comma
-      # separated. Nobody when empty.
+      # The one account that may make administrators and holds every admin
+      # privilege: its verified email. Set here and nowhere in the app, so
+      # that who may grant the admin role is not something an admin can edit.
+      # Nobody when empty.
+      - BLPL_SUPER_ADMIN=${BLPL_SUPER_ADMIN:-}
+      # The older setting, still honoured: verified emails, comma separated,
+      # each an admin who may change network access and blob storage. Prefer
+      # granting the role from the super admin's account.
       - BLPL_ADMIN_EMAILS=${BLPL_ADMIN_EMAILS:-}
       - BLPL_AGENT_DIR_ROOT=/app/data/agents
       - BLPL_SANDBOX_HOST_AGENT_DIRS=${BLPL_HOST_REPO_DIR:+${BLPL_HOST_REPO_DIR}/app/data/agents}

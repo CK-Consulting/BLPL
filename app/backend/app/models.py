@@ -938,3 +938,42 @@ class EgressHostEvent(Base):
     )
     email: Mapped[str] = mapped_column(String(320), default="")
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class InstanceAdmin(Base):
+    """An account the super admin made an administrator of this installation.
+
+    The row is the role: the right to see the admin side. ``privileges`` is
+    the list of configuration categories this admin may also change
+    (instanceroles.CATEGORIES), empty for one who only reads. The super admin
+    has no row here; the deployment names that account, so that who may make
+    administrators is not something an administrator can edit.
+    """
+
+    __tablename__ = "instance_admin"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    privileges: Mapped[list] = mapped_column(JSON, default=list)
+    granted_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class InstanceAdminEvent(Base):
+    """Who was made an admin, changed or removed, by whom, and when.
+    Append-only. Addresses are copied in rather than joined, so the record
+    still names both people after either account is gone."""
+
+    __tablename__ = "instance_admin_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_email: Mapped[str] = mapped_column(String(320), default="")
+    target_email: Mapped[str] = mapped_column(String(320), default="")
+    # granted | changed | revoked
+    action: Mapped[str] = mapped_column(String(8))
+    detail: Mapped[str] = mapped_column(String(400), default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
