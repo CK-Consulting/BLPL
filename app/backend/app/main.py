@@ -64,6 +64,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 # Annotations are lazy (from __future__), which hid that these were never
@@ -99,6 +100,7 @@ from . import (
     mailer,
     openstate,
     projectacl,
+    projectrights,
     projectkey,
     run_options,
     profile as profile_mod,
@@ -546,6 +548,53 @@ def require_onboarded(user: User = Depends(require_user)) -> User:
     return user
 
 
+def _project_gate(
+    request: Request,
+    project_id: str,
+    user: User = Depends(require_user),
+    session: Session = Depends(session_scope),
+) -> None:
+    """Refuse a member whose grants on this project do not cover the route.
+
+    Attached to every route under a project that changes something (see
+    _ProjectRoute), from the one table in projectrights, so the check is not a
+    line each handler has to remember. It runs before the body is validated,
+    which is what lets one test walk every such route with an empty request
+    and see a read-only member refused by all of them.
+
+    A non-member gets the 404 every project route gives them, here rather than
+    later, so that what a stranger sees does not depend on which check a
+    handler happens to reach first.
+    """
+    need = projectrights.required(request.method, request.scope["route"].path)
+    row = projectacl.membership(session, user, project_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
+    if need == projectrights.OWNER:
+        if row.role != projectacl.OWNER:
+            raise HTTPException(status_code=403, detail=projectrights.refusal(need))
+    elif need in projectacl.PRIVILEGES and not getattr(row, f"can_{need}"):
+        raise HTTPException(status_code=403, detail=projectrights.refusal(need))
+
+
+class _ProjectRoute(APIRoute):
+    """A route that knows what it needs of a project member.
+
+    Looked up when the route is declared, so a route that changes a project
+    and is missing from projectrights.ROUTES fails the import rather than
+    shipping unchecked.
+    """
+
+    def __init__(self, path: str, endpoint, **kwargs):
+        needs = {projectrights.required(m, path) for m in (kwargs.get("methods") or ["GET"])}
+        if needs & {projectrights.OWNER, *projectacl.PRIVILEGES}:
+            kwargs["dependencies"] = [*(kwargs.get("dependencies") or []), Depends(_project_gate)]
+        super().__init__(path, endpoint, **kwargs)
+
+
+app.router.route_class = _ProjectRoute
+
+
 def require_master_key(request: Request, user: User = Depends(require_user)) -> bytes:
     """The unlocked master key for this session, or 423 Locked.
 
@@ -682,6 +731,12 @@ def authz_gate(
             # Raises exactly as every other project route does when the caller
             # is not a member.
             _project_dir(session, user, project_id)
+            # The desktop is an editor over a writable mount, with no way to
+            # hand one person a read-only view of it: opening it is writing.
+            try:
+                projectacl.require(session, user, project_id, projectacl.WRITE)
+            except projectacl.NotPermitted:
+                raise HTTPException(status_code=403, detail="read-only on the mounted project")
         else:
             known = set(session.execute(select(Project.name)).scalars())
             if workspace_files.mount_absent():
@@ -695,14 +750,16 @@ def authz_gate(
                     mounted = {d.name for d in PROJECTS_ROOT.iterdir() if d.is_dir()}
                 except FileNotFoundError:
                     mounted = set()
-            mine = {p.name for p in projectacl.visible(session, user)}
+            # Writable ones only, for the reason above: the desktop edits.
+            mine = {m.project.name for m in user.memberships if m.can_write}
             # Checked against `visible`, not `require_member` in a loop: one
             # query, and a sealed project does not become a 423 that would deny
             # the whole desktop over one project nobody has opened yet. Its
             # files are ciphertext on disk either way — useless in KiCad, but
             # not a leak.
             if not ((mounted & known) <= mine):
-                raise HTTPException(status_code=403, detail="not a member of every mounted project")
+                raise HTTPException(
+                    status_code=403, detail="cannot write to every mounted project")
     except HTTPException as exc:
         # 401 is the one code worth preserving: it is what nginx expects for
         # "not signed in", and it is already correct. Everything else becomes
@@ -2014,6 +2071,7 @@ def list_projects(
     not who it belongs to, and it never will.
     """
     out = []
+    mine = {m.project_id: m for m in user.memberships}
     for project in projectacl.visible(session, user):
         d = PROJECTS_ROOT / project.name
         sealed = workspace.is_sealed(PROJECTS_ROOT, project.name)
@@ -2039,6 +2097,9 @@ def list_projects(
                 "is_git": None if unknown else (d / ".git").is_dir(),
                 "fab": None if unknown else _fab_readiness(pipeline),
                 "owned": project.owner_id == user.id,
+                # What this user may do here beyond reading, so a screen can
+                # say "read-only" before a save is refused rather than after.
+                "privileges": projectacl.privileges_of(mine[project.id]),
                 "shared_with": len(project.members) - 1,
             }
         )
@@ -2670,6 +2731,13 @@ class ShareBody(BaseModel):
     # address again. Without it, an unknown address is refused with a 404 so the
     # confirmation cannot be skipped by a client that forgets to ask.
     confirmed_new_account: bool = False
+    # What they may do beyond reading. Empty when omitted, so a client that
+    # does not ask shares read-only rather than whatever was once the default.
+    privileges: list[str] = []
+
+
+class PrivilegesBody(BaseModel):
+    privileges: list[str] = []
 
 
 @app.post("/api/projects/{project_id}/open")
@@ -2865,8 +2933,9 @@ def list_members(
     return {
         "owned_by_me": project.owner_id == user.id,
         "members": [
-            {"id": u.id, "email": u.email, "role": role, "is_you": u.id == user.id}
-            for u, role in projectacl.members(session, project)
+            {"id": m.user.id, "email": m.user.email, "role": m.role,
+             "is_you": m.user_id == user.id, "privileges": projectacl.privileges_of(m)}
+            for m in projectacl.members(session, project)
         ],
         # Shown to every member, not just the owner: an outstanding invitation is
         # someone who is about to be able to read this, and that is worth seeing
@@ -2876,6 +2945,7 @@ def list_members(
                 "id": inv.id,
                 "email": inv.invitee.email,
                 "expires_at": inv.expires_at.isoformat(),
+                "privileges": projectacl.privileges_of(inv),
             }
             for inv in projectacl.outstanding(session, project)
         ],
@@ -2992,9 +3062,12 @@ def add_member(
             target,
             ttl=projectacl.SECRET_INVITATION_TTL if not known else None,
             wrapped_key=wrapped,
+            privileges=body.privileges,
         )
     except projectacl.AlreadyAMember:
         raise HTTPException(status_code=409, detail=f"{address} can already open this project")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     # For someone who already has a key, seal straight to it — strictly better
     # than a secret in an email, and it needs no link.
@@ -3011,10 +3084,12 @@ def add_member(
         )
         background.add_task(mailer.send, target.email, subject, body_text)
 
-    activity.record(session, project, user, activity.SHARED, f"invited {target.email}")
+    activity.record(session, project, user, activity.SHARED,
+                    f"invited {target.email} to {_access_words(invitation)}")
     return {
         "ok": True,
         "invited": target.email,
+        "privileges": projectacl.privileges_of(invitation),
         "invitation_id": invitation.id,
         "expires_at": invitation.expires_at.isoformat(),
         # So the UI can say which kind of invitation went out. They differ in
@@ -3024,6 +3099,46 @@ def add_member(
         # instead of implying a notice that was never sent.
         "emailed": bool(target.email) and mailer.configured(),
     }
+
+
+def _access_words(row) -> str:
+    """What a membership or invitation allows, for the activity feed."""
+    return ", ".join(["read", *projectacl.privileges_of(row)])
+
+
+@app.put("/api/projects/{project_id}/members/{user_id}")
+def set_member_privileges(
+    project_id: str,
+    user_id: int,
+    body: PrivilegesBody,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+) -> dict:
+    """Replace what one member may do beyond reading. The owner's call alone,
+    and recorded in the activity feed with what it was before: a change in who
+    can alter a project is itself a change worth being able to trace."""
+    try:
+        project = projectacl.require_owner(session, user, project_id)
+    except projectacl.NoSuchProject:
+        raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
+    except projectacl.NotTheOwner:
+        raise HTTPException(status_code=403, detail="only the owner can change what a member may do")
+    try:
+        before = projectacl.set_privileges(session, project, user_id, body.privileges)
+    except projectacl.NotTheOwner as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="no such member of this project")
+    row = next(m for m in projectacl.members(session, project) if m.user_id == user_id)
+    after = projectacl.privileges_of(row)
+    if after != before:
+        activity.record(
+            session, project, user, activity.SHARED,
+            f"changed {row.user.email or f'user {user_id}'} from "
+            f"{', '.join(['read', *before])} to {_access_words(row)}")
+    return {"ok": True, "privileges": after}
 
 
 @app.delete("/api/projects/{project_id}/members/{user_id}")
@@ -3358,11 +3473,11 @@ def set_git_remote(
     https://, ssh:// or user@host:path, never a path on this server.
     """
     try:
-        projectacl.require_owner(session, user, project_id)
+        project = projectacl.require(session, user, project_id, projectacl.SETTINGS)
     except projectacl.NoSuchProject:
         raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
-    except projectacl.NotTheOwner:
-        raise HTTPException(status_code=403, detail="only the owner can set this project's remote")
+    except projectacl.NotPermitted as exc:
+        raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
     checkout = _project_dir(session, user, project_id,
                             agent_ready=workspace_files.enabled())
     try:
@@ -3374,7 +3489,25 @@ def set_git_remote(
             st = projects.status(project_id, checkout=checkout)
     except ProjectError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # These four settings live in the database or in git's own config, so no
+    # commit shows them changing. The feed is their record. The host only: a
+    # remote URL can carry a token.
+    activity.record(session, project, user, activity.SETTINGS,
+                    f"git remote: {_remote_host(body.url) or 'changed'}")
     return {"ok": True, "remote_name": st.remote_name, "remote_url": st.remote_url}
+
+
+def _remote_host(url: str) -> str:
+    """The host of a remote, for a log line that must not hold a credential."""
+    from urllib.parse import urlparse
+
+    url = (url or "").strip()
+    if "://" not in url and "@" in url and ":" in url:  # git@host:path
+        return url.split("@", 1)[1].split(":", 1)[0]
+    try:
+        return urlparse(url).hostname or ""
+    except ValueError:
+        return ""
 
 
 class IdentityBody(BaseModel):
@@ -3558,18 +3691,20 @@ def put_push_policy(
     remote is: it decides where every member's work goes and when, and whether
     unpushed work may sit on this server alone is the owner's risk to take."""
     try:
-        project = projectacl.require_owner(session, user, project_id)
+        project = projectacl.require(session, user, project_id, projectacl.SETTINGS)
     except projectacl.NoSuchProject:
         raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
-    except projectacl.NotTheOwner:
-        raise HTTPException(
-            status_code=403, detail="only the owner can change this project's push policy"
-        )
+    except projectacl.NotPermitted as exc:
+        raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
+    was = project.push_policy
     try:
         project.push_policy = autopush.validate_policy(body.policy)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     session.flush()
+    if project.push_policy != was:
+        activity.record(session, project, user, activity.SETTINGS,
+                        f"push policy: {was} to {project.push_policy}")
     return {
         "ok": True,
         "push_policy": project.push_policy,
@@ -3592,18 +3727,21 @@ def put_idle_seal(
     only: it decides how long every member's files stay decrypted on the
     server after the last of them stops working. Null restores the default."""
     try:
-        project = projectacl.require_owner(session, user, project_id)
+        project = projectacl.require(session, user, project_id, projectacl.SETTINGS)
     except projectacl.NoSuchProject:
         raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
-    except projectacl.NotTheOwner:
-        raise HTTPException(
-            status_code=403, detail="only the owner can change how long this project stays open"
-        )
+    except projectacl.NotPermitted as exc:
+        raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
+    was = project.idle_seal_minutes
     try:
         project.idle_seal_minutes = idlepolicy.validate(body.minutes)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     session.flush()
+    if project.idle_seal_minutes != was:
+        activity.record(
+            session, project, user, activity.SETTINGS,
+            f"idle seal: {was or 'default'} to {project.idle_seal_minutes or 'default'} minutes")
     return {
         "ok": True,
         "idle_seal_minutes": project.idle_seal_minutes,
@@ -7697,14 +7835,14 @@ def update_policy(
     it belongs with whoever owns the project.
     """
     try:
-        project = projectacl.require_owner(session, user, project_id)
+        project = projectacl.require(session, user, project_id, projectacl.SETTINGS)
     except projectacl.NoSuchProject:
         raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
-    except projectacl.NotTheOwner:
-        raise HTTPException(
-            status_code=403, detail="only the owner can change what this project shares"
-        )
+    except projectacl.NotPermitted as exc:
+        raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
     _record_policy(session, project, body, actor_id=user.id)
+    activity.record(session, project, user, activity.SETTINGS,
+                    f"library sharing: contribute {body.contribute}, consume {body.consume}")
     return read_policy(project_id, user=user, session=session)
 
 
@@ -8623,7 +8761,13 @@ def stop_run(
     sets a flag its next heartbeat reads. Reporting it as already dead would be
     claiming something that has not happened yet.
     """
-    _visible_run(session, user, run_id)
+    run = _visible_run(session, user, run_id)
+    # Reached by run id, so the table in projectrights never sees it: stopping
+    # a run changes what the project ends up holding, as starting one does.
+    try:
+        projectacl.require(session, user, run.project.name, projectacl.WRITE)
+    except projectacl.NotPermitted as exc:
+        raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
     return {"ok": True, "stopped": runqueue.request_cancel(session, run_id)}
 
 

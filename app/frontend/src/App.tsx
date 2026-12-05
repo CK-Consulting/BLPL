@@ -230,6 +230,9 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         <option key={p.id} value={p.id}>
           {p.fab?.blocked ? "⚠ " : ""}
           {p.id} ({p.markdown_files} md{p.has_pcb ? ", board" : ""})
+          {/* Said in the picker, before anything is tried: a save the server
+              will refuse should not be the way someone finds out. */}
+          {p.privileges && !p.privileges.includes("write") ? " · read-only" : ""}
         </option>
       ))}
     </select>

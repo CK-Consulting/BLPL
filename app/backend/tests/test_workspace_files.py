@@ -653,7 +653,7 @@ def test_a_removed_members_checkout_goes_through_the_agent(client, second_user, 
 
     sign_in(client)
     client.post("/api/projects/init", json=init_body("scratch"))
-    client.post("/api/projects/scratch/members", json={"email": "other@example.com"})
+    client.post("/api/projects/scratch/members", json={"email": "other@example.com", "privileges": ["write"]})
     inv = second_user.get("/api/invitations").json()[0]["id"]
     second_user.post(f"/api/invitations/{inv}/accept")
     assert second_user.get("/api/projects/scratch/tree").status_code == 200
@@ -821,7 +821,7 @@ def test_every_agent_operation_holds_the_projects_gate(client, second_user, monk
         r = getattr(client, method)(url, **kw)
         assert r.status_code < 500, (url, r.status_code, r.text[:200])
     # A member's worktree is made through the agent, and removed through it.
-    client.post(f"{p}/members", json={"email": "other@example.com"})
+    client.post(f"{p}/members", json={"email": "other@example.com", "privileges": ["write"]})
     inv = second_user.get("/api/invitations").json()[0]["id"]
     second_user.post(f"/api/invitations/{inv}/accept")
     second_user.get(f"{p}/tree")

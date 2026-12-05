@@ -13,6 +13,12 @@ Two rules, and both are about what a refusal reveals:
   then the caller is already a member and the project's existence is not a
   secret from them. Telling them "you are not the owner" is useful and leaks
   nothing they did not know.
+
+A member's row is the right to read and nothing more. What else they may do is
+four separate grants on that row (``PRIVILEGES``), made by the owner, and a
+member without the one an action needs gets the same **403** for the same
+reason. Which action needs which is not decided here but in ``projectrights``,
+once per route.
 """
 
 from __future__ import annotations
@@ -26,6 +32,14 @@ from .models import Project, ProjectInvitation, ProjectMember, User
 
 OWNER = "owner"
 MEMBER = "member"
+
+# What an owner can grant a member beyond reading. Separate rather than
+# levels: each is its own decision, and none implies another.
+WRITE = "write"
+ARCHIVE = "archive"
+DELETE = "delete"
+SETTINGS = "settings"
+PRIVILEGES = (WRITE, ARCHIVE, DELETE, SETTINGS)
 
 PENDING = "pending"
 ACCEPTED = "accepted"
@@ -68,6 +82,29 @@ class NotTheOwner(PermissionError):
     """A member tried something only the owner may do."""
 
 
+class NotPermitted(PermissionError):
+    """A member tried something their grants on this project do not cover."""
+
+    def __init__(self, name: str, privilege: str):
+        super().__init__(name)
+        self.privilege = privilege
+
+
+def _granted(privileges) -> dict[str, bool]:
+    """The four columns for a set of privilege names, refusing a name that is
+    not one: a typo must not read as a grant that was quietly not made."""
+    wanted = set(privileges or ())
+    unknown = wanted - set(PRIVILEGES)
+    if unknown:
+        raise ValueError(f"not a project privilege: {', '.join(sorted(unknown))}")
+    return {f"can_{p}": p in wanted for p in PRIVILEGES}
+
+
+def privileges_of(row) -> list[str]:
+    """What a membership or an invitation grants, in the order they are listed."""
+    return [p for p in PRIVILEGES if getattr(row, f"can_{p}")]
+
+
 def create(session: Session, owner: User, name: str, remote: str = "", branch: str = "main") -> Project:
     """Register a project and make its creator the owner.
 
@@ -78,7 +115,8 @@ def create(session: Session, owner: User, name: str, remote: str = "", branch: s
     project = Project(name=name, owner_id=owner.id, remote=remote, branch=branch)
     session.add(project)
     session.flush()
-    session.add(ProjectMember(project_id=project.id, user_id=owner.id, role=OWNER))
+    session.add(ProjectMember(project_id=project.id, user_id=owner.id, role=OWNER,
+                              **_granted(PRIVILEGES)))
     session.flush()
     return project
 
@@ -107,6 +145,31 @@ def require_member(session: Session, user: User, name: str) -> Project:
     return project
 
 
+def membership(session: Session, user: User, name: str) -> ProjectMember | None:
+    """This user's row on the project of that name, if they have one."""
+    return session.scalar(
+        select(ProjectMember)
+        .join(Project, ProjectMember.project_id == Project.id)
+        .where(Project.name == name, ProjectMember.user_id == user.id)
+    )
+
+
+def require(session: Session, user: User, name: str, privilege: str) -> Project:
+    """The project, if this user's membership grants ``privilege``.
+
+    Membership first, as in require_owner and for the same reason: a stranger
+    learns nothing, a member learns which grant they lack.
+    """
+    if privilege not in PRIVILEGES:
+        raise ValueError(f"not a project privilege: {privilege}")
+    row = membership(session, user, name)
+    if row is None:
+        raise NoSuchProject(name)
+    if not getattr(row, f"can_{privilege}"):
+        raise NotPermitted(name, privilege)
+    return row.project
+
+
 def require_owner(session: Session, user: User, name: str) -> Project:
     """The project, if this user owns it.
 
@@ -120,17 +183,42 @@ def require_owner(session: Session, user: User, name: str) -> Project:
     return project
 
 
-def members(session: Session, project: Project) -> list[tuple[User, str]]:
-    rows = session.scalars(
+def members(session: Session, project: Project) -> list[ProjectMember]:
+    return list(session.scalars(
         select(ProjectMember)
         .where(ProjectMember.project_id == project.id)
         .order_by(ProjectMember.id)
+    ))
+
+
+def set_privileges(session: Session, project: Project, user_id: int, privileges) -> list[str]:
+    """Replace what one member may do beyond reading. Returns what they had.
+
+    The whole set rather than one flag at a time, so "take write away" and
+    "grant settings" are the same call and neither can be half applied. The
+    owner's are not changeable: an owner who could not write to, or delete,
+    their own project would have a project nobody can fully act on.
+    """
+    if user_id == project.owner_id:
+        raise NotTheOwner("the owner always has every privilege on their own project")
+    granted = _granted(privileges)
+    row = session.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == project.id, ProjectMember.user_id == user_id
+        )
     )
-    return [(row.user, row.role) for row in rows]
+    if row is None:
+        raise LookupError(str(user_id))
+    before = privileges_of(row)
+    for column, value in granted.items():
+        setattr(row, column, value)
+    session.flush()
+    return before
 
 
-def share(session: Session, project: Project, with_user: User) -> bool:
-    """Add someone to a project. Returns False if they were already on it."""
+def share(session: Session, project: Project, with_user: User, privileges=()) -> bool:
+    """Add someone to a project, able to read it and to do whatever
+    ``privileges`` names. Returns False if they were already on it."""
     existing = session.scalar(
         select(ProjectMember).where(
             ProjectMember.project_id == project.id, ProjectMember.user_id == with_user.id
@@ -138,7 +226,8 @@ def share(session: Session, project: Project, with_user: User) -> bool:
     )
     if existing is not None:
         return False
-    session.add(ProjectMember(project_id=project.id, user_id=with_user.id, role=MEMBER))
+    session.add(ProjectMember(project_id=project.id, user_id=with_user.id, role=MEMBER,
+                              **_granted(privileges)))
     session.flush()
     return True
 
@@ -182,6 +271,7 @@ def invite(
     *,
     ttl: timedelta | None = None,
     wrapped_key: tuple[bytes, bytes] | None = None,
+    privileges=(),
 ) -> ProjectInvitation:
     """Offer access. The invitee decides whether to take it.
 
@@ -190,7 +280,11 @@ def invite(
     and each would need revoking separately. Re-inviting also *replaces* any
     wrapped key, which is what makes a fresh secret invalidate the previous
     link: the old secret no longer opens what is stored.
+
+    ``privileges`` is what the invitee will be able to do beyond reading. With
+    none, the invitation is to read. A re-invitation replaces these too.
     """
+    granted = _granted(privileges)
     if any(m.user_id == invitee.id for m in project.members):
         raise AlreadyAMember(invitee.email or str(invitee.id))
 
@@ -212,6 +306,8 @@ def invite(
     # previous link must stop working the moment it does.
     existing.key_nonce = wrapped_key[0] if wrapped_key else None
     existing.key_ciphertext = wrapped_key[1] if wrapped_key else None
+    for column, value in granted.items():
+        setattr(existing, column, value)
     session.flush()
     return existing
 
@@ -256,7 +352,10 @@ def accept(session: Session, user: User, invitation_id: int) -> Project:
     # link single-use.
     row.key_nonce = None
     row.key_ciphertext = None
-    session.add(ProjectMember(project_id=row.project_id, user_id=user.id, role=MEMBER))
+    # What was offered, and no more: read from the invitation, never from
+    # the request that accepts it.
+    session.add(ProjectMember(project_id=row.project_id, user_id=user.id, role=MEMBER,
+                              **_granted(privileges_of(row))))
     session.flush()
     return row.project
 
