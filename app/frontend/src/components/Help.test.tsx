@@ -7,11 +7,18 @@ import { anchor, DOCS, docUrl, HelpHeading, type DocKey } from "./Help";
 // The docs live at the repository root, beside app/; vitest runs from
 // app/frontend.
 const docs = "../../docs";
+// The same test runs while the frontend image is built, and that build's
+// context is app/frontend alone: the repository, docs/ included, is not
+// there. Outside the repository there is nothing to check the links against,
+// and failing stopped the image from building at all. Inside it, a missing
+// docs/ still fails.
+const repoRoot = "../../AGENTS.md";
 
 describe("the documentation links", () => {
-  it("each name a file and a heading that are in docs/", async () => {
+  it("each name a file and a heading that are in docs/", async (ctx) => {
     // @ts-expect-error -- node's fs, present under vitest; the app has no node types
     const fs = await import("node:fs");
+    if (!fs.existsSync(repoRoot)) return ctx.skip();
     expect(fs.existsSync(docs), `docs/ not found at ${docs}`).toBe(true);
     for (const [key, d] of Object.entries(DOCS)) {
       const path = `${docs}/${d.file}`;
