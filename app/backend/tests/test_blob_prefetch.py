@@ -53,11 +53,27 @@ class Bucket:
         self._dir = tmp_path / "bucket"
         self._dir.mkdir()
         monkeypatch.setattr(blobstore, "cached", self._cached)
+        # The pointers this server issued, by project (None: the shared
+        # library). Stands in for app/blob_pointers.py, tested on its own.
+        self.pointers: dict[tuple[str | None, str], str] = {}
+        monkeypatch.setattr(jobs, "blob_resolver", self._resolver)
 
-    def put(self, data: bytes) -> dict:
+    def _resolver(self, project_name):
+        def ask(scope, pointer):
+            return self.pointers.get((None if scope == "library" else project_name, pointer))
+        return ask
+
+    def put(self, data: bytes, project: str | None = "pathfinder") -> dict:
+        """Store ``data`` and return the manifest entry that names it: a
+        pointer issued to ``project``."""
         sha = hashlib.sha256(data).hexdigest()
         self.objects[sha] = data
-        return {"sha256": sha, "size": len(data)}
+        return self.point(sha, len(data), project)
+
+    def point(self, sha: str, size: int, project: str | None = "pathfinder") -> dict:
+        pointer = "bp_" + hashlib.sha256(f"{project}:{sha}".encode()).hexdigest()[:22]
+        self.pointers[(project, pointer)] = sha
+        return {"pointer": pointer, "size": size}
 
     def _cached(self, cfg, sha256, cache_dir):
         self.asked.append(sha256)
@@ -161,7 +177,7 @@ def test_the_shared_library_is_fetched_where_the_worker_sees_it(tmp_path, monkey
     mods = tmp_path / "modules"
     monkeypatch.setenv("BLPL_MODULES_ROOT", str(mods))
     bucket = Bucket(monkeypatch, tmp_path)
-    manifest(mods, {"vendor/WIO.step": bucket.put(b"shared")})
+    manifest(mods, {"vendor/WIO.step": bucket.put(b"shared", project=None)})
 
     lines: list[str] = []
     assert _run(FakeDriver(), cfg(tmp_path), lines) == 0
@@ -177,7 +193,7 @@ def test_a_store_that_does_not_answer_is_said_and_the_run_still_starts(tmp_path,
     bucket.fail = blobstore.BlobError("blob storage could not be reached: timed out")
     proj = tmp_path / "projects" / "pathfinder"
     c = cfg(tmp_path)
-    manifest(proj / "libraries", {"U1.step": {"sha256": "ab" * 32, "size": 5}})
+    manifest(proj / "libraries", {"U1.step": bucket.point("ab" * 32, 5)})
 
     d = FakeDriver()
     lines: list[str] = []
@@ -361,7 +377,7 @@ def test_a_run_the_worker_executes_itself_gets_its_files_and_not_the_key(tmp_pat
     w, _ = _worker(monkeypatch, tmp_path)
     proj = tmp_path / "projects" / "pathfinder"
     manifest(proj / "libraries", {"U1.step": bucket.put(b"solid"),
-                                  "gone.step": {"sha256": "ab" * 32, "size": 5}})
+                                  "gone.step": bucket.point("ab" * 32, 5)})
     out = tmp_path / "seen.json"
     code = ("import json, os, sys; json.dump({'env': dict(os.environ), "
             f"'there': os.path.exists({str(proj / 'libraries/U1.step')!r})}}, open({str(out)!r}, 'w'))")
@@ -415,9 +431,9 @@ def test_a_run_the_worker_executes_itself_gets_the_shared_library_it_will_load(t
 
     home_lib = shared_modules_root()
     assert str(home_lib).startswith(str(tmp_path / "home"))
-    manifest(home_lib, {"vendor/WIO.step": bucket.put(b"shared")})
+    manifest(home_lib, {"vendor/WIO.step": bucket.put(b"shared", project=None)})
     named = tmp_path / "named"
-    manifest(named, {"vendor/N.step": bucket.put(b"named")})
+    manifest(named, {"vendor/N.step": bucket.put(b"named", project=None)})
 
     job = _Job({"PATH": os.environ.get("PATH", "")}, "pass")
     assert asyncio.run(w._run_job(job)) == 0
@@ -426,3 +442,44 @@ def test_a_run_the_worker_executes_itself_gets_the_shared_library_it_will_load(t
     job = _Job({"PATH": os.environ.get("PATH", ""), "BLPL_MODULES_ROOT": str(named)}, "pass")
     assert asyncio.run(w._run_job(job)) == 0
     assert (named / "vendor/N.step").read_bytes() == b"named"
+
+
+# --- pointers: what a project may fetch is what was issued to it -----------------
+
+
+def test_a_hash_written_into_a_manifest_fetches_nothing_on_the_server(tmp_path, monkeypatch):
+    """The hole pointers close: a member who learned another project's file
+    hash lists it in their own blobs.json."""
+    for k, v in STORE.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("BLPL_MODULES_ROOT", raising=False)
+    bucket = Bucket(monkeypatch, tmp_path)
+    theirs = bucket.put(b"another project's model", project="someone-elses")
+    sha = hashlib.sha256(b"another project's model").hexdigest()
+    proj = tmp_path / "projects" / "pathfinder"
+    c = cfg(tmp_path)
+    manifest(proj / "libraries", {"by-hash.step": {"sha256": sha, "size": 23},
+                                  "by-their-pointer.step": theirs})
+    lines: list[str] = []
+    assert _run(FakeDriver(), c, lines) == 0
+    assert not (proj / "libraries/by-hash.step").exists()
+    assert not (proj / "libraries/by-their-pointer.step").exists()
+    assert bucket.asked == []          # the bucket was never asked for either
+    assert "named by its hash" in lines[0] and "by-hash.step" in lines[0]
+    assert "was not issued for this project" in lines[1]
+
+
+def test_a_library_pointer_is_not_a_project_pointer_and_the_other_way(tmp_path, monkeypatch):
+    for k, v in STORE.items():
+        monkeypatch.setenv(k, v)
+    mods = tmp_path / "modules"
+    monkeypatch.setenv("BLPL_MODULES_ROOT", str(mods))
+    bucket = Bucket(monkeypatch, tmp_path)
+    proj = tmp_path / "projects" / "pathfinder"
+    c = cfg(tmp_path)
+    manifest(proj, {"lib.step": bucket.put(b"library file", project=None)})
+    manifest(mods, {"proj.step": bucket.put(b"project file")})
+    lines: list[str] = []
+    assert _run(FakeDriver(), c, lines) == 0
+    assert not (proj / "lib.step").exists() and not (mods / "proj.step").exists()
+    assert bucket.asked == []

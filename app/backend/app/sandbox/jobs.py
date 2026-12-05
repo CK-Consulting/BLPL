@@ -550,6 +550,15 @@ def _checkout(cfg: WorkspaceRunConfig, project_name: str, member: str | None) ->
     return cfg.projects_root / ".worktrees" / project_name / member
 
 
+def blob_resolver(project_name: str):
+    """(scope, pointer) -> hash, for one project's fetch. A function of its
+    own so the lookup is the control plane's (app/blob_pointers.py) while this
+    module stays free of the database; imported late for the same reason."""
+    from .. import blob_pointers
+
+    return blob_pointers.resolver(project_name)
+
+
 async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
                        mark=None, ttl=0.0) -> tuple[bool, dict[str, str]]:
     """Fetch the files the checkout's blobs.json names and lacks, here, before
@@ -572,11 +581,13 @@ async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
     """
     if not cfg.sees_projects:
         return False, {}
-    return await fetch_blobs_into(_checkout(cfg, project_name, member), log=log, poll=poll,
+    return await fetch_blobs_into(_checkout(cfg, project_name, member), project_name,
+                                  log=log, poll=poll,
                                   poll_every=poll_every, mark=mark, ttl=ttl)
 
 
-async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every, mark=None, ttl=0.0,
+async def fetch_blobs_into(checkout: Path, project_name: str, *, log, poll, poll_every,
+                           mark=None, ttl=0.0,
                            modules_root: Path | str | None = None) -> tuple[bool, dict[str, str]]:
     """_fetch_blobs for a checkout already chosen: the worker's own, for a run
     it executes itself rather than in a workspace (worker._follow).
@@ -590,10 +601,14 @@ async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every, mark=None, 
     if not checkout.is_dir():
         return False, {}
     stop = threading.Event()
+    # Here a file is named by a pointer this server issued, and an entry
+    # naming a hash is refused: a hash is a name any member can copy from
+    # another project's manifest into their own.
     work = asyncio.create_task(asyncio.to_thread(
         blob_fetch.fetch_missing, checkout,
         modules_root=modules_root or os.environ.get("BLPL_MODULES_ROOT") or None,
-        env=dict(os.environ), stop=stop.is_set))
+        env=dict(os.environ), stop=stop.is_set,
+        resolve=blob_resolver(project_name), pointers_only=True))
     while True:
         done, _ = await asyncio.wait({work}, timeout=poll_every)
         if done:

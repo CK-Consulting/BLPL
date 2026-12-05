@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -803,6 +804,43 @@ class PdfVerdict(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BlobPointer(Base):
+    """A name this server issued for one file kept in blob storage.
+
+    A project's ``blobs.json`` names its large files by pointer, not by hash
+    (docs/blob-storage.md). The hash is here and nowhere a member writes: a
+    hash in a file a member edits is a name anyone who learns it can use, and
+    the worker would fetch another project's file for whoever listed it. The
+    worker resolves a pointer only for the project it was issued to, or, with
+    no project, for the shared library.
+
+    A row is never updated. A pointer always stands for the same bytes, so a
+    ``blobs.json`` in an old commit still means the file it meant; changed
+    bytes get a new pointer. That, with who and when, is the audit trail: what
+    a project could ever fetch is exactly the rows that name it.
+    """
+
+    __tablename__ = "blob_pointer"
+
+    # "bp_" and 22 url-safe characters (128 random bits).
+    pointer: Mapped[str] = mapped_column(String(72), primary_key=True)
+    # Null: the shared library, which every project's runs may fetch from.
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Where the file was when it was registered. A note for whoever reads the
+    # record; the manifest, not this, says where it is now.
+    path: Mapped[str] = mapped_column(String(512), default="")
+    # upload | register
+    source: Mapped[str] = mapped_column(String(16), default="")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class EgressGrant(Base):
