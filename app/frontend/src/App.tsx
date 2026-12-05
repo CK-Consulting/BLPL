@@ -72,14 +72,35 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const [showSettings, setShowSettings] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
   const [showSharing, setShowSharing] = useState(false);
-  const [tab, setTab] = useState<TabId>("board");
+  const [tabChoice, setTab] = useState<TabId>("board");
   const sidebar = useResizable("blpl.sidebarWidth", 380);
   // Which board everything below the board panel is about. Null until the
   // board list loads; a single-board project settles on its one implicit board.
-  const [board, setBoard] = useState<string | null>(null);
+  //
+  // Kept with the project it was chosen in, and read back only for that
+  // project. Held as a bare name it outlived a switch: leaving a seven-board
+  // project for a single-board one left "core" selected, so the rail showed
+  // it and every tab asked the new project for a core board it does not have.
+  const [boardChoice, setBoardChoice] = useState<{ project: string | null; name: string } | null>(null);
+  const board = boardChoice && boardChoice.project === selected ? boardChoice.name : null;
+  const setBoard = (name: string) => setBoardChoice({ project: selected, name });
   // What the tree last asked the centre panel to show. The tree is the detail
   // half of the layout; the tabs stay the project-wide half.
-  const [openFile, setOpenFile] = useState<TreeNode | null>(null);
+  // Kept with its project for the same reason as the board: a path opened in
+  // one project names nothing, or something else, in the next.
+  const [openFileIn, setOpenFileIn] = useState<{ project: string | null; node: TreeNode } | null>(null);
+  const openFile = openFileIn && openFileIn.project === selected ? openFileIn.node : null;
+  const setOpenFile = (next: TreeNode | null | ((cur: TreeNode | null) => TreeNode | null)) =>
+    setOpenFileIn((cur) => {
+      const mine = cur && cur.project === selected ? cur.node : null;
+      const node = typeof next === "function" ? next(mine) : next;
+      return node ? { project: selected, node } : null;
+    });
+  // The KiCad tab exists only while a KiCad file is open. Left selected after
+  // the file went away (a project switch) it named a tab that is not in the
+  // bar, over an empty panel, so it falls back to the board.
+  const tab: TabId =
+    tabChoice === "kicad" && !(openFile && destinationFor(openFile) === "kicad") ? "board" : tabChoice;
   // The path the open file had before a rename, so the editor knows a new path
   // is the same document and keeps its unsaved draft instead of reloading.
   const [renamedFrom, setRenamedFrom] = useState<string | null>(null);
