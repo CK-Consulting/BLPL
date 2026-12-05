@@ -232,6 +232,17 @@ project. See [`skills.md`](skills.md) — note that this installs *guidance* for
 Claude Code session; the pipeline's own use of the kicad-happy **scripts** needs
 no install.
 
+### `rules`
+Check a project's design rules review, `design-notes/rules-review.json`.
+```bash
+blpl rules check --project-dir <proj>
+```
+Prints what is wrong with the file as a record (a rule with no row, a pass with
+no proof, a gap with no action), the count per status, and the blocking rules
+still open. Exit 0 when the file is complete and well-formed, 1 otherwise or
+when there is none. The review itself is written by a person or a model
+following the `rules-review` skill; see [`skills.md`](skills.md).
+
 ## Serving the app
 
 ### `serve`

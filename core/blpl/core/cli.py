@@ -1182,6 +1182,33 @@ def _cmd_blobs(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_rules(args: argparse.Namespace) -> int:
+    """Check a project's design-notes/rules-review.json as a record: one row
+    per rule per board, proof behind every pass. The verdicts are the
+    reviewer's; this says only whether the file can be relied on to hold them."""
+    from . import design_rules
+
+    project = Path(args.project_dir)
+    try:
+        review = design_rules.load(project)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if review is None:
+        print(f"rules: no {design_rules.PATH} in {project}. The rules-review skill says how to write one.")
+        return 1
+    found = design_rules.problems(review)
+    for line in found:
+        print(f"rules: {line}")
+    summary = design_rules.summarise(review)
+    counts = ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in summary["counts"].items() if n)
+    print(f"rules: {summary['rows']} rows at commit {review.get('commit') or 'not recorded'}: {counts}")
+    for row in summary["blocking_open"]:
+        where = f" on {row['board']}" if row["board"] else ""
+        print(f"rules: blocking and open: {row['id']}{where} ({row['status'].replace('_', ' ')})")
+    return 1 if found else 0
+
+
 def _cmd_skills(args: argparse.Namespace) -> int:
     from . import skills_install
 
@@ -2053,6 +2080,15 @@ def main(argv: list[str] | None = None) -> int:
         choices=("critical", "error", "warning", "info", "debug", "trace"),
     )
     p.set_defaults(func=_cmd_serve)
+
+    p = sub.add_parser(
+        "rules",
+        help="Check a project's design rules review (design-notes/rules-review.json) is complete "
+        "and well-formed, and print its counts and the blocking rules still open.",
+    )
+    p.add_argument("action", choices=("check",))
+    p.add_argument("--project-dir", required=True)
+    p.set_defaults(func=_cmd_rules)
 
     p = sub.add_parser(
         "skills",

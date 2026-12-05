@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hdm-pipeline/schemas/rules_review.v1.json",
+  "title": "Design rules review v1",
+  "description": "design-notes/rules-review.json: one design checked against BLPL's design and review rules (the protection-circuits, hardware-design, routed-board-review and enclosure-design skills). Written by a reviewer, a person or a model, not by a pipeline stage; the pipeline and the app only read it. Extra keys are allowed so a reviewer can keep what it found useful.",
+  "type": "object",
+  "required": ["project", "boards", "rules"],
+  "properties": {
+    "project": {"type": "string"},
+    "commit": {"type": "string", "description": "The project commit the review read, short or long. What the review says is about that commit."},
+    "reviewed_at": {"type": "string", "description": "ISO date or date-time of the review."},
+    "boards": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The boards reviewed; [\"single\"] for a single-board project."},
+    "inputs_read": {"type": "array", "items": {"type": "string"}},
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "finding"],
+        "properties": {
+          "id": {"type": "string", "description": "A rule id from blpl.core.design_rules.RULES."},
+          "board": {"type": ["string", "null"], "description": "The board the row is about; null on a single-board project or for a rule judged for the whole project."},
+          "blocking": {"type": "boolean"},
+          "status": {"type": "string", "enum": ["pass", "gap", "not_recorded", "not_applicable", "cannot_check"]},
+          "finding": {"type": "string", "description": "What is true in the design today, in one or two sentences."},
+          "proof": {"type": "array", "items": {"type": "string"}, "description": "Where it was read: file:line, a BOM row, a project.yaml key."},
+          "action": {"type": "string", "description": "What to change. Empty for pass and not_applicable."},
+          "components": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "What only the designer, the mechanical designer or the firmware owner can answer."},
+    "other_observations": {"type": "array", "items": {"type": "string"}}
+  }
+}
