@@ -282,3 +282,54 @@ describe("library names KiCad already uses", () => {
     await waitFor(() => expect(postOf(fetchMock)).toBeDefined());
   });
 });
+
+describe("keeping a file in blob storage", () => {
+  /** As mockUpload, on a server that has a bucket. */
+  function withBucket(results: UploadResult[]) {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      const body = u.endsWith("/library-names")
+        ? NO_NAMES
+        : u.endsWith("/api/blob-store")
+          ? { configured: true, host: null, reason: "" }
+          : { results, committed: true };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("is not offered on a server with no bucket", async () => {
+    const user = userEvent.setup();
+    mockUpload([]);
+    render(<UploadDialog projectId="p" onClose={() => {}} />);
+    await user.upload(screen.getByLabelText("Choose files"), [pdf("a.pdf")]);
+    await user.selectOptions(screen.getByLabelText("Kind for a.pdf"), "reference");
+    expect(screen.queryByText("Blob storage")).toBeNull();
+    expect(screen.queryByLabelText("Keep a.pdf in blob storage")).toBeNull();
+  });
+
+  it("sends the choice for the kinds that take it, and says where the file went", async () => {
+    const user = userEvent.setup();
+    const fetchMock = withBucket([
+      { name: "a.step", state: "released", path: "references/a.step", reasons: [], stored: "bucket" },
+      { name: "b.pdf", state: "released", path: "references/b.pdf", reasons: [],
+        store_note: "kept in git: it could not be sent to blob storage (timed out)" },
+    ]);
+    render(<UploadDialog projectId="p" onClose={() => {}} />);
+    await user.upload(screen.getByLabelText("Choose files"), [pdf("a.step"), pdf("b.pdf"), pdf("c.kicad_sym")]);
+    await user.selectOptions(screen.getByLabelText("Kind for a.step"), "reference");
+    await user.selectOptions(screen.getByLabelText("Kind for b.pdf"), "reference");
+    await user.selectOptions(screen.getByLabelText("Kind for c.kicad_sym"), "symbol");
+    await user.click(await screen.findByLabelText("Keep a.step in blob storage"));
+    // A symbol is merged into a library file: there is no box to tick.
+    expect(screen.queryByLabelText("Keep c.kicad_sym in blob storage")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Upload 3 files/ }));
+
+    await waitFor(() => expect(postOf(fetchMock)).toBeTruthy());
+    const meta = JSON.parse((postOf(fetchMock)![1].body as FormData).get("meta") as string);
+    expect(meta.map((m: { store?: string }) => m.store)).toEqual(["bucket", undefined, undefined]);
+    expect(await screen.findByText(/in blob storage$/)).toBeInTheDocument();
+    expect(screen.getByText(/kept in git: it could not be sent to blob storage/)).toBeInTheDocument();
+  });
+});
