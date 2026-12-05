@@ -9,7 +9,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -218,10 +221,15 @@ def test_a_run_cancelled_while_fetching_never_starts_its_container(tmp_path, mon
     import threading
 
     release = threading.Event()
+    order: list[str] = []
 
-    def slow(*a, **kw):
-        release.wait(5)
-        return {"configured": True, "fetched": [], "failed": [], "not_fetched": []}
+    def slow(*a, stop, **kw):
+        # As the real one: it looks at stop between files and returns once told.
+        while not stop() and not release.is_set():
+            time.sleep(0.01)
+        time.sleep(0.1)                     # the request it was in
+        order.append("fetch ended")
+        return {"configured": True, "fetched": [], "failed": [], "not_fetched": [], "stopped": True}
 
     monkeypatch.setattr(blob_fetch, "fetch_missing", slow)
     polls: list[int] = []
@@ -233,6 +241,8 @@ def test_a_run_cancelled_while_fetching_never_starts_its_container(tmp_path, mon
 
     async def mark(active, ttl):
         marks.append((active, ttl))
+        if not active:
+            order.append("mark cleared")
 
     d = FakeDriver()
     lines: list[str] = []
@@ -241,6 +251,9 @@ def test_a_run_cancelled_while_fetching_never_starts_its_container(tmp_path, mon
     finally:
         release.set()
     assert code == jobs.CANCELLED_EXIT
+    # Nothing is still writing into the checkout when the mark, and after it
+    # the project's gate, are let go.
+    assert order == ["fetch ended", "mark cleared"]
     assert d.calls == [] and d.run_specs == []
     # The heartbeat and the agent's mark were kept up while it fetched.
     assert len(polls) == 2 and marks[0][0] is True and marks[-1] == (False, 0)
@@ -305,3 +318,84 @@ def test_an_admin_also_sees_the_host_or_what_is_missing_and_never_a_key(client, 
 
 def test_the_store_is_not_described_to_someone_not_signed_in(client):
     assert client.get("/api/blob-store").status_code == 401
+
+
+# --- a run the worker executes itself (BLPL_RUNS_IN_WORKSPACE off) ----------------
+
+
+class _Job:
+    run_id = "run_1"
+    project_name = "pathfinder"
+
+    def __init__(self, env, code):
+        self.env = env
+        self.cmd = [sys.executable, "-c", code]
+
+
+def _worker(monkeypatch, tmp_path, status="running"):
+    from app import runqueue
+    from app import worker as w
+
+    monkeypatch.setattr(w, "_HEARTBEAT_EVERY", 0.2)
+    monkeypatch.setattr(w, "_LOGS", tmp_path / "logs")
+    monkeypatch.setattr(w.runqueue, "heartbeat", lambda s, r: status)
+    monkeypatch.setattr(w, "_member", lambda job: None)
+
+    class _S:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def commit(self): pass
+
+    monkeypatch.setattr(w, "SessionFactory", _S)
+    monkeypatch.setenv("BLPL_PROJECTS_ROOT", str(tmp_path / "projects"))
+    return w, runqueue
+
+
+def test_a_run_the_worker_executes_itself_gets_its_files_and_not_the_key(tmp_path, monkeypatch):
+    """The default deployment: no workspace, the stage is this container's
+    own subprocess, and its environment is a copy of the backend's."""
+    for k, v in {**STORE, **OTHER_NAMES}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("BLPL_MODULES_ROOT", raising=False)
+    bucket = Bucket(monkeypatch, tmp_path)
+    w, _ = _worker(monkeypatch, tmp_path)
+    proj = tmp_path / "projects" / "pathfinder"
+    manifest(proj / "libraries", {"U1.step": bucket.put(b"solid"),
+                                  "gone.step": {"sha256": "ab" * 32, "size": 5}})
+    out = tmp_path / "seen.json"
+    code = ("import json, os, sys; json.dump({'env': dict(os.environ), "
+            f"'there': os.path.exists({str(proj / 'libraries/U1.step')!r})}}, open({str(out)!r}, 'w'))")
+    job = _Job({**STORE, **OTHER_NAMES, "PATH": os.environ.get("PATH", ""), "KEEP": "1"}, code)
+
+    assert asyncio.run(w._run_job(job)) == 0
+    seen = json.loads(out.read_text())
+    assert seen["there"] is True and seen["env"]["KEEP"] == "1"
+    blob = json.dumps(seen["env"])
+    assert not any(secret in blob for secret in (*STORE.values(), *OTHER_NAMES.values()))
+    assert not any(n.startswith("R2_") for n in seen["env"])
+    # What could not be fetched is the worker's to say, in the log and to the stage.
+    report = json.loads(seen["env"][blob_fetch.REPORT_ENV])
+    assert report["fetched"] == ["libraries/U1.step"] and len(report["failed"]) == 1
+    log = (tmp_path / "logs").glob("*")
+    assert "blobs: fetched libraries/U1.step" in "".join(p.read_text() for p in log)
+
+
+def test_a_run_the_worker_executes_itself_is_not_started_when_cancelled_in_the_fetch(
+        tmp_path, monkeypatch):
+    for k, v in STORE.items():
+        monkeypatch.setenv(k, v)
+    w, _ = _worker(monkeypatch, tmp_path, status="cancelling")
+    (tmp_path / "projects" / "pathfinder").mkdir(parents=True)
+    ended: list[bool] = []
+
+    def slow(*a, stop, **kw):
+        while not stop():
+            time.sleep(0.01)
+        ended.append(True)
+        return {"configured": True, "fetched": [], "failed": [], "not_fetched": []}
+
+    monkeypatch.setattr(blob_fetch, "fetch_missing", slow)
+    started = tmp_path / "started"
+    job = _Job({"PATH": os.environ.get("PATH", "")}, f"open({str(started)!r}, 'w')")
+    assert asyncio.run(w._run_job(job)) == jobs.CANCELLED_EXIT
+    assert ended == [True] and not started.exists()

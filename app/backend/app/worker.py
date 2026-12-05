@@ -69,22 +69,69 @@ async def _run_job(job: runqueue.Claimed) -> int:
             stages.close()
 
 
+def _checkout(job: runqueue.Claimed) -> Path | None:
+    """The folder this run works in: the project, or the invoking member's
+    worktree of it. None when that cannot be said (no such run recorded), and
+    then nothing is fetched: the stage reports what it finds missing."""
+    name = getattr(job, "project_name", "")
+    if not name:
+        return None
+    root = Path(os.environ.get("BLPL_PROJECTS_ROOT", str(_DATA / "projects")))
+    try:
+        member = _member(job)
+    except Exception:  # noqa: BLE001 - said by the stage, as a file not there
+        logger.exception("could not tell whose checkout %s runs in", job.run_id)
+        return None
+    return root / name if member is None else root / ".worktrees" / name / member
+
+
+def _member(job: runqueue.Claimed) -> str | None:
+    """Whose checkout this run works in: None for the project's owner (or
+    a run nobody started), ``u<id>`` for a member's worktree."""
+    from sqlalchemy import select
+
+    from .models import Project, Run
+
+    with SessionFactory() as session:
+        row = session.get(Run, job.run_id)
+        if row is None or row.user_id is None:
+            return None
+        owner = session.scalar(select(Project.owner_id).where(Project.id == row.project_id))
+        return None if owner == row.user_id else f"u{row.user_id}"
+
+
 async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
     """Run the job's process, copying its output to the log and heartbeating."""
+    from .sandbox import runpath
+
     last_beat = 0.0
-    proc = await asyncio.create_subprocess_exec(
-        *job.cmd,
-        env=job.env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    assert proc.stdout is not None
 
     async def beat() -> str:
         with SessionFactory() as session:
             status = runqueue.heartbeat(session, job.run_id)
             session.commit()
         return status
+
+    # The job's environment is a copy of the backend's, and so carries the
+    # bucket's key when there is one. The stage is not given it, here any
+    # more than in a workspace: this process fetches what the checkout's
+    # blobs.json names, and the stage is told what happened (Codex, PR #140).
+    env = runpath.without_blob_store(os.environ if job.env is None else job.env)
+    checkout = _checkout(job)
+    if checkout is not None:
+        cancelled, report = await sandbox_jobs.fetch_blobs_into(
+            checkout, log=stages.write, poll=beat, poll_every=_HEARTBEAT_EVERY)
+        if cancelled:
+            stages.write("blpl: run cancelled before it started\n")
+            return sandbox_jobs.CANCELLED_EXIT
+        env.update(report)
+    proc = await asyncio.create_subprocess_exec(
+        *job.cmd,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    assert proc.stdout is not None
 
     # The read is bounded by the heartbeat interval, and that bound is the
     # whole fix for a real wedge: this loop used to be `async for raw in
@@ -216,19 +263,9 @@ class _Workspaces:
             logger.exception("could not revoke egress grants of run %s", run_id)
 
     def _member(self, job: runqueue.Claimed) -> str | None:
-        """Whose checkout this run works in: None for the project's owner (or
-        a run nobody started), ``u<id>`` for a member's worktree. A run
-        container mounts that checkout and no other."""
-        from sqlalchemy import select
-
-        from .models import Project, Run
-
-        with SessionFactory() as session:
-            row = session.get(Run, job.run_id)
-            if row is None or row.user_id is None:
-                return None
-            owner = session.scalar(select(Project.owner_id).where(Project.id == row.project_id))
-            return None if owner == row.user_id else f"u{row.user_id}"
+        """Whose checkout this run works in (_member). A run container mounts
+        that checkout and no other."""
+        return _member(job)
 
     async def run(self, job: runqueue.Claimed) -> int:
         grant_env, grant = await self._grant(job)

@@ -570,14 +570,27 @@ async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
     reason. It runs in a thread, with the run's heartbeat kept up: a library
     of models takes longer to fetch than a run may go without one.
     """
+    if not cfg.sees_projects:
+        return False, {}
+    return await fetch_blobs_into(_checkout(cfg, project_name, member), log=log, poll=poll,
+                                  poll_every=poll_every, mark=mark, ttl=ttl)
+
+
+async def fetch_blobs_into(checkout: Path, *, log, poll, poll_every,
+                           mark=None, ttl=0.0) -> tuple[bool, dict[str, str]]:
+    """_fetch_blobs for a checkout already chosen: the worker's own, for a run
+    it executes itself rather than in a workspace (worker._follow)."""
+    import threading
+
     from blpl.core import blob_fetch
 
-    checkout = _checkout(cfg, project_name, member)
-    if not cfg.sees_projects or not checkout.is_dir():
+    if not checkout.is_dir():
         return False, {}
+    stop = threading.Event()
     work = asyncio.create_task(asyncio.to_thread(
         blob_fetch.fetch_missing, checkout,
-        modules_root=os.environ.get("BLPL_MODULES_ROOT") or None, env=dict(os.environ)))
+        modules_root=os.environ.get("BLPL_MODULES_ROOT") or None, env=dict(os.environ),
+        stop=stop.is_set))
     while True:
         done, _ = await asyncio.wait({work}, timeout=poll_every)
         if done:
@@ -585,9 +598,16 @@ async def _fetch_blobs(cfg, project_name, member, *, log, poll, poll_every,
         if mark is not None:
             await mark(True, ttl)
         if await poll() == CANCELLING:
-            # The thread finishes the request it is in and stops mattering:
-            # a file it puts in place is one the next run will not fetch.
-            work.add_done_callback(lambda t: t.cancelled() or t.exception())
+            # Told to stop, and waited for. Returning while the thread still
+            # wrote would let the caller drop the mark and the project's gate
+            # with files landing in the checkout behind them, under the next
+            # run or a seal (Codex, PR #140). It finishes the one request it
+            # is in and fetches nothing more.
+            stop.set()
+            try:
+                await work
+            except Exception:  # noqa: BLE001 - a cancelled run has no use for why
+                pass
             return True, {}
     try:
         report = work.result()
