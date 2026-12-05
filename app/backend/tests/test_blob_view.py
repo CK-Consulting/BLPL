@@ -141,3 +141,20 @@ def test_a_file_the_bucket_cannot_give_says_so(unlocked, store, bucket, monkeypa
         monkeypatch.delenv(k)
     r = unlocked.get("/api/projects/mine/blob", params={"path": "references/enclosure.step"})
     assert r.status_code == 503 and "not configured" in r.json()["detail"]
+
+
+def test_a_manifest_entry_with_a_size_that_is_not_one_does_not_take_the_tree_down(unlocked, store):
+    unlocked.post("/api/projects/init", json=init_body("mine"))
+    _upload(unlocked, [("enclosure.step", STEP, {"kind": "reference", "store": "bucket"})])
+    proj = _another_checkout()
+    manifest = proj / "references/blobs.json"
+    data = json.loads(manifest.read_text())
+    data["files"]["enclosure.step"]["size"] = "unknown"
+    manifest.write_text(json.dumps(data))
+    node = _node(unlocked, "references/enclosure.step")
+    assert node["absent"] is True and node["bytes"] == 0
+    # Nor does a manifest that is a link out of the project.
+    manifest.unlink()
+    manifest.symlink_to("/etc/hostname")
+    r = unlocked.get("/api/projects/mine/tree")
+    assert r.status_code == 200 and _node(unlocked, "references/enclosure.step") is None

@@ -62,6 +62,14 @@ def _clean(path: str) -> str | None:
     return "/".join(parts)
 
 
+def _size(entry: dict) -> int:
+    """The size a manifest records, or 0 for one that records none it can
+    use. Nothing checks it when the manifest is loaded, and a tree that would
+    not list because one entry says "unknown" lists nothing at all."""
+    size = entry.get("size")
+    return size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else 0
+
+
 def entry_for(read_text: ReadText, path: str) -> dict | None:
     """The manifest entry naming ``path``, from the nearest folder above it
     whose ``blobs.json`` does; None when none does."""
@@ -88,7 +96,11 @@ def mark_tree(nodes: list[dict], read_text: ReadText, role: Callable[[Path], str
         if node["dir"] or node["name"] != blob_manifest.NAME:
             continue
         folder = node["path"].rpartition("/")[0]
-        for rel, entry in _files(read_text(node["path"])).items():
+        try:
+            text = read_text(node["path"])
+        except (HTTPException, OSError):
+            continue                 # a manifest that cannot be read marks nothing
+        for rel, entry in _files(text).items():
             path = (folder + "/" if folder else "") + rel
             have = by_path.get(path)
             if have is not None:
@@ -103,7 +115,7 @@ def mark_tree(nodes: list[dict], read_text: ReadText, role: Callable[[Path], str
                                       "role": role(Path(above))}
                     added.append(by_path[above])
             by_path[path] = {"path": path, "name": parts[-1], "dir": False, "role": role(Path(path)),
-                             "bytes": int(entry.get("size") or 0), "stored": "bucket", "absent": True}
+                             "bytes": _size(entry), "stored": "bucket", "absent": True}
             added.append(by_path[path])
     return nodes + added
 
