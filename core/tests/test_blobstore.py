@@ -230,7 +230,8 @@ def test_pull_restores_what_is_missing_and_leaves_a_changed_file_alone(tmp_path:
         "a/one.step": "missing", "a/two.step": "changed"}
 
     result = m.pull(CFG, root, tmp_path / "cache")
-    assert result == {"fetched": ["a/one.step"], "present": [], "changed": ["a/two.step"]}
+    assert result == {"fetched": ["a/one.step"], "present": [], "changed": ["a/two.step"],
+                      "pointers": []}
     assert (root / "a" / "one.step").read_bytes() == b"one"
     assert (root / "a" / "two.step").read_bytes() == b"edited"
     assert m.pull(CFG, root, tmp_path / "cache")["present"] == ["a/one.step"]

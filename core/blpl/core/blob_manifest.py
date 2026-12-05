@@ -16,6 +16,7 @@ of the two is right is a person's call.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 from . import blobstore
@@ -24,6 +25,14 @@ NAME = "blobs.json"
 SCHEMA_VERSION = 1
 _BEGIN = "# >>> files kept in blob storage (managed by blpl blobs; see blobs.json)"
 _END = "# <<< files kept in blob storage"
+
+
+# A pointer: a name a BLPL server issued for one file, in place of the file's
+# hash. Only that server can turn it back into the hash, and it does so only
+# for the project it was issued to. A manifest of hashes lets anyone who learns
+# a hash name the file; a manifest of pointers names nothing outside the server
+# that wrote it, and the server's record says who registered each one and when.
+POINTER = re.compile(r"bp_[A-Za-z0-9_-]{16,64}")
 
 
 class ManifestError(ValueError):
@@ -48,8 +57,26 @@ def _rel(root: Path, path: Path | str) -> str:
     return p.as_posix()
 
 
+def check_entry(entry: dict) -> str:
+    """``"sha256"`` or ``"pointer"``: how this entry names its file. Raises for
+    one that does neither or both; two names for one file is a question of
+    which to believe."""
+    if not isinstance(entry, dict):
+        raise TypeError("an entry is a table")
+    has_hash, has_pointer = "sha256" in entry, "pointer" in entry
+    if has_hash == has_pointer:
+        raise ValueError("an entry names its file by sha256 or by pointer, one of them")
+    if has_pointer:
+        if not isinstance(entry["pointer"], str) or not POINTER.fullmatch(entry["pointer"]):
+            raise ValueError(f"{entry['pointer']!r} is not a pointer")
+        return "pointer"
+    blobstore.key_for(entry["sha256"])     # refuses anything that is not a hash
+    return "sha256"
+
+
 def load(root: Path) -> dict[str, dict]:
-    """``path -> {"sha256", "size", ...}``; empty when there is no manifest."""
+    """``path -> {"sha256" or "pointer", "size", ...}``; empty when there is
+    no manifest."""
     f = Path(root) / NAME
     if not f.is_file():
         return {}
@@ -60,7 +87,12 @@ def load(root: Path) -> dict[str, dict]:
         raise ManifestError(f"{f} is not a blob manifest: {exc}") from exc
     for path, entry in files.items():
         _rel(root, path)
-        blobstore.key_for(entry["sha256"])     # refuses anything that is not a hash
+        try:
+            check_entry(entry)
+        except blobstore.BlobError:
+            raise                                # not a hash: said as it always was
+        except (ValueError, TypeError) as exc:
+            raise ManifestError(f"{f}: {path}: {exc}") from exc
     return files
 
 
@@ -101,12 +133,19 @@ def _escape(path: str) -> str:
 
 def status(root: Path) -> list[dict]:
     """Each manifest entry against the disk: ``present``, ``missing`` (not on
-    disk; ``pull`` will fetch it) or ``changed`` (on disk with other bytes)."""
+    disk; ``pull`` will fetch it) or ``changed`` (on disk with other bytes).
+
+    An entry that names its file by pointer is ``pointer`` when the file is
+    there and ``pointer_missing`` when it is not: there is no hash here to
+    compare with or to fetch by. The server that issued the pointer does both.
+    """
     root = Path(root)
     out = []
     for path, entry in sorted(load(root).items()):
         f = root / path
-        if not f.is_file():
+        if "pointer" in entry:
+            state = "pointer" if f.is_file() else "pointer_missing"
+        elif not f.is_file():
             state = "missing"
         elif f.stat().st_size != entry.get("size") or blobstore.sha256_file(f)[0] != entry["sha256"]:
             state = "changed"
@@ -155,15 +194,17 @@ def pull(cfg: blobstore.Config, root: Path, cache_dir: Path, *, only: list[str] 
     ``changed``: it may be someone's edit not yet recorded.
     """
     root = Path(root)
-    fetched, kept, changed = [], [], []
+    fetched, kept, changed, pointers = [], [], [], []
     for row in status(root):
         if only is not None and row["path"] not in only:
             continue
-        if row["state"] == "present":
+        if row["state"] == "pointer_missing":
+            pointers.append(row["path"])
+        elif row["state"] in ("present", "pointer"):
             kept.append(row["path"])
         elif row["state"] == "changed":
             changed.append(row["path"])
         else:
             blobstore.materialise(cfg, row["sha256"], root / row["path"], cache_dir)
             fetched.append(row["path"])
-    return {"fetched": fetched, "present": kept, "changed": changed}
+    return {"fetched": fetched, "present": kept, "changed": changed, "pointers": pointers}

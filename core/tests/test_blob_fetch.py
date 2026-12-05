@@ -337,3 +337,104 @@ def test_a_fetch_told_to_stop_writes_nothing_more(tmp_path: Path, bucket) -> Non
     assert "stopped" not in bf.fetch_missing(proj, modules_root=mods, env=_env(tmp_path),
                                              stop=lambda: False)
     assert (mods / "vendor/w.step").read_bytes() == b"shared"
+
+
+# --- pointers --------------------------------------------------------------------
+
+P1, P2 = "bp_AAAAAAAAAAAAAAAAAAAAAA", "bp_BBBBBBBBBBBBBBBBBBBBBB"
+
+
+def _pointed(folder: Path, rel: str, data: bytes, pointer: str) -> str:
+    """As _stored, with the entry then naming the file by pointer. Returns the
+    hash the pointer stands for."""
+    _stored(folder, rel, data)
+    files = m.load(folder)
+    sha = files[rel].pop("sha256")
+    files[rel]["pointer"] = pointer
+    m.save(folder, files)
+    return sha
+
+
+def test_a_pointer_is_resolved_by_whoever_issued_it_and_the_file_fetched(tmp_path: Path, bucket) -> None:
+    proj, mods = tmp_path / "proj", tmp_path / "modules"
+    asked = []
+    known = {("project", P1): _pointed(proj / "libraries", "a.step", b"solid", P1),
+             ("library", P2): _pointed(mods, "vendor/w.step", b"other", P2)}
+
+    def resolve(scope, pointer):
+        asked.append((scope, pointer))
+        return known.get((scope, pointer))
+
+    report = bf.fetch_missing(proj, modules_root=mods, env=_env(tmp_path),
+                              resolve=resolve, pointers_only=True)
+    assert report["fetched"] == ["libraries/a.step", "shared library: vendor/w.step"]
+    assert report["failed"] == []
+    assert (proj / "libraries/a.step").read_bytes() == b"solid"
+    assert asked == [("project", P1), ("library", P2)]
+    assert P1 in (proj / "libraries" / m.NAME).read_text()
+    assert known[("project", P1)] not in (proj / "libraries" / m.NAME).read_text()
+
+
+def test_a_pointer_issued_to_another_project_fetches_nothing(tmp_path: Path, bucket) -> None:
+    """The point of pointers: a name copied from another project's manifest
+    is not a way to its file."""
+    proj = tmp_path / "proj"
+    _pointed(proj, "theirs.step", b"someone else's", P1)
+    report = bf.fetch_missing(proj, env=_env(tmp_path), resolve=lambda scope, p: None,
+                              pointers_only=True)
+    assert report["fetched"] == []
+    assert report["failed"] == [{"path": "theirs.step",
+                                 "error": f"pointer {P1} was not issued for this project"}]
+    assert not (proj / "theirs.step").exists()
+
+
+def test_where_only_pointers_are_taken_a_hash_fetches_nothing(tmp_path: Path, bucket) -> None:
+    proj = tmp_path / "proj"
+    _stored(proj, "a.step", b"solid")
+    gets = sum(1 for c in bucket.calls if c[0] == "GET")
+    report = bf.fetch_missing(proj, env=_env(tmp_path), resolve=lambda s, p: None, pointers_only=True)
+    assert report["fetched"] == [] and "named by its hash" in report["failed"][0]["error"]
+    assert sum(1 for c in bucket.calls if c[0] == "GET") == gets
+    # Outside a server the same manifest fetches as it always did.
+    assert bf.fetch_missing(proj, env=_env(tmp_path))["fetched"] == ["a.step"]
+
+
+def test_a_pointer_with_nobody_to_resolve_it_says_so(tmp_path: Path, bucket) -> None:
+    proj = tmp_path / "proj"
+    _pointed(proj, "a.step", b"solid", P1)
+    report = bf.fetch_missing(proj, env=_env(tmp_path))
+    assert "only the server that issued it" in report["failed"][0]["error"]
+
+
+def test_a_resolver_that_answers_with_something_that_is_no_hash_is_refused(tmp_path: Path, bucket) -> None:
+    proj = tmp_path / "proj"
+    _pointed(proj, "a.step", b"solid", P1)
+    report = bf.fetch_missing(proj, env=_env(tmp_path), resolve=lambda s, p: "../../etc/passwd")
+    assert report["fetched"] == [] and len(report["failed"]) == 1
+
+
+def test_an_entry_names_its_file_one_way(tmp_path: Path) -> None:
+    for entry in ({"sha256": "a" * 64, "pointer": P1}, {"size": 3}, {"pointer": "bp_short"},
+                  {"pointer": "../x"}, {"pointer": 7}):
+        with pytest.raises((ValueError, TypeError)):
+            m.check_entry(entry)
+    assert m.check_entry({"pointer": P1}) == "pointer"
+    assert m.check_entry({"sha256": "a" * 64}) == "sha256"
+
+
+def test_status_and_pull_say_what_they_cannot_do_with_a_pointer(tmp_path: Path, bucket, capsys, monkeypatch) -> None:
+    from blpl.core import cli
+
+    folder = tmp_path / "libraries"
+    _pointed(folder, "a.step", b"solid", P1)
+    assert [(r["path"], r["state"]) for r in m.status(folder)] == [("a.step", "pointer_missing")]
+    for k, v in _env(tmp_path).items():
+        monkeypatch.setenv(k, v)
+    assert cli.main(["blobs", "pull", "--dir", str(folder)]) == 0
+    err = capsys.readouterr()
+    assert "named by a pointer" in err.err and "1 behind a pointer" in err.out
+    assert not (folder / "a.step").exists()
+    (folder / "a.step").write_bytes(b"anything")
+    assert m.status(folder)[0]["state"] == "pointer"
+    assert cli.main(["blobs", "status", "--dir", str(folder)]) == 0
+    assert P1 in capsys.readouterr().out
