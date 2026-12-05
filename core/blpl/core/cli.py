@@ -1143,6 +1143,40 @@ def _blob_cache() -> Path:
     return Path(os.environ.get("BLPL_BLOB_CACHE") or Path.home() / ".cache" / "blpl" / "blobs")
 
 
+# Commands that do not read a project's libraries, or that are how a person
+# deals with blobs by hand: fetching behind `blpl blobs status` would change
+# the answer it is about to give.
+_NO_BLOB_FETCH = frozenset({"blobs", "init", "doctor", "skills", "serve"})
+
+
+def _fetch_blobs(proj: Path, cmd: str) -> dict | None:
+    """Once per command, before any stage: fetch the files a blobs.json names
+    that are not on disk (see blob_fetch). Returns what to record in the run's
+    manifest, or None when there is nothing to say. Never the reason a
+    command fails: a stage that needed a file that did not come says so."""
+    if cmd in _NO_BLOB_FETCH:
+        return None
+    from . import blob_fetch
+
+    try:
+        # The app's worker fetches before it starts the sandboxed run, which
+        # is given no bucket credentials, and leaves its report here. It has
+        # already written these lines to the run's log.
+        report = blob_fetch.from_env()
+        if report is None:
+            # The shared library the stages will load from, which without
+            # BLPL_MODULES_ROOT is the one in the home folder (Codex, PR #136).
+            from .symbol_resolution import shared_modules_root
+
+            report = blob_fetch.fetch_missing(proj, modules_root=shared_modules_root())
+            for line in blob_fetch.lines(report):
+                print(line, flush=True)
+    except Exception as exc:  # noqa: BLE001 - a fetch must not stop a stage that did not need it
+        print(f"blobs: could not check for files kept in blob storage: {exc}", flush=True)
+        return None
+    return report if blob_fetch.has_news(report) else None
+
+
 def _cmd_blobs(args: argparse.Namespace) -> int:
     """Large files kept in a bucket instead of git: see what a folder's
     blobs.json names, store a file, or fetch what is missing."""
@@ -2175,6 +2209,9 @@ def main(argv: list[str] | None = None) -> int:
         Path(proj), command=args.cmd, board=getattr(args, "board", None)
     ) as rec:
         rc: int | None = None
+        blobs = _fetch_blobs(Path(proj), args.cmd)
+        if blobs is not None:
+            rec.record["blobs"] = blobs
         try:
             rc = args.func(args)
             return rc
