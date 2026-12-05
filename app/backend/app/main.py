@@ -8270,8 +8270,16 @@ def list_releases(project_id: str, board: str | None = None,
         row: dict = {"created": d.name, "latest": d.name == latest}
         try:
             m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
-            row.update(quotable=bool(m.get("quotable")), options=m.get("options") or {},
-                       incomplete=list(m.get("incomplete") or []))
+            row.update(quotable=bool(m.get("quotable")),
+                       incomplete=list(m.get("incomplete") or []),
+                       # Which exports ran and whether each worked, without the
+                       # detail: "asked for" and "in the zip" are different claims.
+                       steps=[{"step": x.get("step"), "ok": bool(x.get("ok"))}
+                              for x in m.get("steps") or [] if isinstance(x, dict)])
+            # Absent from a package built before options were recorded, and
+            # left absent: unknown is not the same as switched off.
+            if isinstance(m.get("options"), dict):
+                row["options"] = m["options"]
         except (OSError, ValueError, AttributeError):
             # A build that died before its manifest: listed, and said to be so.
             row["unreadable"] = True

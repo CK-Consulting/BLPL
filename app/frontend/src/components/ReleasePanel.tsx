@@ -77,6 +77,9 @@ type Earlier = {
   quotable?: boolean;
   options?: Manifest["options"];
   incomplete?: string[];
+  /** Each export of the build and whether it worked, so "requested" is not
+   *  read as "inside the zip". */
+  steps?: { step: string; ok: boolean }[];
   bytes?: number;
   /** The build left no manifest: it did not finish. */
   unreadable?: boolean;
@@ -136,7 +139,7 @@ function EarlierPackages({
                   <span className="muted small"> · did not export: {r.incomplete.join(", ")}</span>
                 )}
               </td>
-              <td className="muted small">{r.unreadable ? "" : builtWith({ exists: true, options: r.options })}</td>
+              <td className="muted small">{r.unreadable ? "" : builtWith({ exists: true, options: r.options, steps: r.steps?.map((s) => ({ ...s, detail: "", outputs: [] })) })}</td>
               <td className="muted small">{r.bytes !== undefined ? human(r.bytes) : "no zip"}</td>
             </tr>
           ))}

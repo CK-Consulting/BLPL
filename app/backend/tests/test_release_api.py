@@ -62,11 +62,19 @@ def test_earlier_packages_are_listed_and_each_can_be_downloaded(client) -> None:
     (proj / "release" / "2026-09-02_000000Z").mkdir()
     (proj / "release" / "notes").mkdir()
 
+    # A package from before options were recorded: unknown, not switched off.
+    old = proj / "release" / "2026-08-12_120000Z" / "manifest.json"
+    was = json.loads(old.read_text())
+    del was["options"]
+    old.write_text(json.dumps(was))
+
     rows = client.get("/api/projects/scratch/releases").json()["releases"]
+    assert "options" not in rows[2]
+    assert rows[1]["steps"] and all(set(x) == {"step", "ok"} for x in rows[1]["steps"])
     assert [(r["created"], r["latest"]) for r in rows] == [
         ("2026-09-02_000000Z", False), ("2026-09-01_080000Z", True), ("2026-08-12_120000Z", False)]
     assert rows[0] == {"created": "2026-09-02_000000Z", "latest": False, "unreadable": True}
-    assert rows[1]["options"]["lcsc"] is True and rows[2]["options"]["lcsc"] is False
+    assert rows[1]["options"]["lcsc"] is True
     assert rows[2]["quotable"] is False and rows[2]["bytes"] > 0 and rows[2]["incomplete"]
 
     r = client.get("/api/projects/scratch/release/2026-08-12_120000Z.zip")
