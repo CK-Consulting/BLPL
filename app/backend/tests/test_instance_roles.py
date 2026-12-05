@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from conftest import sign_in  # noqa: E402
+from conftest import enter_admin, sign_in  # noqa: E402
 
 BOSS = "boss@example.com"
 
@@ -28,6 +28,9 @@ def _as(client, email):
     else:
         sign_in(client, clerk_id=clerk_id, email=email)
         seen.add(email)
+    # Through the door as well. It only matters for an account that
+    # administers: anyone else is told 404 before the door is looked at.
+    enter_admin(client, clerk_id)
     return client
 
 

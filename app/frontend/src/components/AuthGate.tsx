@@ -59,7 +59,14 @@ export function AuthGate({ children }: Props) {
   // Three states past sign-in, and they are not the same: not set up, set up
   // but locked, and ready. Collapsing any two of them produces a screen that
   // asks for the wrong thing.
-  const [state, setState] = useState<{ onboarded: boolean; unlocked: boolean } | null>(null);
+  const [state, setState] = useState<
+    { onboarded: boolean; unlocked: boolean; admin: boolean } | null
+  >(null);
+  // An administrator is asked where they are going before they are asked to
+  // unlock: the admin interface needs no unlock at all, so sending them
+  // through the passphrase first would be asking for a key to a door they
+  // are not using. Choosing the workspace is remembered for this page load.
+  const [choseWorkspace, setChoseWorkspace] = useState(false);
   // Locked *again*, after the gate had already opened — which is a different
   // situation from being locked on arrival and needs a different screen.
   //
@@ -75,8 +82,14 @@ export function AuthGate({ children }: Props) {
     Promise.all([
       getJSON<OnboardingState>("/api/onboarding"),
       getJSON<LockState>("/api/auth/lock-state"),
+      // Answers only for an account that administers; anyone else gets the
+      // 404 a missing route would, which is simply "no".
+      getJSON<unknown>("/api/admin/auth/state").then(
+        () => true,
+        () => false,
+      ),
     ])
-      .then(([o, l]) => setState({ onboarded: o.complete, unlocked: l.unlocked }))
+      .then(([o, l, admin]) => setState({ onboarded: o.complete, unlocked: l.unlocked, admin }))
       .catch(() => setState(null));
 
   // Hand the API layer Clerk's token source once. Not cached beyond this:
@@ -211,6 +224,25 @@ export function AuthGate({ children }: Props) {
             <div className="gate">Checking…</div>
           ) : !state.onboarded ? (
             <Onboarding onDone={refreshState} />
+          ) : !state.unlocked && state.admin && !choseWorkspace && inviteId === null ? (
+            <div className="gate">
+              <div className="gate-card">
+                <Logo size={48} withText />
+                <p className="gate-sub">Where are you going?</p>
+                <button
+                  onClick={() => setChoseWorkspace(true)}
+                  title="Unlock your design files and open your projects"
+                >
+                  Workspace
+                </button>
+                <button
+                  onClick={() => window.location.assign("/admin")}
+                  title="Administer this installation. Entering takes your passkey."
+                >
+                  Admin interface
+                </button>
+              </div>
+            </div>
           ) : !state.unlocked ? (
             <UnlockScreen onUnlocked={refreshState} />
           ) : inviteId !== null ? (

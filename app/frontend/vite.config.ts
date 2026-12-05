@@ -4,6 +4,12 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // Two pages, two bundles. The admin interface is its own entry so that it
+  // carries none of the workspace (no viewers, no editor, no mermaid) and so
+  // that a fault in one cannot take the other's page down with it.
+  build: {
+    rollupOptions: { input: { main: "index.html", admin: "admin.html" } },
+  },
   // Tests run in jsdom because most of what is worth testing here is behaviour
   // that only exists in a DOM: whether a control is disabled, whether a folded
   // group hides its contents, whether an error is rendered where somebody will

@@ -1224,3 +1224,16 @@ header .kicad-launch { margin-left: .4rem; }
 .release-earlier-table { border-collapse: collapse; margin-top: 0.4rem; }
 .release-earlier-table th,
 .release-earlier-table td { text-align: left; padding: 0.2rem 0.9rem 0.2rem 0; vertical-align: top; }
+
+/* The admin interface (/admin): one column, no panes. */
+.admin { display: flex; flex-direction: column; min-height: 100vh; }
+.admin-head { display: flex; align-items: center; gap: .8rem; padding: .6rem 1rem; border-bottom: 1px solid #2a2f38; background: #14171c; flex-wrap: wrap; }
+.admin-body { padding: 1rem 1.25rem 3rem; max-width: 1100px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.admin-body h3 { margin: 1.4rem 0 .5rem; }
+.admin-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.admin-table th, .admin-table td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid #23272f; }
+.admin-table tbody th { width: 17rem; font-weight: 500; color: #c2c8d0; }
+.admin-table thead th { color: #adb1b6; font-weight: 500; }
+.admin-users tbody td .chip { margin-left: .4rem; }
+.admin-readonly { margin-bottom: .8rem; }
+

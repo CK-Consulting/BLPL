@@ -161,6 +161,7 @@ The hosted app is a Docker Compose stack: Postgres, the backend and a worker, th
    | `BLPL_UID`, `BLPL_GID` | **Required.** The owner of `app/data` on the host (`id -u`, `id -g`). Compose refuses to start without them. |
    | `BLPL_CLERK_ISSUER`, `VITE_CLERK_PUBLISHABLE_KEY` | Sign-in. The publishable key is baked in at build time, so changing it needs a rebuild. |
    | `BLPL_SUPER_ADMIN` | The super admin: one verified email. It holds every admin privilege and is the only account that can make other accounts admins. Nobody when empty. See [Administrators](#administrators). |
+   | `BLPL_ADMIN_IDLE_MINUTES` | How long the admin interface stays open without use. 15 when unset; 5 to 120. |
    | `BLPL_ADMIN_EMAILS` | The older setting, still honoured: each address is an admin who may change network access and blob storage. Nobody when empty. |
    | `BLPL_WEBAUTHN_RP_ID`, `BLPL_WEBAUTHN_ORIGIN` | Passkeys. Set them to your domain, once: changing the RP ID later breaks every enrolled passkey. |
    | `POSTGRES_PASSWORD` | Change it on anything reachable from outside. |
@@ -378,7 +379,7 @@ Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed wit
 | **Git endpoints/accounts** | Saved tokens or SSH keys per git host, with presets for GitHub, GitLab and others. |
 | **Commit identity** | Your default commit name and email. |
 | **Data security** | Passkeys: add one per device, remove with `×`. |
-| **Admin: Network access** | (Administrators only.) Which hosts pipeline runs may reach. |
+| **Admin** | (Administrators only.) A link to the [admin interface](#the-admin-interface), where network access, users and roles, diagnostics and configuration are. |
 
 ### Sharing
 
@@ -414,7 +415,24 @@ Administering the installation is separate from anything to do with a project, a
 
 Who administers is not a category: an admin holding all five still cannot make another admin or add to their own privileges. Every grant, change and removal is recorded with who made it.
 
-Today the categories that gate something are `network` and `storage`; the others are grantable ahead of the settings they will cover. There is no screen for roles yet. The API is `GET /api/admin/roles`, `GET /api/admin/users`, and for the super admin `PUT` and `DELETE /api/admin/roles/{user_id}` with `{"privileges": [...]}`.
+Today the categories that gate something are `network` and `storage`; the others are grantable ahead of the settings they will cover.
+
+#### The admin interface
+
+Administering happens at **`/admin`**, a separate page from the workspace with none of the design tools in it.
+
+- **Getting there.** After signing in, an account that administers is asked **Workspace** or **Admin interface** before it is asked to unlock. From inside the workspace, Account settings has an **Admin** tab with a link.
+- **Entering takes a passkey, every time.** Holding a role is being allowed in; the passkey touch is what lets you in for this visit. The passphrase does not work here, so an administrator needs a passkey enrolled (workspace, Account settings, Security). Entering does not unlock the workspace, and an unlocked workspace is not the admin interface.
+- **It closes by itself.** After 15 minutes without use (`BLPL_ADMIN_IDLE_MINUTES`, 5 to 120), and after eight hours whatever happened in between. **Leave admin** closes it at once, as does locking your session or losing the role.
+
+Its pages:
+
+| Page | What it has |
+|---|---|
+| **Overview** | Version and database schema, counts of accounts, projects, open workspaces and runs, free disk, and which services are configured. Anything the server could not read says *unknown*. |
+| **Users and roles** | Every account with its role. The super admin makes an account an admin, ticks the categories it may change, and removes the role. Every change is listed with who made it. |
+| **Network access** | The hosts every run may reach. Needs `network` to change. |
+| **Configuration** | The settings in force, by category, and whether each is set or a default. Read only: they are read from the server's environment at start, so changing one is a change there and a restart. Secrets are never listed. |
 
 ---
 

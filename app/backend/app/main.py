@@ -76,6 +76,8 @@ from sqlalchemy.orm import Session
 
 from . import (
     activity,
+    adminconfig,
+    admingate,
     appconfig,
     attachments,
     autopush,
@@ -421,6 +423,8 @@ projects = Projects(PROJECTS_ROOT)
 # restart drops them, which is the correct behaviour for derived key
 # material — see app/unlock.py.
 unlocked = unlock_mod.Unlocked()
+# The sessions currently inside the admin side (see admingate).
+entered = admingate.Entered()
 # Which project workspaces are currently unsealed, and the key that will seal
 # them again. In this process because the key must be: see app/workspace.py.
 workspaces = workspace.Registry()
@@ -1139,6 +1143,8 @@ def auth_lock(
     unlocked.drop(
         unlock_mod.session_key_for(user.clerk_user_id, getattr(request.state, "clerk_claims", {}))
     )
+    # "I am done" covers the admin side as well.
+    entered.drop(_admin_session_key(request, user))
     # Locking says "I am done", so the workspaces this user could reach go back
     # to sealed. Only the ones nobody else is in: a project open because a
     # colleague is working on it is not yours to close.
@@ -1606,18 +1612,44 @@ def _check_egress(targets: list) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def require_admin(user: User = Depends(require_onboarded),
-                  session: Session = Depends(session_scope)) -> User:
-    """An administrator of this installation: the super admin, an account the
-    super admin granted the role, or an address in BLPL_ADMIN_EMAILS.
+def require_admin_account(user: User = Depends(require_onboarded),
+                          session: Session = Depends(session_scope)) -> User:
+    """An account that may administer this installation: the super admin, an
+    account the super admin granted the role, or an address in
+    BLPL_ADMIN_EMAILS.
 
     404 for anyone else, as for a route that does not exist: the admin
     surface is not something an ordinary account needs to learn about.
 
-    This is the right to *see* the admin side. A route that changes something
-    asks for the category it changes with ``require_category``."""
+    Only the door itself asks for this alone. Everything behind it asks for
+    ``require_admin``, which also needs the door to have been opened."""
     if not instanceroles.is_admin(session, user):
         raise HTTPException(status_code=404, detail="Not Found")
+    return user
+
+
+def _admin_session_key(request: Request, user: User) -> str:
+    return unlock_mod.session_key_for(
+        user.clerk_user_id, getattr(request.state, "clerk_claims", {}))
+
+
+def require_admin(request: Request, user: User = Depends(require_admin_account)) -> User:
+    """An administrator who has entered the admin side in this session.
+
+    This is the right to *see* the admin side. A route that changes something
+    asks for the category it changes with ``require_category``.
+
+    403 with a header for an administrator who has not entered, or whose time
+    inside ran out. Not 401, which this app's client reads as "signed out",
+    and not 423, which it reads as "unlock your workspace": neither is what
+    happened, and the header is what lets the page ask for a passkey instead
+    of showing an error."""
+    if not entered.check(_admin_session_key(request, user)):
+        raise HTTPException(
+            status_code=403,
+            detail="enter the admin interface with your passkey first",
+            headers={"X-BLPL-Admin": "enter"},
+        )
     return user
 
 
@@ -1647,6 +1679,151 @@ def require_super_admin(user: User = Depends(require_admin)) -> User:
     if not instanceroles.is_super_admin(user):
         raise HTTPException(status_code=403, detail="only the super admin can do that")
     return user
+
+
+@app.get("/api/admin/auth/state")
+def admin_auth_state(request: Request, user: User = Depends(require_admin_account),
+                     session: Session = Depends(session_scope)) -> dict:
+    """Whether this administrator is inside, and what they would need to get
+    in. Asking does not extend the time inside: a page polling this must not
+    be what keeps an unattended browser in."""
+    return {
+        "email": user.email,
+        "role": instanceroles.role_of(session, user),
+        "privileges": instanceroles.privileges_of(session, user),
+        "entered": entered.peek(_admin_session_key(request, user)),
+        # Without one there is no way in, and the page says where to add it.
+        "has_passkey": bool(passkeys.list_for(session, user)),
+        "idle_minutes": admingate.idle_minutes(),
+    }
+
+
+def _admin_ceremony_key(request: Request, user: User) -> str:
+    """Its own ceremony, apart from the workspace unlock's: a challenge issued
+    to open one door must not be answerable at the other."""
+    return "admin:" + _ceremony_key(request, user)
+
+
+@app.post("/api/admin/auth/begin")
+def admin_auth_begin(request: Request, user: User = Depends(require_admin_account),
+                     session: Session = Depends(session_scope)) -> dict:
+    """Options for entering with a passkey."""
+    rp = _relying_party(request)
+    try:
+        options, challenge = passkeys.authentication_options(
+            passkeys.list_for(session, user), rp)
+    except passkeys.NoPasskeys:
+        raise HTTPException(status_code=409, detail=(
+            "this account has no passkey; add one under Account settings, Security, "
+            "in the workspace, then come back"))
+    challenges.issue(_admin_ceremony_key(request, user), challenge)
+    return options
+
+
+@app.post("/api/admin/auth/finish")
+def admin_auth_finish(body: PasskeyAuthFinish, request: Request,
+                      user: User = Depends(require_admin_account),
+                      session: Session = Depends(session_scope)) -> dict:
+    """Verify the touch and open the door for this session.
+
+    The assertion is checked and its PRF output must unwrap this account's
+    key, exactly as for a workspace unlock: a passkey that would not open the
+    workspace does not open this either. The key is then let go. Entering the
+    admin side decrypts nothing."""
+    try:
+        pending = challenges.take(_admin_ceremony_key(request, user))
+        passkeys.authenticate(session, user, body.credential, _b64url(body.prf_output),
+                              pending.challenge, rp=_relying_party(request))
+    except (passkeys.PasskeyError, VaultError) as exc:
+        # 403, not the 401 the workspace unlock answers with: the client
+        # treats 401 as the Clerk session having ended, and it has not.
+        raise HTTPException(status_code=403, detail=str(exc))
+    entered.put(_admin_session_key(request, user))
+    logger.info("admin: %s entered the admin interface", user.email)
+    return {"entered": True, "idle_minutes": admingate.idle_minutes()}
+
+
+@app.post("/api/admin/auth/leave")
+def admin_auth_leave(request: Request, user: User = Depends(require_admin_account)) -> dict:
+    entered.drop(_admin_session_key(request, user))
+    return {"entered": False}
+
+
+def _count(session: Session, model, *where) -> int:
+    from sqlalchemy import func
+
+    return session.scalar(select(func.count()).select_from(model).where(*where)) or 0
+
+
+@app.get("/api/admin/diagnostics")
+def get_admin_diagnostics(user: User = Depends(require_admin),
+                          session: Session = Depends(session_scope)) -> dict:
+    """What this installation is and what it is doing, for someone deciding
+    whether it is healthy. Counts and yes/no answers; nothing here is a
+    project's content or anyone's secret.
+
+    Each part is reported as unknown when it cannot be read, not left out and
+    not allowed to fail the whole answer: this is the page someone opens when
+    something is already wrong."""
+    import shutil
+
+    from blpl.core import blobstore
+    from sqlalchemy import func, text
+
+    from .models import OpenWorkspaceRow, Run
+
+    def safely(fn):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            logger.warning("diagnostics: %s", exc)
+            return None
+
+    def disk():
+        usage = shutil.disk_usage(_DATA)
+        return {"path": str(_DATA), "total": usage.total, "used": usage.used,
+                "free": usage.free}
+
+    def blob_store():
+        try:
+            blobstore.Config.from_env()
+            return True
+        except blobstore.NotConfigured:
+            return False
+
+    runs = safely(lambda: dict(session.execute(
+        select(Run.status, func.count()).group_by(Run.status)).all()))
+    return {
+        "version": app.version,
+        "schema": safely(lambda: session.scalar(text("select version_num from alembic_version"))),
+        "accounts": safely(lambda: _count(session, User, User.clerk_user_id.is_not(None))),
+        "invited": safely(lambda: _count(session, User, User.clerk_user_id.is_(None))),
+        "projects": safely(lambda: _count(session, Project)),
+        "sealed": safely(lambda: sum(
+            1 for name in session.scalars(select(Project.name))
+            if workspace.is_sealed(PROJECTS_ROOT, name))),
+        "open_workspaces": safely(lambda: _count(session, OpenWorkspaceRow)),
+        "runs": runs,
+        "disk": safely(disk),
+        "services": {
+            "sign_in": clerk_auth.configured(),
+            "mail": safely(mailer.configured),
+            "blob_storage": safely(blob_store),
+            "egress_enforced": safely(egress.enforced),
+            "workspaces": safely(workspace_files.enabled),
+            "scanner": bool((os.environ.get("BLPL_CLAMD_HOST") or
+                             os.environ.get("BLPL_CLAMD_SOCKET") or "").strip()),
+            "passkeys": bool((os.environ.get("BLPL_WEBAUTHN_RP_ID") or "").strip()),
+        },
+    }
+
+
+@app.get("/api/admin/config")
+def get_admin_config(user: User = Depends(require_admin)) -> dict:
+    """The settings in force and where each came from. Read only: every one is
+    read from the environment at start, so changing it is a deployment change
+    and a restart (see adminconfig)."""
+    return {"categories": list(adminconfig.CATEGORIES), "settings": adminconfig.effective()}
 
 
 @app.get("/api/admin/roles")
@@ -1707,6 +1884,9 @@ def delete_admin_role(user_id: int, user: User = Depends(require_super_admin),
     target = session.get(User, user_id)
     if target is None or not instanceroles.revoke(session, user, target):
         raise HTTPException(status_code=404, detail="that account holds no granted admin role")
+    # Out now, not at their next idle timeout.
+    if target.clerk_user_id:
+        entered.drop_all_for(f"{target.clerk_user_id}:")
     logger.info("roles: %s removed %s as admin", user.email, target.email)
     return {"ok": True}
 
@@ -8932,4 +9112,9 @@ if (_STATIC_DIR / "index.html").is_file():
             and candidate.is_relative_to(_STATIC_DIR.resolve())
         ):
             return FileResponse(candidate)
+        # The admin interface is a second page; a path under /admin reloads
+        # into it, as nginx does in the container deployment.
+        admin = _STATIC_DIR / "admin.html"
+        if (full_path == "admin" or full_path.startswith("admin/")) and admin.is_file():
+            return FileResponse(admin)
         return FileResponse(_STATIC_DIR / "index.html")

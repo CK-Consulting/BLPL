@@ -197,6 +197,20 @@ def sign_in(client, clerk_id: str = "user_test", email: str = "test@example.com"
     return client
 
 
+def enter_admin(client, clerk_id: str = "user_test"):
+    """Inside the admin side, as after the passkey touch at /admin.
+
+    Put there directly for the same reason sign_in unlocks directly: most
+    tests of an admin route are about the route. The touch itself is tested
+    in test_admin_door.py, against a software authenticator.
+    """
+    import app.main as main
+    import app.unlock as unlock_mod
+
+    main.entered.put(unlock_mod.session_key_for(clerk_id, {}))
+    return client
+
+
 def bare_remote() -> str:
     """A fresh, empty bare repository to use as a project's remote.
 

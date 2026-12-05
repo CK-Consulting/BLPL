@@ -250,6 +250,8 @@ services:
       # that who may grant the admin role is not something an admin can edit.
       # Nobody when empty.
       - BLPL_SUPER_ADMIN=${BLPL_SUPER_ADMIN:-}
+      # Minutes the admin interface stays open without a request (5 to 120).
+      - BLPL_ADMIN_IDLE_MINUTES=${BLPL_ADMIN_IDLE_MINUTES:-15}
       # The older setting, still honoured: verified emails, comma separated,
       # each an admin who may change network access and blob storage. Prefer
       # granting the role from the super admin's account.
