@@ -238,3 +238,109 @@ def test_a_new_compile_takes_the_last_boards_reports_with_it(tmp_path):
     _at(later, 300)
     assert publish.publish_reports(pipe, kicad, pcb=later) == []
     assert not (kicad / "reports").exists()
+
+
+# -- a schematic written as pages -------------------------------------------
+
+_PAGE_2 = """(kicad_sch
+  (version 20260306)
+  (lib_symbols
+    (symbol "Device:R" (pin_names (offset 0)) (symbol "R_0_1" (rectangle (start -1 -2) (end 1 2))))
+  )
+)
+"""
+_PAGE_3 = """(kicad_sch
+  (version 20260306)
+  (lib_symbols
+    (symbol "Device:R" (pin_names (offset 0)) (symbol "R_0_1" (rectangle (start -1 -2) (end 1 2))))
+    (symbol "Device:C" (symbol "C_0_1" (polyline (pts (xy -2 0) (xy 2 0)))))
+  )
+)
+"""
+
+
+def _emit_paged(d, base=BASE, pages=(("02", _PAGE_2), ("03", _PAGE_3))):
+    """What sch.write leaves: an index naming a page file each, in a folder."""
+    _emit(d, base)
+    boxes = "".join(
+        f'  (sheet (at 10 {n}) (size 20 5) (uuid "s-{n}")\n'
+        f'    (property "Sheetname" "Page {int(n)}" (at 0 0 0))\n'
+        f'    (property "Sheetfile" "{base}-sheets/{base}-p{n}.kicad_sch" (at 0 0 0)))\n'
+        for n, _ in pages)
+    (d / f"{base}.kicad_sch").write_text(
+        '(kicad_sch\n  (version 20260306)\n  (lib_symbols\n'
+        '    (symbol "power:PWR_FLAG" (power) (symbol "PWR_FLAG_0_0" (pin power_out line (at 0 0 90))))\n  )\n'
+        + boxes + ")\n")
+    folder = d / f"{base}-sheets"
+    folder.mkdir(exist_ok=True)
+    for n, text in pages:
+        (folder / f"{base}-p{n}.kicad_sch").write_text(text)
+
+
+def _sheetfiles(path):
+    from blpl.emitter import sch
+
+    return [p.name for p in sch.sheet_files(path)]
+
+
+def test_a_paged_schematic_is_published_flat_under_the_projects_name(tmp_path):
+    pipe = tmp_path / "pipe"
+    _emit_paged(pipe)
+    out = publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag")
+    kicad = tmp_path / "kicad"
+    # Files, not a folder: the release packages take the files of kicad/.
+    assert sorted(p.name for p in kicad.iterdir() if p.is_file() and p.suffix == ".kicad_sch") == [
+        "ear-tag-p02.kicad_sch", "ear-tag-p03.kicad_sch", "ear-tag.kicad_sch"]
+    assert not any(p.is_dir() and p.name != "libs" for p in kicad.iterdir())
+    # The root names them where they now are, and nothing of the build's name is left in it.
+    assert _sheetfiles(out["sch"]) == ["ear-tag-p02.kicad_sch", "ear-tag-p03.kicad_sch"]
+    assert BASE not in out["sch"].read_text()
+    # A page names no file, so it is the page that was written, byte for byte.
+    assert (kicad / "ear-tag-p03.kicad_sch").read_bytes() == (
+        pipe / f"{BASE}-sheets" / f"{BASE}-p03.kicad_sch").read_bytes()
+
+
+def test_the_published_libraries_hold_the_symbols_of_every_page(tmp_path):
+    from blpl.emitter import sexpr
+
+    pipe = tmp_path / "pipe"
+    _emit_paged(pipe)
+    publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag")
+    libs = tmp_path / "kicad" / "libs"
+    device = sexpr.parse((libs / "Device.kicad_sym").read_text())
+    # The index caches the power flag alone; R is on both pages and is here once.
+    assert sorted(sexpr.unquote(s[1]) for s in sexpr.find_all(device, "symbol")) == ["C", "R"]
+    assert (libs / "power.kicad_sym").is_file()
+
+
+def test_a_page_the_next_run_no_longer_has_is_gone(tmp_path):
+    pipe = tmp_path / "pipe"
+    _emit_paged(pipe)
+    publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag")
+    kicad = tmp_path / "kicad"
+    # Not a page, whatever it looks like at a glance.
+    (kicad / "ear-tag-prototype.kicad_sch").write_text("(kicad_sch)\n")
+    later = "ear-tag_2026-10-17_000000Z"
+    _emit_paged(pipe, later, pages=(("02", _PAGE_2),))
+    publish.publish(pipe, later, kicad, "ear-tag")
+    assert sorted(p.name for p in kicad.glob("*.kicad_sch")) == [
+        "ear-tag-p02.kicad_sch", "ear-tag-prototype.kicad_sch", "ear-tag.kicad_sch"]
+    # And back to one sheet: no page stays to be opened as if it were current.
+    last = "ear-tag_2026-10-18_000000Z"
+    _emit(pipe, last)
+    out = publish.publish(pipe, last, kicad, "ear-tag")
+    assert sorted(p.name for p in kicad.glob("*.kicad_sch")) == [
+        "ear-tag-prototype.kicad_sch", "ear-tag.kicad_sch"]
+    assert out["sch"].read_bytes() == (pipe / f"{last}.kicad_sch").read_bytes()
+
+
+def test_a_root_naming_a_page_that_is_not_there_publishes_nothing_new(tmp_path):
+    import pytest
+
+    pipe = tmp_path / "pipe"
+    _emit_paged(pipe)
+    (pipe / f"{BASE}-sheets" / f"{BASE}-p03.kicad_sch").unlink()
+    with pytest.raises(OSError):
+        publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag")
+    # Not a root pointing at a page that was never copied.
+    assert not (tmp_path / "kicad" / "ear-tag.kicad_sch").exists()

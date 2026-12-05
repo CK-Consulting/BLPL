@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,7 +20,7 @@ import yaml
 
 from blpl.emitter import lib_tables as _lib_tables, pcb as _pcb, pro as _pro, sch as _sch
 
-from . import provenance, symbol_resolution
+from . import provenance, schematic_pdf, symbol_resolution
 
 
 # This file is blpl/core/stage6_compile_kicad.py, so the repo root is three
@@ -76,6 +77,7 @@ def run(
     project_dir: Path | None = None,
     stamp: str | None = None,
     board: str | None = None,
+    pdf: bool = True,
 ) -> dict[str, Path]:
     """Compile hdm.yaml → .kicad_sch + .kicad_pcb + .kicad_pro in output_dir.
 
@@ -90,7 +92,14 @@ def run(
     ``generated/`` symbol libraries to the search path ahead of the stock root, so
     hand-authored and Stage 3-generated symbols compile instead of missing.
 
-    Returns {"sch": sch_path, "pcb": pcb_path, "pro": pro_path, "base": base_name}.
+    A schematic too large for one page is written as pages: ``sch`` is the
+    root file, the one to hand to KiCad or kicad-cli, and the pages are in the
+    folder ``emitter.sch.sheets_dir`` names beside it. Either way the
+    schematic is also exported as ``schematic[.<board>].pdf``, a page per
+    sheet, where there is a KiCad to do it; ``pdf=False`` leaves that out.
+
+    Returns {"sch": sch_path, "pcb": pcb_path, "pro": pro_path, "base": base_name},
+    and "pdf" when the PDF was written.
     """
     with Path(hdm_path).open() as f:
         hdm = yaml.safe_load(f)
@@ -133,6 +142,20 @@ def run(
         board=_sanitize_filename(board) if board else None,
     )
 
+    # After the library tables: kicad-cli reads them to draw the symbols.
+    # Asked for or not, last compile's PDF goes: it is not this schematic.
+    pdf_path = output_dir / schematic_pdf.pdf_name(_sanitize_filename(board) if board else None)
+    if pdf:
+        pdf_result = schematic_pdf.export(sch_path, pdf_path)
+        if not pdf_result["ok"] and not pdf_result["skipped"]:
+            # Said, and recorded below: the compile itself succeeded, and a
+            # missing PDF with no word about it reads as "never asked for".
+            print(f"stage6: the schematic PDF was not written: {pdf_result['reason']}", file=sys.stderr)
+    else:
+        pdf_path.unlink(missing_ok=True)
+        pdf_result = {"ok": False, "skipped": True, "pdf": None, "bytes": 0, "reason": "not asked for"}
+    pages = _sch.sheet_files(sch_path)
+
     # What the emitter did that the emitted files cannot show. kicad-happy's rail
     # audit reads a net map that excludes PWR_FLAG pins and then asks whether a
     # PWR_FLAG is on the net — so it can never see one, and reports every flagged
@@ -147,9 +170,17 @@ def run(
     (output_dir / report_name).write_text(
         json.dumps({"pwr_flag_nets": _sch.flagged_nets(hdm, symbols_root=symbol_roots),
                     "lib_tables": lib_table_report,
+                    # The files the schematic is: the root, then a file per
+                    # page when it took more than one. And how the PDF went.
+                    "schematic": {"root": sch_path.name,
+                                  "pages": [p.relative_to(output_dir).as_posix() for p in pages],
+                                  "pdf": {**pdf_result, "pdf": pdf_path.name if pdf_result["ok"] else None}},
                     "library_provenance": provenance.library_provenance(symbol_roots, footprint_roots)},
                    indent=2) + "\n",
         encoding="utf-8",
     )
 
-    return {"sch": sch_path, "pcb": pcb_path, "pro": pro_path, "base": base_name}
+    out = {"sch": sch_path, "pcb": pcb_path, "pro": pro_path, "base": base_name}
+    if pdf_result["ok"]:
+        out["pdf"] = pdf_path
+    return out

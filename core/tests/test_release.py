@@ -85,6 +85,16 @@ def test_the_native_kicad_project_travels_with_the_package(project) -> None:
     assert (project / "out" / "kicad" / "libs" / "Device.pretty").is_dir()
 
 
+def test_the_pages_of_a_paged_schematic_travel_with_it(project) -> None:
+    """Published flat beside the root (publish.py), because this copies the
+    files of kicad/ and a page left behind is a sheet KiCad cannot open."""
+    (project / "kicad" / "dev04-p02.kicad_sch").write_text("(kicad_sch)\n")
+    (project / "kicad" / "dev04-p03.kicad_sch").write_text("(kicad_sch)\n")
+    step = release.copy_native_project(project / "kicad", project / "out")
+    assert step.ok and {"dev04-p02.kicad_sch", "dev04-p03.kicad_sch", "dev04.kicad_sch"} <= set(step.outputs)
+    assert (project / "out" / "kicad" / "dev04-p03.kicad_sch").is_file()
+
+
 # -- the gate -----------------------------------------------------------------
 
 

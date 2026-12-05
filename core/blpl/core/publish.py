@@ -55,7 +55,7 @@ import re
 import shutil
 from pathlib import Path
 
-from blpl.emitter import sexpr
+from blpl.emitter import sch as _sch, sexpr
 
 PUBLISH_DIRNAME = "kicad"
 _SUFFIXES = (".kicad_pro", ".kicad_sch", ".kicad_pcb")
@@ -99,6 +99,13 @@ def publish(
     disagree while looking like one design, which is worse than a tracked copy
     one run behind. ``stage6-plugin`` alone writes only a board (Codex, PR
     #40); with ``--stamp`` shared with ``stage6`` it is whole and publishes.
+
+    A schematic written as pages is published whole: the root as
+    ``<name>.kicad_sch`` and each page beside it as ``<name>-pNN.kicad_sch``,
+    flat, because the release packages take the files of ``kicad/`` and not
+    its folders. The root is rewritten to name them there. Pages a run with
+    more of them left behind are removed: KiCad would not load them, and a
+    reader of the folder would.
     """
     srcs = {s: Path(base_dir) / f"{base}{s}" for s in _SUFFIXES}
     absent = [p.name for p in srcs.values() if not p.is_file()]
@@ -109,15 +116,58 @@ def publish(
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
+    pages: dict[str, bytes] = {}
+    # Read all of it before writing any: a root naming a page that is not
+    # there raises here, and the tracked project stays the last whole one.
+    content: dict[str, bytes] = {}
     for suffix, src in srcs.items():
         data = src.read_bytes()
         if suffix == ".kicad_pro":
             data = _renamed_project(data, base, name)
+        elif suffix == ".kicad_sch":
+            data, pages = _flattened_sheets(src, data, name)
+        content[suffix] = data
+    for suffix, data in content.items():
         dest = dest_dir / f"{name}{suffix}"
         _write_atomic(dest, data)
         out[suffix.removeprefix(".kicad_")] = dest
+    for page, data in pages.items():
+        _write_atomic(dest_dir / page, data)
+    for old in dest_dir.glob(f"{name}-p*.kicad_sch"):
+        if _PAGE.fullmatch(old.name[len(name):]) and old.name not in pages:
+            old.unlink()
     out.update(_publish_libraries(Path(base_dir), out, dest_dir, board, footprints_root))
     return out
+
+
+# What follows the project's name in a published page's: ``-p02.kicad_sch``.
+_PAGE = re.compile(r"-p\d+\.kicad_sch")
+
+
+def _flattened_sheets(root: Path, data: bytes, name: str) -> tuple[bytes, dict[str, bytes]]:
+    """The root as published, and its pages by the names they are published under.
+
+    A single-sheet schematic comes back as it went in, byte for byte. A paged
+    one has each ``Sheetfile`` changed from the page's place under
+    ``.pipeline/`` to its name beside the published root, through the parser:
+    the pages themselves name no file and are copied as they are.
+    """
+    tree = sexpr.parse(data.decode("utf-8"))
+    pages: dict[str, bytes] = {}
+    for node in sexpr.find_all(tree, "sheet"):
+        for prop in sexpr.find_all(node, "property"):
+            if sexpr.unquote(prop[1]) != "Sheetfile":
+                continue
+            src = root.parent / sexpr.unquote(prop[2])
+            m = re.search(r"-p(\d+)\.kicad_sch$", src.name)
+            if m is None:
+                raise ValueError(f"{root.name} names a sheet this pipeline did not write: {src.name}")
+            page = f"{name}-p{m.group(1)}.kicad_sch"
+            pages[page] = src.read_bytes()
+            prop[2] = sexpr.quote(page)
+    if not pages:
+        return data, {}
+    return sexpr.dump_top(tree).encode("utf-8"), pages
 
 
 def publish_reports(
@@ -213,16 +263,21 @@ def _publish_libraries(
 
 
 def _write_symbol_libs(sch_path: Path, libs: Path) -> list[str]:
-    tree = sexpr.parse(sch_path.read_text(encoding="utf-8"))
-    cache = sexpr.find(tree, "lib_symbols") or []
     by_nick: dict[str, list] = {}
-    for sym in sexpr.find_all(cache, "symbol"):
-        lib_id = sexpr.unquote(sym[1])
-        nick, sep, name = lib_id.partition(":")
-        if not sep:
-            continue
-        # The cache names a symbol by its lib_id; a library names it bare.
-        by_nick.setdefault(nick, []).append(["symbol", sexpr.quote(name), *sym[2:]])
+    seen: set[str] = set()
+    # Every page's cache, not the root's alone: the root of a paged schematic
+    # is an index, and its cache holds the power flags and nothing a part uses.
+    for path in (sch_path, *_sch.sheet_files(sch_path)):
+        tree = sexpr.parse(path.read_text(encoding="utf-8"))
+        cache = sexpr.find(tree, "lib_symbols") or []
+        for sym in sexpr.find_all(cache, "symbol"):
+            lib_id = sexpr.unquote(sym[1])
+            nick, sep, name = lib_id.partition(":")
+            if not sep or lib_id in seen:
+                continue
+            seen.add(lib_id)
+            # The cache names a symbol by its lib_id; a library names it bare.
+            by_nick.setdefault(nick, []).append(["symbol", sexpr.quote(name), *sym[2:]])
     for nick, symbols in by_nick.items():
         lib = ["kicad_symbol_lib", ["version", _SYMBOL_LIB_VERSION],
                ["generator", sexpr.quote("blpl.publish")], *symbols]

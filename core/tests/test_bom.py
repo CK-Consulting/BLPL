@@ -411,6 +411,25 @@ def test_zero_stock_is_called_out_separately(board: Path, tmp_path: Path, monkey
 # ---------------------------------------------------------------------------
 
 
+def test_sourcing_gaps_reads_the_pages_of_a_paged_schematic(tmp_path: Path, monkeypatch) -> None:
+    """The root of a paged schematic is an index with no parts on it. Read
+    alone it is a board of nothing, with nothing missing."""
+    sch = tmp_path / "t.kicad_sch"
+    sch.write_text("(kicad_sch)\n")
+    script = tmp_path / "bom_manager.py"
+    script.write_text("")
+    seen: list[list[str]] = []
+
+    class _Res:
+        data = {"bom": []}
+        error = ""
+
+    monkeypatch.setattr(bom, "script_path", lambda *a: script)
+    monkeypatch.setattr(bom, "run_script", lambda path, args, **kw: seen.append(list(args)) or _Res())
+    assert bom.sourcing_gaps(sch)["ok"] is True
+    assert seen == [["analyze", str(sch), "--json", "--recursive"]]
+
+
 def test_sourcing_gaps_skips_without_a_schematic(tmp_path: Path) -> None:
     report = bom.sourcing_gaps(tmp_path / "absent.kicad_sch")
     assert report["skipped"] is True

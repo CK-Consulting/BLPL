@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 from copy import deepcopy
 from pathlib import Path
 
@@ -362,11 +363,71 @@ def _warning_text(message: str, x: float, y: float) -> sexpr.Node:
     ]
 
 
-def _title_block(project: dict) -> sexpr.Node:
+def _title_block(project: dict, comment: str = "") -> sexpr.Node:
     return [
         "title_block",
         ["title", sexpr.quote(str(project.get("name", "Untitled")))],
         ["rev", sexpr.quote(str(project.get("board_id", "1.0")))],
+        *([["comment", "1", sexpr.quote(comment)]] if comment else []),
+    ]
+
+
+# The page a design is split onto when it does not fit on one: KiCad's name
+# for it, and its size, landscape.
+PAGE = ("A4", 297.0, 210.0)
+# Where blocks start on a page, and the strip kept clear along the bottom for
+# the title block KiCad's drawing sheet prints there.
+_PAGE_ORIGIN = (12.7, 12.7)
+_PAGE_BOTTOM = 34 * 1.27
+
+
+def page_name(number: int) -> str:
+    """What a page is called in KiCad, and in the names kicad-cli gives its exports."""
+    return f"Page {number}"
+
+
+def _sheet_symbol(
+    number: int, file: str, x: float, y: float, sheet_uuid: str, project_name: str, root_uuid: str,
+) -> sexpr.Node:
+    """The box on the index page that stands for one page of the design.
+
+    It has no pins: every net on a page ends in a global label or a power
+    symbol, and those join by name across pages, under the same bare names the
+    board uses. The file name is on the box but hidden; it is a path, as long
+    as the row.
+    """
+    w, h = 16 * 1.27, 4 * 1.27
+    return [
+        "sheet",
+        ["at", _mm(x), _mm(y)],
+        ["size", _mm(w), _mm(h)],
+        ["exclude_from_sim", "no"],
+        ["in_bom", "yes"],
+        ["on_board", "yes"],
+        ["dnp", "no"],
+        ["stroke", ["width", "0.1524"], ["type", "solid"]],
+        ["fill", ["color", "0", "0", "0", "0.0"]],
+        ["uuid", sheet_uuid],
+        ["property", '"Sheetname"', sexpr.quote(page_name(number)),
+         ["at", _mm(x), _mm(y - 0.7), "0"],
+         ["effects", ["font", ["size", "1.27", "1.27"]], ["justify", "left", "bottom"]]],
+        ["property", '"Sheetfile"', sexpr.quote(file),
+         ["at", _mm(x), _mm(y + h + 0.6), "0"],
+         ["effects", ["font", ["size", "1.27", "1.27"]], ["justify", "left", "top"], ["hide", "yes"]]],
+        ["instances", ["project", sexpr.quote(project_name),
+                       ["path", sexpr.quote(f"/{sexpr.unquote(root_uuid)}"), ["page", sexpr.quote(str(number))]]]],
+    ]
+
+
+def _note(text: str, x: float, y: float) -> sexpr.Node:
+    """Plain text on the sheet, at the size of a label."""
+    return [
+        "text",
+        sexpr.quote(text),
+        ["exclude_from_sim", "no"],
+        ["at", _mm(x), _mm(y), "0"],
+        ["effects", ["font", ["size", "1.27", "1.27"]], ["justify", "left"]],
+        ["uuid", _new_uuid()],
     ]
 
 
@@ -620,12 +681,35 @@ def _all_unit_pins(units_by_lib_id: dict[str, dict[int, list[dict]]]) -> dict[st
 
 def build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
     """Build a v10 (kicad_sch ...) node from an HDM dict, its UUIDs seeded
-    from the project (ids.py) so the same HDM emits the same schematic."""
+    from the project (ids.py) so the same HDM emits the same schematic.
+
+    The whole design on one sheet, whatever size that takes. ``build_sheets``
+    is the one that keeps to pages.
+    """
     with ids.seeded(ids.key_for("sch", hdm)):
-        return _build(hdm, symbols_root=symbols_root)
+        return _build(hdm, symbols_root=symbols_root)[0][1]
 
 
-def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
+def _page_file(number: int) -> str:
+    return f"p{number:02d}.kicad_sch"
+
+
+def build_sheets(hdm: dict, *, symbols_root: Path, sheet_file=_page_file) -> list[tuple[str, sexpr.Node]]:
+    """The schematic as the files it is written to: ``(file, node)``, root first.
+
+    A design that fits one page is one file, the node ``build`` gives, under
+    the name ``""``. A larger one is an index page under ``""`` and a file for
+    each page after it, named by ``sheet_file(page number)`` relative to the
+    index: the index holds a sheet symbol for each, the PWR_FLAGs and the
+    placeholder warning, and every part is on a page. A 161-part board on one
+    sheet was 1.48 m by 0.94 m, which no screen or printer shows at a size
+    its text can be read.
+    """
+    with ids.seeded(ids.key_for("sch", hdm)):
+        return _build(hdm, symbols_root=symbols_root, sheet_file=sheet_file)
+
+
+def _build(hdm: dict, *, symbols_root: Path, sheet_file=None) -> list[tuple[str, sexpr.Node]]:
     project = hdm.get("project", {})
     project_name = str(project.get("name", "HDM_Project"))
     components = hdm.get("components", {})
@@ -675,6 +759,13 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
     flag_row_y = _snap(content_h + 12 * GRID_MM)
     sheet_w = _snap(content_w + 20 * GRID_MM)
     sheet_h = _sheet_height(flag_row_y, len(undriven))
+    # Pages only when asked, and only when one page does not hold it: a small
+    # board stays the one file it always was, byte for byte.
+    paged = sheet_file is not None and sexpr.unquote(_paper(sheet_w, sheet_h)[1]) != PAGE[0]
+    if paged:
+        placed = sch_layout.layout(
+            blocks, parts, pin_net_map, texts, origin=_PAGE_ORIGIN,
+            page=(PAGE[1] - 2 * _PAGE_ORIGIN[0], PAGE[2] - _PAGE_ORIGIN[1] - _PAGE_BOTTOM))
 
     # Gather the unique lib_ids (from each component's lib_symbol field, if any).
     lib_ids: list[str] = []
@@ -685,9 +776,8 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             seen.add(ref)
             lib_ids.append(ref)
 
-    lib_symbols_children: list[sexpr.Sexp] = ["lib_symbols"]
     missing: list[str] = []
-    emitted: set[str] = set()
+    resolved: dict[str, sexpr.Sexp] = {}
 
     def _resolve(ref: str, seen: tuple[str, ...] = ()) -> sexpr.Sexp:
         """Load a symbol and flatten any ``(extends ...)`` chain above it.
@@ -708,13 +798,30 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
         parent = _resolve(f"{lib}:{parent_name}", (*seen, ref))
         return _flatten_derived(shell, parent)
 
-    def _add(ref: str) -> None:
-        """Emit one self-contained symbol into the cache."""
-        if ref in emitted:
-            return
-        resolved = _resolve(ref)
-        emitted.add(ref)
-        lib_symbols_children.append(deepcopy(resolved))
+    def _cache() -> tuple[list[sexpr.Sexp], "callable"]:
+        """A sheet's symbol cache, and the function that adds a symbol to it.
+
+        Each file carries its own: KiCad reads a page's symbols from that
+        page's cache and from nowhere else.
+        """
+        children: list[sexpr.Sexp] = ["lib_symbols"]
+        emitted: set[str] = set()
+
+        def add(ref: str) -> None:
+            """Emit one self-contained symbol into the cache."""
+            if ref in emitted:
+                return
+            if ref not in resolved:
+                resolved[ref] = _resolve(ref)
+            emitted.add(ref)
+            children.append(deepcopy(resolved[ref]))
+
+        return children, add
+
+    lib_symbols_children, _add = _cache()
+    # What the sheet being drawn adds symbols to and names its instances by.
+    # One sheet unless the design is paged, when each page takes its turn.
+    sheet = {"add": _add, "path": schematic_uuid}
 
     for ref in lib_ids:
         try:
@@ -738,16 +845,24 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             "that Stage 1/2 resolved these names to symbols that actually exist."
         )
 
-    node: sexpr.Node = [
-        "kicad_sch",
-        ["version", _SCH_VERSION],
-        ["generator", '"blpl.emitter"'],
-        ["generator_version", f'"{_GENERATOR_VERSION}"'],
-        ["uuid", schematic_uuid],
-        _paper(sheet_w, sheet_h),
-        _title_block(project),
-        lib_symbols_children,
-    ]
+    def _head(uuid: str, paper: sexpr.Node, cache: list[sexpr.Sexp], comment: str = "") -> sexpr.Node:
+        return [
+            "kicad_sch",
+            ["version", _SCH_VERSION],
+            ["generator", '"blpl.emitter"'],
+            ["generator_version", f'"{_GENERATOR_VERSION}"'],
+            ["uuid", uuid],
+            paper,
+            _title_block(project, comment),
+            cache,
+        ]
+
+    if paged:
+        # The index page's cache holds what the index draws, which is the
+        # PWR_FLAGs and their rails' symbols; the parts' are on their pages.
+        lib_symbols_children, _add = _cache()
+        sheet["add"] = _add
+    node: sexpr.Node = _head(schematic_uuid, _paper(sheet_w, sheet_h), lib_symbols_children)
 
     # A banner drawn on the sheet itself. Every other warning lives in a log file
     # or a report someone has to go and read; this one is unavoidable the moment
@@ -799,13 +914,13 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             out.append(_global_label(net, ex, ey, d))
             return out
         lib = POWER_GROUND_LIB_ID if kind == "ground" else POWER_RAIL_LIB_ID
-        _add(lib)
+        sheet["add"](lib)
         # GND's body hangs below its pin and VCC's stands above it; turn each
         # so the body continues the way the stub runs.
         body = 270 if kind == "ground" else 90
         power_count += 1
         out.append(_power_instance(lib, f"#PWR{power_count:03d}", net, ex, ey,
-                                   (d - body) % 360, project_name, schematic_uuid))
+                                   (d - body) % 360, project_name, sheet["path"]))
         return out
 
     def run_terminals(run: list[tuple[str, float, float, int]], labels_only: bool = False) -> list[sexpr.Node]:
@@ -832,9 +947,6 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
         # the next pin's stub 2.54 mm down and shorted RF_LRHF to GND.
         return out + terminate(net, *ends[0], d, labels_only=labels_only)
 
-    for block in blocks:
-        node.extend(_frame(block))
-
     # Parts hung off an anchor's pin: those pins, and the hung parts' own pins
     # on the wire, are drawn by the wire below rather than ending in a label.
     on_wire: set[tuple[str, int, str]] = set()
@@ -845,7 +957,14 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             on_wire.add((p.ref, p.unit, own))
     wire_paths = {k: v for b in blocks for k, v in b.wire_paths.items()}
 
-    for p in placed:
+    def draw(node: sexpr.Node, blocks_here: list, placed_here: list) -> None:
+        """Draw these blocks and their parts on the sheet ``sheet`` names."""
+        for block in blocks_here:
+            node.extend(_frame(block))
+        for p in placed_here:
+            _draw_part(node, p)
+
+    def _draw_part(node: sexpr.Node, p: "sch_layout.Placed") -> None:
         comp = components[p.ref]
         lib_id = comp["lib_symbol"]
         placeholder = bool(comp.get("needs_manual_symbol"))
@@ -874,7 +993,7 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
                 x=p.x,
                 y=p.y,
                 project_name=project_name,
-                schematic_uuid=schematic_uuid,
+                schematic_uuid=sheet["path"],
                 description=(
                     "PLACEHOLDER SYMBOL — this is not the real part."
                     if placeholder
@@ -910,6 +1029,43 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             if key in wire_paths:
                 node.extend(_hanging_wire(nets[pin["number"]], wire_paths[key]))
 
+    pages: list[tuple[str, sexpr.Node]] = []
+    if not paged:
+        draw(node, blocks, placed)
+    else:
+        # The index: a box for each page in two columns, with what is on it
+        # written beside the box, under the warning when there is one.
+        first_y = _snap((48 if placeholders else 20) * GRID_MM)
+        numbers = sorted({b.page for b in blocks})
+        for i, n in enumerate(numbers):
+            here = [b for b in blocks if b.page == n]
+            number = i + 2  # the index is page 1
+            sheet_uuid, file = _new_uuid(), sheet_file(number)
+            cache, add = _cache()
+            sheet.update(add=add, path=sexpr.quote(
+                f"{sexpr.unquote(schematic_uuid)}/{sexpr.unquote(sheet_uuid)}"))
+            used = {components[ref].get("lib_symbol") for b in here for ref, _ in b.members}
+            for ref in lib_ids:
+                if ref in used:
+                    add(ref)
+            titles_here = ", ".join(b.title for b in here)
+            # A block larger than a page is alone on its own, and that page is
+            # the smallest standard sheet that holds it.
+            page_node = _head(
+                _new_uuid(),
+                _paper(max(b.x1 for b in here) + _PAGE_ORIGIN[0], max(b.y1 for b in here) + _PAGE_BOTTOM),
+                cache, _short(titles_here, 60))
+            draw(page_node, here, [p for p in placed if p.page == n])
+            page_node.append(["embedded_fonts", "no"])
+            pages.append((file, page_node))
+            x = _snap((20 + (i % 2) * 100) * GRID_MM)
+            y = _snap(first_y + (i // 2) * 8 * GRID_MM)
+            node.append(_sheet_symbol(number, file, x, y, sheet_uuid, project_name, schematic_uuid))
+            node.append(_note(_short(titles_here, 56), x + 18 * GRID_MM, y + 2 * GRID_MM))
+        sheet.update(add=_add, path=schematic_uuid)
+        flag_row_y = _snap(first_y + math.ceil(len(numbers) / 2) * 8 * GRID_MM + 12 * GRID_MM)
+        node[5] = _paper(PAGE[1], _sheet_height(flag_row_y, len(undriven)) - 20 * GRID_MM + _PAGE_BOTTOM)
+
     # PWR_FLAGs, in a row under the blocks: each declares its rail driven, and
     # carries the rail's own power symbol (or label) so it joins that net.
     if undriven:
@@ -920,11 +1076,19 @@ def _build(hdm: dict, *, symbols_root: Path) -> sexpr.Node:
             node.append(
                 _pwr_flag_instance(i + 1, fx, fy, project_name, schematic_uuid, net_name)
             )
-            node.extend(terminate(net_name, fx, fy, 270))
+            # On the index page a flag ends in a label, ground's too. Under a
+            # ground symbol there, with every other pin of the net on another
+            # page, KiCad 10's ERC called the flag's pin unconnected (two on
+            # a 19-page board, GND and PGND); under a label it does not.
+            node.extend(terminate(net_name, fx, fy, 270, labels_only=paged))
 
     node.append(["sheet_instances", ["path", '"/"', ["page", '"1"']]])
     node.append(["embedded_fonts", "no"])
-    return node
+    return [("", node), *pages]
+
+
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def flagged_nets(hdm: dict, *, symbols_root: Path) -> list[str]:
@@ -939,7 +1103,50 @@ def emit(hdm: dict, *, symbols_root: Path) -> str:
     return sexpr.dump_top(build(hdm, symbols_root=symbols_root))
 
 
+def sheets_dir(root: Path) -> Path:
+    """Where the pages of the schematic at ``root`` are written: a folder beside it.
+
+    A folder, and one whose name sorts below the root's: everything that looks
+    for "the newest schematic" lists ``*.kicad_sch`` in ``.pipeline/`` and
+    takes the last by name, and a page found that way would be checked and
+    reported as the whole board, with fewer violations than the board has.
+    """
+    root = Path(root)
+    return root.with_name(f"{root.stem}-sheets")
+
+
+def sheet_files(root: Path) -> list[Path]:
+    """The page files of the schematic at ``root``, in page order; none for a
+    single-sheet schematic. Read from the root, so it is what KiCad will load."""
+    root = Path(root)
+    tree = sexpr.parse(root.read_text(encoding="utf-8"))
+    out = []
+    for node in sexpr.find_all(tree, "sheet"):
+        for prop in sexpr.find_all(node, "property"):
+            if sexpr.unquote(prop[1]) == "Sheetfile":
+                out.append(root.parent / sexpr.unquote(prop[2]))
+    return out
+
+
 def write(hdm: dict, output_path: Path, *, symbols_root: Path) -> Path:
+    """Write the schematic, on pages when it needs them; returns the root file.
+
+    The pages go in ``sheets_dir(output_path)``. One left there by an earlier
+    write of the same name with more pages would still open in KiCad as a
+    stray file, so the folder is emptied first.
+    """
+    output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(emit(hdm, symbols_root=symbols_root), encoding="utf-8")
+    folder = sheets_dir(output_path)
+
+    def name(number: int) -> str:
+        return f"{folder.name}/{output_path.stem}-p{number:02d}.kicad_sch"
+
+    sheets = build_sheets(hdm, symbols_root=symbols_root, sheet_file=name)
+    if folder.is_dir():
+        shutil.rmtree(folder)
+    for file, node in sheets:
+        path = output_path.parent / file if file else output_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sexpr.dump_top(node), encoding="utf-8")
     return output_path
