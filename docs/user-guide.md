@@ -432,7 +432,30 @@ Its pages:
 | **Overview** | Version and database schema, counts of accounts, projects, open workspaces and runs, free disk, and which services are configured. Anything the server could not read says *unknown*. |
 | **Users and roles** | Every account with its role. The super admin makes an account an admin, ticks the categories it may change, and removes the role. Every change is listed with who made it. |
 | **Network access** | The hosts every run may reach. Needs `network` to change. |
-| **Configuration** | The settings in force, by category, and whether each is set or a default. Read only: they are read from the server's environment at start, so changing one is a change there and a restart. Secrets are never listed. |
+| **Configuration** | The settings in force, by category, and whether each is set or a default. Most are read from the server's environment at start, so changing one is a change there and a restart. A few have a field and take effect at once (below). Secrets are never listed. |
+| **History** | Every change made from the admin interface, newest first: what changed, who made it, when, and the diff when opened. Below it, the files as they stand. |
+
+#### Settings that can be changed while the server runs
+
+| Setting | Range | Who may change it |
+|---|---|---|
+| `BLPL_UPLOAD_MAX_MB` | 1 to 500 | an admin with `storage` |
+| `BLPL_ATTACHMENT_BUDGET_BYTES` | 1 MiB to 256 MiB | an admin with `storage` |
+| `BLPL_ADMIN_IDLE_MINUTES` | 5 to 120 | the super admin |
+
+A value set here overrides the deployment's environment and is marked **set here**; **Use the deployment's value** removes it. The web server in front refuses any single request over 512 MB whatever the upload limit says, and a proxy in front of that (Cloudflare, for one) may have a lower limit of its own.
+
+#### The record of changes
+
+The admin interface keeps a git repository at `admin-config` under the data root. Each change is one commit whose author is the administrator who made it:
+
+| File | What it holds |
+|---|---|
+| `settings.json` | The settings changed from the Configuration page. The server reads this file, so it is the setting, not a copy of it. A value in it that is out of range, or for a setting that cannot change while the server runs, is ignored and logged. |
+| `network.json` | The hosts administrators allowed for every run. A snapshot written after each change; the database is what the server obeys. |
+| `admins.json` | Who holds a granted admin role and what each may change. A snapshot, likewise. |
+
+Nothing secret is written there. If a snapshot cannot be written the change itself still stands, and the server logs that its record is missing.
 
 ---
 

@@ -44,11 +44,15 @@ def idle_minutes(env: Mapping[str, str] | None = None) -> int:
     """The deployment's idle limit, clamped. A value that is not a number is
     the default rather than an error: a typo here must not be what locks every
     administrator out, or what leaves the door open all day."""
+    from . import adminconfig  # it imports instanceroles, which imports models
+
     env = os.environ if env is None else env
     try:
         value = int((env.get("BLPL_ADMIN_IDLE_MINUTES") or "").strip())
     except ValueError:
-        return DEFAULT_IDLE_MINUTES
+        value = DEFAULT_IDLE_MINUTES
+    # An administrator's own setting, made from inside, over the deployment's.
+    value = adminconfig.number("BLPL_ADMIN_IDLE_MINUTES", value)
     return max(MIN_IDLE_MINUTES, min(MAX_IDLE_MINUTES, value))
 
 

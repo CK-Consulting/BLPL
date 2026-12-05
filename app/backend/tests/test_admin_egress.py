@@ -55,7 +55,7 @@ def test_an_admin_marks_an_entry_for_git_over_ssh(client, monkeypatch):
         "ssh"] is False
     r = client.post("/api/admin/egress/hosts", json={"host": "git.corp-example.net", "ssh": True})
     assert r.status_code == 200 and r.json() == {"ok": True, "host": "git.corp-example.net",
-                                                 "ssh": True}
+                                                 "ssh": True, "recorded": True}
     view = client.get("/api/admin/egress").json()
     assert [(h["host"], h["ssh"]) for h in view["hosts"]] == [
         ("api.vendor.example", False), ("git.corp-example.net", True)]

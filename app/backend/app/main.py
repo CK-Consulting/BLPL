@@ -77,6 +77,7 @@ from sqlalchemy.orm import Session
 from . import (
     activity,
     adminconfig,
+    adminrepo,
     admingate,
     appconfig,
     attachments,
@@ -1820,10 +1821,94 @@ def get_admin_diagnostics(user: User = Depends(require_admin),
 
 @app.get("/api/admin/config")
 def get_admin_config(user: User = Depends(require_admin)) -> dict:
-    """The settings in force and where each came from. Read only: every one is
-    read from the environment at start, so changing it is a deployment change
-    and a restart (see adminconfig)."""
+    """The settings in force and where each came from. Most are read from the
+    environment at start, so changing one is a deployment change and a
+    restart; the few marked ``applies: now`` can be changed here."""
     return {"categories": list(adminconfig.CATEGORIES), "settings": adminconfig.effective()}
+
+
+class AdminSettingBody(BaseModel):
+    #: None goes back to the deployment's value.
+    value: int | None = None
+
+
+@app.put("/api/admin/config/{name}")
+def put_admin_setting(name: str, body: AdminSettingBody,
+                      user: User = Depends(require_admin),
+                      session: Session = Depends(session_scope)) -> dict:
+    """Change a live setting. It takes effect at once and is committed to the
+    admin repository as this administrator.
+
+    The privilege needed is the setting's category. A setting in a category
+    nobody can be granted (``access``: who gets in, and for how long) is the
+    super admin's alone."""
+    setting = adminconfig.BY_NAME.get(name)
+    if setting is None:
+        raise HTTPException(status_code=404, detail=f"no such setting: {name}")
+    if setting.category in instanceroles.CATEGORIES:
+        if not instanceroles.can(session, user, setting.category):
+            raise HTTPException(status_code=403, detail=(
+                f"changing this needs the {setting.category} privilege, "
+                "which the super admin can grant you"))
+    elif not instanceroles.is_super_admin(user):
+        raise HTTPException(status_code=403, detail="only the super admin can change this")
+    try:
+        commit = adminconfig.change(name, body.value, by=user.email)
+    except adminconfig.NotLive as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except adminconfig.OutOfRange as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except adminrepo.RepoError as exc:
+        # The file is the store, so a change that could not be recorded was
+        # not made. Say so; do not report a setting that will not hold.
+        logger.error("admin settings: %s could not be recorded: %s", name, exc)
+        raise HTTPException(status_code=500, detail=(
+            f"the change could not be recorded, so it was not made: {exc}"))
+    logger.info("admin settings: %s set %s to %s", user.email, name, body.value)
+    return {"ok": True, "changed": commit is not None, "commit": commit}
+
+
+def _record(session: Session, user: User, name: str, message: str) -> bool:
+    """Write the snapshot of what an administrator just changed in the
+    database, as a commit of theirs. Called after the change is committed
+    there, so the repository never records one that did not happen.
+
+    False when it could not be written. The change itself stands (it is in
+    the database and in that table's own event log), and the caller passes
+    the answer on, so a missing entry in the history is said, not silent."""
+    try:
+        if name == adminrepo.NETWORK:
+            ssh = set(egress.admin_hosts(session, ssh=True))
+            data = {"hosts": [{"host": h, "ssh": h in ssh}
+                              for h in sorted(egress.admin_hosts(session))]}
+        else:
+            data = {"admins": sorted(
+                ({"email": a["email"], "privileges": sorted(a["privileges"])}
+                 for a in instanceroles.listing(session)["admins"] if a["granted"]),
+                key=lambda a: a["email"])}
+        adminrepo.write(name, data, by=user.email, message=message)
+        return True
+    except Exception as exc:  # noqa: BLE001 - never undo a made change over its record
+        logger.error("admin history: %s could not be recorded: %s", name, exc)
+        return False
+
+
+@app.get("/api/admin/history")
+def get_admin_history(limit: int = 50, user: User = Depends(require_admin)) -> dict:
+    """Every change made from the admin side, newest first, and the files as
+    they stand. Any admin may read it."""
+    try:
+        return {"commits": adminrepo.history(limit), "files": adminrepo.files()}
+    except adminrepo.RepoError as exc:
+        raise HTTPException(status_code=500, detail=f"the admin repository could not be read: {exc}")
+
+
+@app.get("/api/admin/history/{sha}")
+def get_admin_commit(sha: str, user: User = Depends(require_admin)) -> dict:
+    try:
+        return adminrepo.show(sha)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="no such change")
 
 
 @app.get("/api/admin/roles")
@@ -1875,7 +1960,10 @@ def put_admin_role(user_id: int, body: AdminPrivilegesBody,
         raise HTTPException(status_code=400, detail=str(exc))
     logger.info("roles: %s set %s to admin (%s)", user.email, target.email,
                 ", ".join(held) or "read only")
-    return {"ok": True, "role": instanceroles.ADMIN, "privileges": held}
+    session.commit()
+    recorded = _record(session, user, adminrepo.ADMINS,
+                       f"{target.email}: admin ({', '.join(held) or 'read only'})")
+    return {"ok": True, "role": instanceroles.ADMIN, "privileges": held, "recorded": recorded}
 
 
 @app.delete("/api/admin/roles/{user_id}")
@@ -1888,7 +1976,9 @@ def delete_admin_role(user_id: int, user: User = Depends(require_super_admin),
     if target.clerk_user_id:
         entered.drop_all_for(f"{target.clerk_user_id}:")
     logger.info("roles: %s removed %s as admin", user.email, target.email)
-    return {"ok": True}
+    session.commit()
+    return {"ok": True, "recorded": _record(session, user, adminrepo.ADMINS,
+                                            f"{target.email}: no longer an admin")}
 
 
 @app.get("/api/blob-store")
@@ -2050,7 +2140,10 @@ def add_admin_egress_host(body: EgressHostBody,
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     logger.info("egress: %s set %s (ssh %s)", user.email, host, "on" if body.ssh else "off")
-    return {"ok": True, "host": host, "ssh": body.ssh}
+    session.commit()
+    recorded = _record(session, user, adminrepo.NETWORK,
+                       f"{host}: allowed for every run" + (", git over ssh too" if body.ssh else ""))
+    return {"ok": True, "host": host, "ssh": body.ssh, "recorded": recorded}
 
 
 @app.delete("/api/admin/egress/hosts/{host}")
@@ -2060,7 +2153,9 @@ def remove_admin_egress_host(host: str,
     if not egress.remove_host(session, user, host):
         raise HTTPException(status_code=404, detail=f"{host} is not on the server-wide list")
     logger.info("egress: %s removed %s", user.email, host)
-    return {"ok": True}
+    session.commit()
+    return {"ok": True, "recorded": _record(session, user, adminrepo.NETWORK,
+                                            f"{host}: no longer allowed for every run")}
 
 
 @app.put("/api/settings/secrets/{provider}")
@@ -4943,7 +5038,7 @@ def _serve_file(request: Request, target: Path, name: str, verdict_for, *,
         fh.close()
         raise
 
-    return _serve_pdf(request, fh, size, UPLOAD_MAX_BYTES, name, verdict_for)
+    return _serve_pdf(request, fh, size, upload_max_bytes(), name, verdict_for)
 
 
 def _serve_pdf(request: Request, fh, size: int, limit: int, name: str, verdict_for) -> Response:
@@ -5244,9 +5339,9 @@ def _file_verdict_view(proj: Path, session: Session, user: User, project_id: str
         pdf = quarantine.looks_like_pdf(head)
         # Only a PDF is hashed, in pieces; the hash is all this needs.
         digest, total = (
-            _hash_open_file(fh, UPLOAD_MAX_BYTES) if pdf and size <= UPLOAD_MAX_BYTES else (None, size)
+            _hash_open_file(fh, upload_max_bytes()) if pdf and size <= upload_max_bytes() else (None, size)
         )
-    too_large = total > UPLOAD_MAX_BYTES
+    too_large = total > upload_max_bytes()
     # Measured one size, read another: whatever was hashed is not settled as
     # this file, so the view promises nothing (and the blob route agrees).
     changed = pdf and not too_large and total != size
@@ -5279,9 +5374,9 @@ def _workspace_verdict_view(proj: Path, session: Session, user: User, project_id
     mounted route.
     """
     rel = workspace_files.tree_rel(path)
-    head, size, data = workspace_files.pdf_bytes(proj, rel, UPLOAD_MAX_BYTES)
+    head, size, data = workspace_files.pdf_bytes(proj, rel, upload_max_bytes())
     pdf = quarantine.looks_like_pdf(head)
-    too_large = size > UPLOAD_MAX_BYTES or (pdf and data is None)
+    too_large = size > upload_max_bytes() or (pdf and data is None)
     changed = pdf and not too_large and len(data) != size
     out = {
         "path": path,
@@ -5345,7 +5440,7 @@ def inspect_blob(
         target = None
         if workspace_files.enabled():
             head, size, body = workspace_files.pdf_bytes(
-                proj, workspace_files.tree_rel(payload.path), UPLOAD_MAX_BYTES)
+                proj, workspace_files.tree_rel(payload.path), upload_max_bytes())
         else:
             target = _tree_target(proj, payload.path)
     except HTTPException as exc:
@@ -5362,9 +5457,9 @@ def inspect_blob(
             # for a PDF within the cap, on request, and read once from the same
             # descriptor; one byte past the cap catches a file that grew.
             body = None
-            if quarantine.looks_like_pdf(head) and size <= UPLOAD_MAX_BYTES:
-                body = fh.read(UPLOAD_MAX_BYTES + 1)
-    if body is not None and len(body) > UPLOAD_MAX_BYTES:
+            if quarantine.looks_like_pdf(head) and size <= upload_max_bytes():
+                body = fh.read(upload_max_bytes() + 1)
+    if body is not None and len(body) > upload_max_bytes():
         body = None
     if body is not None and len(body) != size:
         # A verdict recorded for bytes that were still changing would be a
@@ -5381,7 +5476,7 @@ def inspect_blob(
     if body is None:
         raise HTTPException(
             status_code=413,
-            detail=f"{payload.path} is over the {UPLOAD_MAX_BYTES // (1024 * 1024)} MB inspection "
+            detail=f"{payload.path} is over the {upload_max_bytes() // (1024 * 1024)} MB inspection "
             "limit, so it is only ever downloaded",
         )
     project = _project_or_404(session, user, project_id)
@@ -5713,6 +5808,13 @@ def write_file(project_id: str, name: str, body: FileBody, user: User = Depends(
 # project and sealed with it, so this is a cost on every clone and every seal,
 # not only on disk. Overridable for a deployment that knows its files.
 UPLOAD_MAX_BYTES = int(os.environ.get("BLPL_UPLOAD_MAX_MB", "100")) * 1024 * 1024
+
+
+def upload_max_bytes() -> int:
+    """The limit in force: an administrator's setting (megabytes, changed
+    from the admin side while the server runs), else the deployment's."""
+    set_here = adminconfig.overrides().get("BLPL_UPLOAD_MAX_MB")
+    return set_here * 1024 * 1024 if set_here is not None else UPLOAD_MAX_BYTES
 UPLOAD_MAX_FILES = 20
 
 
@@ -5795,11 +5897,11 @@ async def upload_files(
     results: list[dict] = []
     for upload, spec in zip(files, specs):
         name = upload.filename or "upload"
-        data = await _read_capped(upload, UPLOAD_MAX_BYTES)
+        data = await _read_capped(upload, upload_max_bytes())
         if data is None:
             results.append({
                 "name": name, "state": "rejected", "path": None,
-                "reasons": [f"larger than the {UPLOAD_MAX_BYTES // (1024 * 1024)} MB upload limit"],
+                "reasons": [f"larger than the {upload_max_bytes() // (1024 * 1024)} MB upload limit"],
             })
             continue
         if workspace_files.enabled():

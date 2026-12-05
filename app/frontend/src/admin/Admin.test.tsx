@@ -31,6 +31,7 @@ vi.mock("@clerk/react", () => ({
 import { AdminState } from "../api";
 import { AdminApp, Enter } from "./AdminApp";
 import { Configuration } from "./Configuration";
+import { History, lineKind } from "./History";
 import { Overview } from "./Overview";
 import { Roles } from "./Roles";
 
@@ -194,7 +195,7 @@ describe("overview and configuration", () => {
         { name: "BLPL_SUPER_ADMIN", category: "access", about: "The super admin.", value: "", source: "default", applies: "restart" },
       ],
     });
-    render(<Configuration onError={() => {}} />);
+    render(<Configuration me={me({ entered: true })} onError={() => {}} />);
     expect(await screen.findByText("Uploads and storage")).toBeTruthy();
     expect(screen.getByText("250")).toBeTruthy();
     expect(screen.getAllByText("default").length).toBe(1);
@@ -203,3 +204,93 @@ describe("overview and configuration", () => {
     expect(screen.queryByText("Network")).toBeNull();
   });
 });
+
+describe("changing a live setting", () => {
+  const LIVE = {
+    name: "BLPL_UPLOAD_MAX_MB", category: "storage", about: "Largest upload.", value: "100",
+    source: "default", applies: "now", min: 1, max: 500, deployment_value: "100",
+  };
+  const serve = (row: object) =>
+    api.getJSON.mockResolvedValue({ categories: ["storage", "access"], settings: [row] });
+
+  it("saves a new value and reads the page again", async () => {
+    serve(LIVE);
+    api.putJSON.mockResolvedValue({ ok: true, changed: true });
+    render(<Configuration me={me({ entered: true })} onError={() => {}} />);
+    const box = await screen.findByRole("spinbutton", { name: "BLPL_UPLOAD_MAX_MB, 1 to 500" });
+    // Nothing to save until it differs.
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.clear(box);
+    await userEvent.type(box, "250");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(api.putJSON).toHaveBeenCalledWith("/api/admin/config/BLPL_UPLOAD_MAX_MB", { value: 250 });
+    await waitFor(() => expect(api.getJSON).toHaveBeenCalledTimes(2));
+  });
+
+  it("will not send a value out of range", async () => {
+    serve(LIVE);
+    render(<Configuration me={me({ entered: true })} onError={() => {}} />);
+    const box = await screen.findByRole("spinbutton", { name: "BLPL_UPLOAD_MAX_MB, 1 to 500" });
+    await userEvent.clear(box);
+    await userEvent.type(box, "501");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(api.putJSON).not.toHaveBeenCalled();
+  });
+
+  it("offers the way back only for a value set here", async () => {
+    serve({ ...LIVE, value: "250", source: "admin" });
+    api.putJSON.mockResolvedValue({ ok: true, changed: true });
+    render(<Configuration me={me({ entered: true })} onError={() => {}} />);
+    expect(await screen.findByText("set here")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Use the deployment's value" }));
+    expect(api.putJSON).toHaveBeenCalledWith("/api/admin/config/BLPL_UPLOAD_MAX_MB", { value: null });
+  });
+
+  it("gives an admin without the category the value and no field", async () => {
+    serve(LIVE);
+    render(
+      <Configuration me={me({ role: "admin", privileges: ["network"], entered: true })} onError={() => {}} />,
+    );
+    expect(await screen.findByText("changeable")).toBeTruthy();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+});
+
+describe("history", () => {
+  const COMMIT = {
+    sha: "abc1234def", by: "boss@example.com", at: "", summary: "BLPL_UPLOAD_MAX_MB: 100 to 250",
+    made_here: true, files: ["settings.json"],
+  };
+
+  it("lists changes and shows a diff when one is opened", async () => {
+    api.getJSON.mockImplementation(async (path: string) =>
+      path === "/api/admin/history"
+        ? { commits: [COMMIT, { ...COMMIT, sha: "ffff000aaa", summary: "pulled in", made_here: false }],
+            files: [{ name: "settings.json", text: "{}" }] }
+        : { diff: "@@ -1 +1 @@\n-old\n+new" },
+    );
+    render(<History onError={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /BLPL_UPLOAD_MAX_MB: 100 to 250/ }));
+    expect(api.getJSON).toHaveBeenCalledWith("/api/admin/history/abc1234def");
+    expect((await screen.findByText("+new")).className).toContain("add-line");
+    expect(screen.getByText("-old").className).toContain("del-line");
+    // A commit that did not come from this interface is marked as such.
+    expect(screen.getAllByText("from outside").length).toBe(1);
+    expect(screen.getByText("settings.json")).toBeTruthy();
+  });
+
+  it("says so when nothing has been changed", async () => {
+    api.getJSON.mockResolvedValue({ commits: [], files: [] });
+    render(<History onError={() => {}} />);
+    expect(await screen.findByText("Nothing has been changed from here yet.")).toBeTruthy();
+    expect(screen.queryByText("As it stands")).toBeNull();
+  });
+
+  it("tells a file header from a removed line", () => {
+    expect(lineKind("--- a/settings.json")).toBe("meta");
+    expect(lineKind("-  x")).toBe("del-line");
+    expect(lineKind("@@ -1 +1 @@")).toBe("hunk");
+  });
+});
+

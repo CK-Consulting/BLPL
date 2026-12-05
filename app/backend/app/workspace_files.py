@@ -443,7 +443,7 @@ class _AgentFile:
                     from . import main as m
 
                     data = self._client.read(str(self.checkout), self.rel,
-                                             max_bytes=m.UPLOAD_MAX_BYTES * 2)
+                                             max_bytes=m.upload_max_bytes() * 2)
                     return data, len(data), ""
                 return self._client.read_range(str(self.checkout), self.rel, offset,
                                                self.BLOCK, expect=expect)
@@ -510,12 +510,12 @@ def blob(checkout: Path, rel: str, request=None, verdict_for=None) -> Response:
                 "Content-Disposition": m._disposition("inline" if inline else "attachment", name),
                 "Content-Security-Policy": m._INERT_CSP,
             })
-        if fh.size > m.UPLOAD_MAX_BYTES or verdict_for is None:
+        if fh.size > m.upload_max_bytes() or verdict_for is None:
             # Never judged, so never inline: streamed as an attachment with no
             # validator, as the mounted route sends a PDF over the limit.
             return m._file_response(request, fh, fh.size, "application/octet-stream",
                                     m._opaque_headers(name, "too_large" if verdict_for else "none"))
-        spool, digest, total = m._spool_and_hash(fh, m.UPLOAD_MAX_BYTES)
+        spool, digest, total = m._spool_and_hash(fh, m.upload_max_bytes())
     except BaseException:
         fh.close()
         raise

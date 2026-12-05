@@ -688,6 +688,13 @@ def _blocks_from_json(
 # whichever model is about to be asked.
 _ATTACHMENT_BUDGET = int(os.environ.get("BLPL_ATTACHMENT_BUDGET_BYTES") or 16 * 1024 * 1024)
 
+
+def attachment_budget() -> int:
+    """The budget in force: an administrator's setting, else the deployment's."""
+    from . import adminconfig
+
+    return adminconfig.number("BLPL_ATTACHMENT_BUDGET_BYTES", _ATTACHMENT_BUDGET)
+
 # Anthropic documents a PDF page as roughly 1,500–3,000 tokens once its image
 # and text are both counted. The high end, deliberately: an estimate that runs
 # under the truth turns a refusal we could explain into one the provider makes
@@ -862,7 +869,7 @@ def _plan_attachments(
             # no-op; keeping all of them regardless was how three 8 MB
             # datasheets on one message produced a 34 MB request against a
             # 32 MB limit on every turn thereafter.
-            over = spent + cost > _ATTACHMENT_BUDGET or spent_tokens + tokens > token_budget
+            over = spent + cost > attachment_budget() or spent_tokens + tokens > token_budget
             if over and keep:
                 dropped.add(aid)
                 left.append(f"{name} (~{tokens // 1000}k tokens)")
