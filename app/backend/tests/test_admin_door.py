@@ -232,8 +232,10 @@ def test_the_settings_shown_never_include_a_secret(boss, monkeypatch):
     by_name = {s["name"]: s for s in view["settings"]}
     assert by_name["BLPL_UPLOAD_MAX_MB"] == {
         "name": "BLPL_UPLOAD_MAX_MB", "category": "storage", "value": "250",
-        "source": "environment", "applies": "restart",
+        "source": "environment", "applies": "now", "min": 1, "max": 500,
+        "deployment_value": "250",
         "about": by_name["BLPL_UPLOAD_MAX_MB"]["about"]}
+    assert by_name["BLPL_FETCH_MAX_MB"]["applies"] == "restart"
     assert by_name["BLPL_FETCH_MAX_MB"]["source"] == "default"
     assert "not-for-display" not in str(view)
     assert not [n for n in by_name if any(w in n for w in ("KEY", "SECRET", "TOKEN", "PASS"))]

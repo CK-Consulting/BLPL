@@ -12,6 +12,7 @@ import { Logo } from "../components/Logo";
 import { NetworkAccess } from "../components/NetworkAccess";
 import { enterAdminWithPasskey, passkeysAvailable } from "../passkey";
 import { Configuration } from "./Configuration";
+import { History } from "./History";
 import { Overview } from "./Overview";
 import { Roles } from "./Roles";
 
@@ -31,6 +32,7 @@ const PAGES = [
   { id: "roles", label: "Users and roles", hint: "Who has an account and who administers" },
   { id: "network", label: "Network access", hint: "The hosts every run may reach" },
   { id: "config", label: "Configuration", hint: "The settings in force and where each came from" },
+  { id: "history", label: "History", hint: "Every change made from here, with its diff" },
 ] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
@@ -218,7 +220,8 @@ function Shell({ state, onLeft }: { state: AdminState; onLeft: () => void }) {
             <NetworkAccess onError={setError} />
           </>
         )}
-        {page === "config" && <Configuration onError={setError} />}
+        {page === "config" && <Configuration me={state} onError={setError} />}
+        {page === "history" && <History onError={setError} />}
       </main>
     </div>
   );

@@ -1236,4 +1236,9 @@ header .kicad-launch { margin-left: .4rem; }
 .admin-table thead th { color: #adb1b6; font-weight: 500; }
 .admin-users tbody td .chip { margin-left: .4rem; }
 .admin-readonly { margin-bottom: .8rem; }
-
+.admin-setting-edit { display: inline-flex; gap: .4rem; }
+.admin-setting-edit input { width: 9rem; }
+.admin-setting-edit input[aria-invalid="true"] { border-color: #b4545a; }
+.admin-history { list-style: none; margin: .6rem 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
+.admin-file { margin: .4rem 0; border: 1px solid #2a2f38; border-radius: 6px; }
+.admin-file summary { padding: .45rem .7rem; cursor: pointer; }

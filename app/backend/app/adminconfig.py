@@ -7,12 +7,20 @@ be one renamed variable away from printing a secret. So a setting appears
 here only because someone added it by name, and ``SETTINGS`` refuses a name
 that looks like it holds one.
 
-Everything listed is read from the environment when the server starts, which
-is why none of it can be changed from here yet: the answer to "where do I
-change this" is the deployment's environment and a restart, and the screen
-says so rather than offering a field that would not take effect. Settings
-that can change while the server runs will be the ones this module learns to
-write.
+Most of what is listed is read from the environment when the server starts.
+For those the answer to "where do I change this" is the deployment's
+environment and a restart, and the screen says so rather than offering a
+field that would not take effect.
+
+A few are **live**: the code that uses them asks this module each time, so a
+value an administrator sets takes effect at once. Those carry bounds
+(``Setting.live``). A value set from the admin side is kept in
+``settings.json`` in the admin repository (see adminrepo), over the
+environment, and the commit that changed it is the record of who and when.
+A live setting is only one whose every reader goes through ``number()``; a
+setting that some code still reads from the environment at import must not
+be marked live, or the screen would accept a value that half the server
+ignores.
 
 Each belongs to a category, the same ones an admin can be granted
 (instanceroles.CATEGORIES), plus two that are nobody's to change from inside
@@ -21,17 +29,30 @@ the app: ``access`` (who gets in) and ``deployment`` (where things are).
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 from dataclasses import dataclass
 from typing import Mapping
 
-from . import instanceroles
+from . import adminrepo, instanceroles
 
 ACCESS = "access"
 DEPLOYMENT = "deployment"
 CATEGORIES = (*instanceroles.CATEGORIES, ACCESS, DEPLOYMENT)
 
 _SECRET_WORDS = ("KEY", "SECRET", "TOKEN", "PASS", "CREDENTIAL")
+
+
+logger = logging.getLogger(__name__)
+
+
+class NotLive(ValueError):
+    """The setting is read at start and cannot be changed from here."""
+
+
+class OutOfRange(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -44,6 +65,9 @@ class Setting:
     #: limit that is being enforced (Codex, PR #149).
     default: str
     about: str
+    #: (lowest, highest) whole number an administrator may set, for a setting
+    #: that takes effect while the server runs. None: read at start.
+    live: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if self.category not in CATEGORIES:
@@ -55,10 +79,11 @@ class Setting:
 SETTINGS: tuple[Setting, ...] = (
     Setting("BLPL_UPLOAD_MAX_MB", instanceroles.STORAGE, "100",
             "The largest single file an upload may carry, in megabytes. The web "
-            "server in front has its own request limit, which must be at least this."),
+            "server in front refuses any request over 512 MB before this is asked.",
+            live=(1, 500)),
     Setting("BLPL_ATTACHMENT_BUDGET_BYTES", instanceroles.STORAGE, "16777216",
             "How much a conversation's attachments may total, in bytes, before "
-            "more are refused."),
+            "more are refused.", live=(1024 * 1024, 256 * 1024 * 1024)),
     Setting("BLPL_FETCH_MAX_MB", instanceroles.STORAGE, "50",
             "The largest file a run may fetch from outside, in megabytes."),
     Setting("BLPL_FETCH_HELD_MAX_MB", instanceroles.STORAGE, "500",
@@ -104,7 +129,8 @@ SETTINGS: tuple[Setting, ...] = (
             "The older setting: each address is an admin who may change network "
             "access and blob storage."),
     Setting("BLPL_ADMIN_IDLE_MINUTES", ACCESS, "15",
-            "How long the admin interface stays open without a request."),
+            "How long the admin interface stays open without a request, in minutes.",
+            live=(5, 120)),
     Setting("BLPL_CLERK_ISSUER", ACCESS, "",
             "The Clerk instance sign-in is checked against."),
     Setting("BLPL_WEBAUTHN_RP_ID", ACCESS, "",
@@ -124,18 +150,124 @@ SETTINGS: tuple[Setting, ...] = (
 )
 
 
+BY_NAME = {s.name: s for s in SETTINGS}
+
+# (mtime_ns, size) of settings.json when it was last parsed, and what it held.
+# Every reader of a live setting comes through here, some of them per request,
+# and the worker is a second process: the file is the shared state, and a stat
+# is what keeps reading it cheap.
+_seen: tuple[tuple[int, int] | None, dict[str, int]] = (None, {})
+
+
+def _in_range(setting: Setting, value) -> bool:
+    return (setting.live is not None and isinstance(value, int)
+            and not isinstance(value, bool)
+            and setting.live[0] <= value <= setting.live[1])
+
+
+def overrides() -> dict[str, int]:
+    """What administrators have set, keeping only what is valid now.
+
+    The file can be edited by hand or arrive from the repository's remote,
+    so it is checked on every load exactly as a value typed into the screen
+    is: an unknown name, a setting that is not live, or a number out of range
+    is ignored (and logged), not obeyed.
+    """
+    global _seen
+    path = adminrepo.root() / adminrepo.SETTINGS
+    try:
+        st = path.stat()
+    except OSError:
+        _seen = (None, {})
+        return {}
+    stamp = (st.st_mtime_ns, st.st_size)
+    if _seen[0] == stamp:
+        return _seen[1]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.error("admin settings: %s is unreadable (%s); using none of it", path, exc)
+        text = None
+    kept = _valid(text)
+    _seen = (stamp, kept)
+    return kept
+
+
+def _valid(text: str | None) -> dict[str, int]:
+    """The settings in a settings.json's text that may be obeyed."""
+    kept: dict[str, int] = {}
+    try:
+        data = json.loads(text) if text is not None else {}
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except ValueError as exc:
+        logger.error("admin settings: settings.json is unreadable (%s); using none of it", exc)
+        data = {}
+    for name, value in data.items():
+        setting = BY_NAME.get(name)
+        if setting is None or not _in_range(setting, value):
+            logger.error("admin settings: ignoring %s=%r", name, value)
+            continue
+        kept[name] = value
+    return kept
+
+
+def number(name: str, fallback: int) -> int:
+    """A live setting's value: what an administrator set, else ``fallback``,
+    which is whatever the caller already worked out from the environment."""
+    return overrides().get(name, fallback)
+
+
+def change(name: str, value: int | None, *, by: str) -> str | None:
+    """Set a live setting, or with None go back to the deployment's value.
+
+    Returns the commit that recorded it, or None when nothing changed.
+    """
+    setting = BY_NAME.get(name)
+    if setting is None:
+        raise LookupError(f"no such setting: {name}")
+    if setting.live is None:
+        raise NotLive(f"{name} is read when the server starts: change it in the "
+                      "deployment's environment and restart")
+    if value is not None and not _in_range(setting, value):
+        raise OutOfRange(f"{name} must be a whole number from {setting.live[0]} "
+                         f"to {setting.live[1]}")
+
+    def mutate(text: str | None):
+        # From the file as it is now, under the writer's lock: not from the
+        # cached view, which another save may already have overtaken.
+        current = _valid(text)
+        before = current.get(name)
+        if value is None:
+            current.pop(name, None)
+            return current, f"{name}: back to the deployment's value (was {before})"
+        current[name] = value
+        return current, (f"{name}: {before} to {value}" if before is not None
+                         else f"{name}: set to {value}")
+
+    return adminrepo.update(adminrepo.SETTINGS, mutate, by=by)
+
+
 def effective(env: Mapping[str, str] | None = None) -> list[dict]:
     """Every listed setting with the value in force and where it came from."""
     env = os.environ if env is None else env
+    set_here = overrides()
     out = []
     for s in SETTINGS:
         raw = env.get(s.name)
         is_set = raw is not None and raw.strip() != ""
-        out.append({
+        deployment = raw.strip() if is_set else s.default
+        row = {
             "name": s.name, "category": s.category, "about": s.about,
-            "value": raw.strip() if is_set else s.default,
+            "value": deployment,
             "source": "environment" if is_set else "default",
-            # None of these is re-read while the server runs.
-            "applies": "restart",
-        })
+            "applies": "restart" if s.live is None else "now",
+        }
+        if s.live is not None:
+            row["min"], row["max"] = s.live
+            # What it goes back to if the admin's value is removed.
+            row["deployment_value"] = deployment
+            if s.name in set_here:
+                row["value"], row["source"] = str(set_here[s.name]), "admin"
+        out.append(row)
     return out

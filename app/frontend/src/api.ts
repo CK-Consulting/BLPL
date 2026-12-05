@@ -430,9 +430,30 @@ export type AdminConfig = {
     category: string;
     about: string;
     value: string;
-    source: "environment" | "default";
-    applies: string;
+    /** `admin`: set from the admin interface, over the deployment's value. */
+    source: "environment" | "default" | "admin";
+    /** `now`: can be changed here and takes effect at once. */
+    applies: "now" | "restart";
+    min?: number;
+    max?: number;
+    /** What it goes back to when the admin's value is removed. */
+    deployment_value?: string;
   }[];
+};
+
+export type AdminCommit = {
+  sha: string;
+  by: string;
+  at: string;
+  summary: string;
+  /** False for a commit that did not come from the admin interface. */
+  made_here: boolean;
+  files: string[];
+};
+
+export type AdminHistory = {
+  commits: AdminCommit[];
+  files: { name: string; text: string }[];
 };
 
 export type AdminEgress = {
