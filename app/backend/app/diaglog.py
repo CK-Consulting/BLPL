@@ -48,6 +48,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import knobs
+
 TRACE = 5
 PERF = 15
 logging.addLevelName(TRACE, "TRACE")
@@ -171,8 +173,7 @@ class JsonLinesHandler(logging.Handler):
         super().__init__()
         self.service = service
         self.dir = (root or logs_root()) / service
-        self.retain = retain_days if retain_days is not None else int(
-            os.environ.get("BLPL_LOG_RETAIN_DAYS", "30"))
+        self.retain = retain_days if retain_days is not None else knobs.number("BLPL_LOG_RETAIN_DAYS")
         self._day = ""
         self._fh = None
         self._host = socket.gethostname()

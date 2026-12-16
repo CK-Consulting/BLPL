@@ -445,6 +445,32 @@ Its pages:
 
 A value set here overrides the deployment's environment and is marked **set here**; **Use the deployment's value** removes it. The web server in front refuses any single request over 512 MB whatever the upload limit says, and a proxy in front of that (Cloudflare, for one) may have a lower limit of its own.
 
+#### Limits set in the environment
+
+The numeric limits have a range, and a value that is blank, not a number or outside the range is replaced by the default. The server starts either way: a typo in `.env` does not stop it.
+
+| Setting | Default | Range |
+|---|---|---|
+| `BLPL_UPLOAD_MAX_MB` | 100 | 1 to 500 |
+| `BLPL_ATTACHMENT_BUDGET_BYTES` | 16777216 (16 MiB) | 1048576 to 268435456 |
+| `BLPL_FETCH_MAX_MB` | 50 | 1 to 2048 |
+| `BLPL_FETCH_HELD_MAX_MB` | 500 | 1 to 102400 |
+| `BLPL_FETCH_MAX_PER_RUN` | 2 | 1 to 64 |
+| `BLPL_FETCH_MAX_CONCURRENT` | 8 | 1 to 256 |
+| `BLPL_FETCH_DEADLINE_S` | 120 | 1 to 3600 |
+| `BLPL_SANDBOX_IDLE_S` | 3600 | 60 to 86400 |
+| `BLPL_LOG_RETAIN_DAYS` | 30 | 1 to 3650 |
+
+Each time the backend or the worker starts, it logs one line per setting with the value it started with and where the value came from:
+
+```
+setting BLPL_UPLOAD_MAX_MB=400 (supplied)
+setting BLPL_FETCH_MAX_MB=50 (default)
+setting BLPL_ATTACHMENT_BUDGET_BYTES=16777216 (default; the supplied value was refused: 256: below the lowest allowed, 1048576)
+```
+
+**supplied** means the value was given in `.env` or the shell; **default** covers both the code's default and one the compose file fills in. A refused value is logged as a warning. The two admin addresses are logged as `(set)`, never in full. `docker compose logs backend` shows the lines, and so does the diagnostic log.
+
 #### The record of changes
 
 The admin interface keeps a git repository at `admin-config` under the data root. Each change is one commit whose author is the administrator who made it:
