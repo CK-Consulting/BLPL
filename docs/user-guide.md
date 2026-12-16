@@ -452,7 +452,7 @@ The numeric limits have a range, and a value that is blank, not a number or outs
 | Setting | Default | Range |
 |---|---|---|
 | `BLPL_UPLOAD_MAX_MB` | 100 | 1 to 500 |
-| `BLPL_ATTACHMENT_BUDGET_BYTES` | 16777216 (16 MiB) | 1048576 to 268435456 |
+| `BLPL_ATTACHMENT_BUDGET_BYTES` | 16777216 (16 MB) | 1048576 to 268435456 (1 MB to 256 MB). In bytes, unlike the limits around it. |
 | `BLPL_FETCH_MAX_MB` | 50 | 1 to 2048 |
 | `BLPL_FETCH_HELD_MAX_MB` | 500 | 1 to 102400 |
 | `BLPL_FETCH_MAX_PER_RUN` | 2 | 1 to 64 |
@@ -469,7 +469,7 @@ setting BLPL_FETCH_MAX_MB=50 (default)
 setting BLPL_ATTACHMENT_BUDGET_BYTES=16777216 (default; the supplied value was refused: 256: below the lowest allowed, 1048576)
 ```
 
-**supplied** means the value was given in `.env` or the shell; **default** covers both the code's default and one the compose file fills in. A refused value is logged as a warning. The two admin addresses are logged as `(set)`, never in full. `docker compose logs backend` shows the lines, and so does the diagnostic log.
+These need not be in `.env`: a compose override file may set any of them in the service's `environment`, and that wins over `.env`. **supplied** means the value was given in `.env` or the shell, or is a limit an override file set to something other than its default; **default** covers both the code's default and one the compose file fills in. A refused value is logged as a warning. The two admin addresses are logged as `(set)`, never in full. `docker compose logs backend` shows the lines, and so does the diagnostic log.
 
 #### The record of changes
 

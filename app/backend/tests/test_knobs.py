@@ -84,6 +84,14 @@ def test_a_default_the_compose_file_filled_in_is_not_called_supplied():
     assert _rows({"BLPL_FETCH_MAX_MB": "50"})["BLPL_FETCH_MAX_MB"]["source"] == "environment"
 
 
+def test_a_limit_an_override_file_set_outright_is_supplied():
+    """An override file's environment names nothing in BLPL_SUPPLIED, so a
+    limit raised there was reported as a default."""
+    rows = _rows({"BLPL_UPLOAD_MAX_MB": "400", "BLPL_FETCH_MAX_MB": "50", "BLPL_SUPPLIED": ""})
+    assert rows["BLPL_UPLOAD_MAX_MB"]["source"] == "environment"
+    assert rows["BLPL_FETCH_MAX_MB"]["source"] == "default"
+
+
 def test_a_refused_value_is_not_shown_as_the_one_in_force():
     row = _rows({"BLPL_ATTACHMENT_BUDGET_BYTES": "256",
                  "BLPL_SUPPLIED": "BLPL_ATTACHMENT_BUDGET_BYTES"})["BLPL_ATTACHMENT_BUDGET_BYTES"]
