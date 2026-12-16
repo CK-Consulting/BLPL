@@ -35,7 +35,7 @@ import os
 from dataclasses import dataclass
 from typing import Mapping
 
-from . import adminrepo, instanceroles
+from . import adminrepo, instanceroles, knobs
 
 ACCESS = "access"
 DEPLOYMENT = "deployment"
@@ -253,16 +253,28 @@ def effective(env: Mapping[str, str] | None = None) -> list[dict]:
     env = os.environ if env is None else env
     set_here = overrides()
     out = []
+    named = _supplied(env)
     for s in SETTINGS:
-        raw = env.get(s.name)
-        is_set = raw is not None and raw.strip() != ""
-        deployment = raw.strip() if is_set else s.default
+        raw = (env.get(s.name) or "").strip()
+        # Supplied by the operator, as opposed to a default: the code's, or
+        # one the compose file fills in, which looks the same from in here.
+        is_set = raw != "" and (named is None or s.name in named)
+        deployment = raw or s.default
+        refused = None
+        if s.name in knobs.KNOBS:
+            reading = knobs.read(s.name, env)
+            if reading.refused:
+                # Not in force, so not shown as if it were.
+                refused = f"{reading.raw}: {reading.refused}"
+                deployment, is_set = knobs.show(reading.value), False
         row = {
             "name": s.name, "category": s.category, "about": s.about,
             "value": deployment,
             "source": "environment" if is_set else "default",
             "applies": "restart" if s.live is None else "now",
         }
+        if refused:
+            row["refused"] = refused
         if s.live is not None:
             row["min"], row["max"] = s.live
             # What it goes back to if the admin's value is removed.
@@ -271,3 +283,67 @@ def effective(env: Mapping[str, str] | None = None) -> list[dict]:
                 row["value"], row["source"] = str(set_here[s.name]), "admin"
         out.append(row)
     return out
+
+
+def _supplied(env: Mapping[str, str]) -> set[str] | None:
+    """The settings the operator gave a value, where the deployment says.
+
+    The compose file fills in a default for most settings, so inside the
+    container every one of them is set and "the operator chose this" cannot
+    be told from "nobody did". It passes ``BLPL_SUPPLIED`` beside them: the
+    names that had a value before it filled anything in. None when that is
+    absent (a server started some other way), and then a variable that is
+    set is taken as supplied.
+    """
+    raw = env.get("BLPL_SUPPLIED")
+    return None if raw is None else set(raw.split())
+
+
+#: Shown as set or not: an address has no business in a log file.
+_NOT_LOGGED = ("BLPL_SUPER_ADMIN", "BLPL_ADMIN_EMAILS")
+
+
+def start_report(env: Mapping[str, str] | None = None) -> list[tuple[int, str]]:
+    """One line per listed setting: the value this process starts with and
+    whether it is a default or was supplied. A supplied value that could not
+    be used is a warning naming the value and the reason."""
+    out = []
+    seen = os.environ if env is None else env
+    for row in effective(env):
+        name, value = row["name"], row["value"]
+        if (seen.get(name) is None and name not in knobs.KNOBS
+                and seen.get("BLPL_SUPPLIED") is not None):
+            # Under compose a variable that is absent was not passed to this
+            # service: the worker is never told who the super admin is, and
+            # "not set" in its log would read as nobody being one.
+            continue
+        if name in _NOT_LOGGED:
+            value = "(set)" if value else ""
+        shown = value if value != "" else "(not set)"
+        if row["source"] == "admin":
+            where = (f"set from the admin interface; the deployment's value is "
+                     f"{row['deployment_value']}")
+        elif row["source"] == "environment":
+            where = "supplied"
+        else:
+            where = "default"
+        if row.get("refused"):
+            out.append((logging.WARNING,
+                        f"setting {name}={shown} (default; the supplied value was "
+                        f"refused: {row['refused']})"))
+        else:
+            out.append((logging.INFO, f"setting {name}={shown} ({where})"))
+    return out
+
+
+def log_start(service: str) -> None:
+    """Write the start report. Never the reason a service fails to start."""
+    try:
+        lines = start_report()
+    except Exception:  # noqa: BLE001 - a report, not a precondition
+        logger.exception("could not report the starting settings")
+        return
+    logger.info("%s starting with these settings:", service)
+    for level, line in lines:
+        logger.log(level, line)
+

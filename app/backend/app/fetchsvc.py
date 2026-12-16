@@ -42,21 +42,22 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
+from . import knobs
 from .serving import Bounded, DeadlineHTTPRequestHandler
 
 logger = logging.getLogger("blpl.fetch")
 
-MAX_BYTES = int(os.environ.get("BLPL_FETCH_MAX_MB", "50")) * 1024 * 1024
+MAX_BYTES = knobs.number("BLPL_FETCH_MAX_MB") * 1024 * 1024
 TIMEOUT_S = 30.0
 # The whole fetch, redirects included, however the server paces its bytes. A
 # per-read socket timeout alone let a server trickle one byte per timeout
 # and keep a fetch going forever (Codex, PR #20).
-DEADLINE_S = float(os.environ.get("BLPL_FETCH_DEADLINE_S", "120"))
+DEADLINE_S = float(knobs.number("BLPL_FETCH_DEADLINE_S"))
 # Fetches at once, across every run, and per run. Beyond either: 429.
-MAX_CONCURRENT = int(os.environ.get("BLPL_FETCH_MAX_CONCURRENT", "8"))
-MAX_PER_RUN = int(os.environ.get("BLPL_FETCH_MAX_PER_RUN", "2"))
+MAX_CONCURRENT = knobs.number("BLPL_FETCH_MAX_CONCURRENT")
+MAX_PER_RUN = knobs.number("BLPL_FETCH_MAX_PER_RUN")
 # Held files kept as evidence, per project.
-HELD_MAX_BYTES = int(os.environ.get("BLPL_FETCH_HELD_MAX_MB", "500")) * 1024 * 1024
+HELD_MAX_BYTES = knobs.number("BLPL_FETCH_HELD_MAX_MB") * 1024 * 1024
 MAX_REDIRECTS = 5
 # A fetch request is a URL in a small JSON object.
 MAX_REQUEST_BYTES = 64 * 1024

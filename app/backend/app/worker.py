@@ -385,6 +385,9 @@ class _Workspaces:
 
 
 async def main() -> None:
+    from . import adminconfig
+
+    adminconfig.log_start("worker")
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)
 

@@ -126,6 +126,7 @@ from .models import Project, ProjectInvitation, ProjectPolicy, Run, User
 from .sandbox.gate import GateBusy as _GateBusy
 from blpl.core import bom_export, library_upload, limits, project_manifest, quarantine
 from . import conversations as conversations_mod
+from . import knobs
 from .conversations import Conversation, list_conversations
 from .projects import ProjectError, Projects, check_remote_url
 from .vault import VaultError
@@ -153,6 +154,7 @@ async def _lifespan(_app: FastAPI):
     only thing standing between a database dump and every user's keys. Losing it
     later means every stored key is unreadable and must be re-entered.
     """
+    adminconfig.log_start("backend")
     # First, before anything reads a project: a backend that was told it has
     # no project mount but can see one refuses to start (MountMisconfigured).
     mount_warning = workspace_files.check_project_mount(PROJECTS_ROOT)
@@ -5807,7 +5809,7 @@ def write_file(project_id: str, name: str, body: FileBody, user: User = Depends(
 # megabytes, and a datasheet a few. Everything that lands is committed to the
 # project and sealed with it, so this is a cost on every clone and every seal,
 # not only on disk. Overridable for a deployment that knows its files.
-UPLOAD_MAX_BYTES = int(os.environ.get("BLPL_UPLOAD_MAX_MB", "100")) * 1024 * 1024
+UPLOAD_MAX_BYTES = knobs.number("BLPL_UPLOAD_MAX_MB") * 1024 * 1024
 
 
 def upload_max_bytes() -> int:

@@ -9,11 +9,10 @@ may choose its own in Project settings.
 
 from __future__ import annotations
 
-import os
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import knobs
 from .models import Project
 
 DEFAULT_MINUTES = 60
@@ -35,12 +34,7 @@ def validate(minutes: int | None) -> int | None:
 def default_minutes() -> int:
     """The deployment's default: BLPL_SANDBOX_IDLE_S when the operator set it,
     else an hour. A project with no limit of its own follows it."""
-    raw = os.environ.get("BLPL_SANDBOX_IDLE_S", "").strip()
-    try:
-        seconds = float(raw) if raw else 0.0
-    except ValueError:
-        seconds = 0.0
-    return max(1, round(seconds / 60)) if seconds > 0 else DEFAULT_MINUTES
+    return max(1, round(knobs.number("BLPL_SANDBOX_IDLE_S") / 60))
 
 
 def minutes_for(session: Session, project_name: str) -> int:

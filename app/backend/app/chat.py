@@ -71,6 +71,7 @@ from . import attachments as attachments_store
 from .agent import ToolContext, ToolExecutor, default_tools
 from .agent.toolspec import ApprovalRequest
 from . import compaction
+from . import knobs
 from .conversations import Conversation
 from .references import FilesystemSandbox
 
@@ -686,7 +687,7 @@ def _blocks_from_json(
 # count is used for PDFs and character count for text, and both budgets are
 # enforced — a request has to clear the transport limit *and* fit the window of
 # whichever model is about to be asked.
-_ATTACHMENT_BUDGET = int(os.environ.get("BLPL_ATTACHMENT_BUDGET_BYTES") or 16 * 1024 * 1024)
+_ATTACHMENT_BUDGET = knobs.number("BLPL_ATTACHMENT_BUDGET_BYTES")
 
 
 def attachment_budget() -> int:

@@ -38,6 +38,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Mapping, Sequence
 
+from .. import knobs
 from .driver import (
     LABEL_CHECKOUT,
     Mount,
@@ -247,7 +248,7 @@ class WorkspaceRunConfig:
             libraries=libs,
             env=ws_env,
             resources=Resources.from_env(env),
-            idle_after_s=float(env.get("BLPL_SANDBOX_IDLE_S", 60 * 60)),
+            idle_after_s=float(knobs.number("BLPL_SANDBOX_IDLE_S", env)),
             sees_projects=env.get("BLPL_PROJECT_MOUNT", "") != "absent",
         )
 
