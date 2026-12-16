@@ -121,7 +121,15 @@ services:
       # so a value in .env reaches the app only if it is passed here; left
       # out, the setting in .env did nothing and the page showed the default.
       # The defaults repeat the ones in the code.
+      # They need not live in .env: an override file's environment for this
+      # service may set any of them outright, and that wins over .env. A value
+      # outside its range is refused and the default used, and the start-up
+      # log says which (docs/user-guide.md, "Limits set in the environment").
+      # Mind the units: megabytes, except the attachment budget.
       - BLPL_UPLOAD_MAX_MB=${BLPL_UPLOAD_MAX_MB:-100}
+      # In BYTES, not megabytes: 16777216 is 16 MB and 268435456 is 256 MB,
+      # the most allowed. A small number such as 256 is below the 1 MB floor
+      # and is refused.
       - BLPL_ATTACHMENT_BUDGET_BYTES=${BLPL_ATTACHMENT_BUDGET_BYTES:-16777216}
       - BLPL_FETCH_MAX_MB=${BLPL_FETCH_MAX_MB:-50}
       - BLPL_FETCH_HELD_MAX_MB=${BLPL_FETCH_HELD_MAX_MB:-500}
@@ -398,7 +406,15 @@ services:
       # so a value in .env reaches the app only if it is passed here; left
       # out, the setting in .env did nothing and the page showed the default.
       # The defaults repeat the ones in the code.
+      # They need not live in .env: an override file's environment for this
+      # service may set any of them outright, and that wins over .env. A value
+      # outside its range is refused and the default used, and the start-up
+      # log says which (docs/user-guide.md, "Limits set in the environment").
+      # Mind the units: megabytes, except the attachment budget.
       - BLPL_UPLOAD_MAX_MB=${BLPL_UPLOAD_MAX_MB:-100}
+      # In BYTES, not megabytes: 16777216 is 16 MB and 268435456 is 256 MB,
+      # the most allowed. A small number such as 256 is below the 1 MB floor
+      # and is refused.
       - BLPL_ATTACHMENT_BUDGET_BYTES=${BLPL_ATTACHMENT_BUDGET_BYTES:-16777216}
       - BLPL_FETCH_MAX_MB=${BLPL_FETCH_MAX_MB:-50}
       - BLPL_FETCH_HELD_MAX_MB=${BLPL_FETCH_HELD_MAX_MB:-500}

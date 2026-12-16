@@ -263,6 +263,10 @@ def effective(env: Mapping[str, str] | None = None) -> list[dict]:
         refused = None
         if s.name in knobs.KNOBS:
             reading = knobs.read(s.name, env)
+            if not reading.refused and raw and reading.value != knobs.KNOBS[s.name].default:
+                # Not named, yet not the default compose fills in: an
+                # override file set it outright, which names nothing.
+                is_set = True
             if reading.refused:
                 # Not in force, so not shown as if it were.
                 refused = f"{reading.raw}: {reading.refused}"
