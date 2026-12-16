@@ -271,3 +271,29 @@ def test_a_default_shown_is_the_one_the_code_uses(monkeypatch):
     for name in ("BLPL_FETCH_MAX_PER_RUN", "BLPL_FETCH_MAX_CONCURRENT"):
         assert shown[name], name
 
+
+def test_the_compose_file_passes_every_listed_setting_to_the_backend():
+    """A setting the page lists is read from the environment, and compose
+    passes only what it names. Eight were listed and never passed, so a value
+    in .env changed nothing while the page went on showing the default. Where
+    compose repeats a default, it has to be the one the page shows."""
+    import re
+
+    from app import adminconfig
+
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    if not compose.is_file():
+        pytest.skip("the compose file is not beside the backend here")
+    text = compose.read_text()
+    backend = text[text.index("\n  backend:\n"):text.index("\n  worker:\n")]
+    passed = dict(re.findall(r"^\s+- (BLPL_[A-Z0-9_]+)=(.*)$", backend, re.M))
+    missing = [s.name for s in adminconfig.SETTINGS if s.name not in passed]
+    assert missing == []
+    # The eight this test was written for, held to the listed default.
+    for name in ("BLPL_UPLOAD_MAX_MB", "BLPL_ATTACHMENT_BUDGET_BYTES", "BLPL_FETCH_MAX_MB",
+                 "BLPL_FETCH_HELD_MAX_MB", "BLPL_FETCH_MAX_PER_RUN", "BLPL_FETCH_MAX_CONCURRENT",
+                 "BLPL_FETCH_DEADLINE_S", "BLPL_GIT_ALLOWED_PROTOCOLS"):
+        assert passed[name] == "${%s:-%s}" % (name, adminconfig.BY_NAME[name].default), name
+        # The worker runs the fetches and pushes; it is given the same.
+        assert text.count(f"- {name}={passed[name]}") == 2, name
+

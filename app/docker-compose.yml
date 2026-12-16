@@ -117,6 +117,18 @@ services:
       # WARNING or ERROR; files under data/logs/<service>/ outlive the container.
       - BLPL_LOG_LEVEL=${BLPL_LOG_LEVEL:-PERF}
       - BLPL_LOG_RETAIN_DAYS=${BLPL_LOG_RETAIN_DAYS:-30}
+      # Limits the admin interface lists. Each is read from the environment,
+      # so a value in .env reaches the app only if it is passed here; left
+      # out, the setting in .env did nothing and the page showed the default.
+      # The defaults repeat the ones in the code.
+      - BLPL_UPLOAD_MAX_MB=${BLPL_UPLOAD_MAX_MB:-100}
+      - BLPL_ATTACHMENT_BUDGET_BYTES=${BLPL_ATTACHMENT_BUDGET_BYTES:-16777216}
+      - BLPL_FETCH_MAX_MB=${BLPL_FETCH_MAX_MB:-50}
+      - BLPL_FETCH_HELD_MAX_MB=${BLPL_FETCH_HELD_MAX_MB:-500}
+      - BLPL_FETCH_MAX_PER_RUN=${BLPL_FETCH_MAX_PER_RUN:-2}
+      - BLPL_FETCH_MAX_CONCURRENT=${BLPL_FETCH_MAX_CONCURRENT:-8}
+      - BLPL_FETCH_DEADLINE_S=${BLPL_FETCH_DEADLINE_S:-120}
+      - BLPL_GIT_ALLOWED_PROTOCOLS=${BLPL_GIT_ALLOWED_PROTOCOLS:-https:ssh}
       - BLPL_PROJECTS_ROOT=/app/data/projects
       # Libraries shared across every project, rather than copied into each.
       #
@@ -376,6 +388,18 @@ services:
       # WARNING or ERROR; files under data/logs/<service>/ outlive the container.
       - BLPL_LOG_LEVEL=${BLPL_LOG_LEVEL:-PERF}
       - BLPL_LOG_RETAIN_DAYS=${BLPL_LOG_RETAIN_DAYS:-30}
+      # Limits the admin interface lists. Each is read from the environment,
+      # so a value in .env reaches the app only if it is passed here; left
+      # out, the setting in .env did nothing and the page showed the default.
+      # The defaults repeat the ones in the code.
+      - BLPL_UPLOAD_MAX_MB=${BLPL_UPLOAD_MAX_MB:-100}
+      - BLPL_ATTACHMENT_BUDGET_BYTES=${BLPL_ATTACHMENT_BUDGET_BYTES:-16777216}
+      - BLPL_FETCH_MAX_MB=${BLPL_FETCH_MAX_MB:-50}
+      - BLPL_FETCH_HELD_MAX_MB=${BLPL_FETCH_HELD_MAX_MB:-500}
+      - BLPL_FETCH_MAX_PER_RUN=${BLPL_FETCH_MAX_PER_RUN:-2}
+      - BLPL_FETCH_MAX_CONCURRENT=${BLPL_FETCH_MAX_CONCURRENT:-8}
+      - BLPL_FETCH_DEADLINE_S=${BLPL_FETCH_DEADLINE_S:-120}
+      - BLPL_GIT_ALLOWED_PROTOCOLS=${BLPL_GIT_ALLOWED_PROTOCOLS:-https:ssh}
       - BLPL_PROJECTS_ROOT=/app/data/projects
       # The same shared library root the backend uses — a stage resolves
       # footprints here, so the two must agree or a run resolves differently
