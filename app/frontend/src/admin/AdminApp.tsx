@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { Logo } from "../components/Logo";
 import { NetworkAccess } from "../components/NetworkAccess";
+import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { enterAdminWithPasskey, passkeysAvailable } from "../passkey";
 import { Configuration } from "./Configuration";
 import { History } from "./History";
@@ -194,6 +195,7 @@ function Shell({ state, onLeft }: { state: AdminState; onLeft: () => void }) {
           ))}
         </nav>
         <span className="spacer" />
+        <ThemeSwitcher compact />
         <a className="link" href="/" title="Leave this page open and go to the workspace">
           Workspace
         </a>

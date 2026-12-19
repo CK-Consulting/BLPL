@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Dashboard as DashboardData, getJSON, postJSON } from "../api";
 import { Logo } from "./Logo";
 import { NewProjectButton } from "./ProjectControls";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 import { stamp } from "../time";
 
 /**
@@ -77,6 +78,7 @@ export function Dashboard({ onOpen }: { onOpen: (projectId: string) => void }) {
             header, which a fresh account can never reach: no projects, no
             cards, no way in. */}
         <NewProjectButton onCreated={onOpen} />
+        <ThemeSwitcher />
         <div className="seg small">
           {SORTS.map((s) => (
             <button

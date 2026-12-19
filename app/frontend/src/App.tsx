@@ -16,13 +16,39 @@ import { PdfView } from "./components/PdfView";
 import { Reports } from "./components/Reports";
 import { BomTable } from "./components/BomTable";
 import { LifecycleTable } from "./components/LifecycleTable";
-import { TabBar } from "./components/TabBar";
+import { TabBar, type TabItem } from "./components/TabBar";
+import { ThemeSwitcher } from "./components/ThemeSwitcher";
+import { BottomStatusDrawer } from "./components/BottomStatusDrawer";
 
 // Named so TabBar is typed on the real set of tabs: an id that is not one of
 // these is a compile error rather than a pane that silently renders nothing.
 type TabId =
   | "board" | "schematic" | "preflight" | "edit" | "kicad" | "bom" | "lifecycle"
   | "modules" | "reports" | "release" | "artifacts" | "incoming" | "changes";
+
+type WorkflowMode = "design" | "build" | "verify" | "ship";
+type ActivityPanel = "explorer" | "boards" | "pipeline" | "runs";
+
+const MODE_TABS: Record<WorkflowMode, TabId[]> = {
+  design: ["edit", "schematic", "modules", "kicad"],
+  build: ["board", "bom"],
+  verify: ["preflight", "reports", "lifecycle", "incoming"],
+  ship: ["release", "artifacts", "changes"],
+};
+
+const WORKFLOW_MODES: { id: WorkflowMode; label: string; hint: string }[] = [
+  { id: "design", label: "Design", hint: "Edit specifications, inspect schematics, and manage modules" },
+  { id: "build", label: "Build", hint: "Inspect the emitted board and resolved bill of materials" },
+  { id: "verify", label: "Verify", hint: "Run preflight checks, review reports, lifecycle, and incoming files" },
+  { id: "ship", label: "Ship", hint: "Package fabrication releases, inspect pipeline outputs, and review git changes" },
+];
+
+function modeForTab(tab: TabId): WorkflowMode {
+  for (const m of WORKFLOW_MODES) {
+    if (MODE_TABS[m.id].includes(tab)) return m.id;
+  }
+  return "build";
+}
 import { Preflight } from "./components/Preflight";
 import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
@@ -34,7 +60,25 @@ import { ChatPanel } from "./components/ChatPanel";
 import { AskChatButton } from "./components/AskChatButton";
 import { onAskChat } from "./askChat";
 import { NavActions, useMediaQuery } from "./components/NavActions";
-import { Chat as ChatIcon, Cog, Ellipsis, Folder, Panels, PlusSquare, ProjectIcon, Share as ShareIcon } from "./components/Icons";
+import {
+  BoardsIcon,
+  Chat as ChatIcon,
+  Cog,
+  DesignIcon,
+  Ellipsis,
+  ExternalLink,
+  Folder,
+  HistoryIcon,
+  LayersIcon,
+  Panels,
+  PipelineIcon,
+  PlusSquare,
+  ProjectIcon,
+  ReleaseIcon,
+  SearchIcon,
+  Share as ShareIcon,
+  VerifyIcon,
+} from "./components/Icons";
 import { BoardPanel } from "./components/BoardPanel";
 import { RailToggle, Section } from "./components/Rail";
 import {
@@ -72,8 +116,11 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const [showSettings, setShowSettings] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
   const [showSharing, setShowSharing] = useState(false);
+  const [showCommand, setShowCommand] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
+  const [activityPanel, setActivityPanel] = useState<ActivityPanel>("explorer");
   const [tabChoice, setTab] = useState<TabId>("board");
-  const sidebar = useResizable("blpl.sidebarWidth", 380);
+  const sidebar = useResizable("blpl.sidebarWidth", 280);
   // Which board everything below the board panel is about. Null until the
   // board list loads; a single-board project settles on its one implicit board.
   //
@@ -124,6 +171,31 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       localStorage.setItem("blpl.railCollapsed", v ? "0" : "1");
       return !v;
     });
+  const selectActivity = (panel: ActivityPanel) => {
+    if (!railCollapsed && activityPanel === panel) {
+      toggleRail();
+      return;
+    }
+    setActivityPanel(panel);
+    if (railCollapsed) {
+      localStorage.setItem("blpl.railCollapsed", "0");
+      setRailCollapsed(false);
+    }
+  };
+  // Keyboard shortcut (Cmd/Ctrl+K) for jumping straight to any workspace view or drawer.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCommand((open) => !open);
+        setCommandQuery("");
+      } else if (e.key === "Escape") {
+        setShowCommand(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // Right-anchored: the chat dock grows leftward, so its handle has to measure
   // from the right edge or the drag reads backwards.
   const chat = useResizable("blpl.chatWidth", 420, 260, 1000, "right");
@@ -280,162 +352,219 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
     if (phone || showChat) setChatMounted(true);
   }, [phone, showChat]);
 
+  const allTabItems: TabItem<TabId>[] = [
+    { id: "board", label: "Board", hint: "The emitted board, in 2D and 3D" },
+    { id: "schematic", label: "Schematic", hint: "The emitted schematic, page by page, with a PDF of every page" },
+    {
+      id: "preflight",
+      label: "Preflight",
+      hint: "What the pipeline would lose or misread in your markdown. Check it after every edit.",
+    },
+    // Only while a KiCad file is open. A tab that is empty most of the time
+    // is a tab people learn to skip past, and the Board tab already answers
+    // "show me this project's board"; this one answers "show me the file I
+    // just clicked".
+    ...(openFile && destinationFor(openFile) === "kicad"
+      ? [{ id: "kicad" as const, label: "KiCad", hint: "The KiCad file you opened from the tree" }]
+      : []),
+    { id: "edit", label: "View/Edit", hint: "The open file, rendered; design documents can be edited here" },
+    { id: "bom", label: "BOM", hint: "The parts Stage 1 resolved, with CSV and purchasing exports" },
+    { id: "lifecycle", label: "Lifecycle", hint: "Each part's lifecycle status, and what you found when you checked" },
+    { id: "modules", label: "Modules", hint: "Reusable blocks lifted from finished boards, and their ports" },
+    { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
+    { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
+    { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
+    { id: "incoming", label: "Incoming files", hint: "Uploads and fetched datasheets: what was checked, what was held and why, and the files the assistant does not read" },
+    { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
+  ];
+
+  const activeMode = modeForTab(tab);
+  const activeTabMeta = allTabItems.find((item) => item.id === tab);
+
+  const selectWorkflowMode = (mode: WorkflowMode) => {
+    const first = MODE_TABS[mode].find((id) => allTabItems.some((item) => item.id === id));
+    if (first) setTab(first);
+  };
+
+  const fileTreeEl = selected && (
+    <FileTree
+      projectId={selected}
+      reloadToken={reloadToken}
+      onChanged={refresh}
+      // The open file follows a rename and closes on a delete; otherwise the
+      // editor would save the old name back into existence on the next
+      // keystroke.
+      onMoved={(from, to) => {
+        if (openFile && (openFile.path === from || openFile.path.startsWith(`${from}/`))) {
+          setRenamedFrom(openFile.path);
+        }
+        setOpenFile((f) => {
+          if (!f) return f;
+          if (f.path === from) return { ...f, path: to, name: to.split("/").pop() ?? to };
+          if (f.path.startsWith(`${from}/`)) return { ...f, path: to + f.path.slice(from.length) };
+          return f;
+        });
+      }}
+      canMove={(from, to) =>
+        moveRefusalForDraft(openFile?.path ?? null, editorDirty, from, to, editorSaving)
+      }
+      canDelete={(path) =>
+        deleteRefusalForDraft(openFile?.path ?? null, editorDirty, path, editorSaving)
+      }
+      onDeleted={(path) =>
+        setOpenFile((f) =>
+          f && (f.path === path || f.path.startsWith(`${path}/`)) ? null : f,
+        )
+      }
+      onOpen={openNode}
+    />
+  );
+
+  const stageRunnerEl = selected && (
+    <StageRunner
+      projectId={selected}
+      board={board}
+      onFinished={() => {
+        bump();
+        refresh();
+      }}
+    />
+  );
+
+  const runHistoryEl = selected && <RunHistory projectId={selected} reloadToken={reloadToken} />;
+
   const railBody = selected && (
-    <>
-      {/* Board first: it scopes everything under it. A stage run, a BOM and a
-          file are all statements about one board, so the control that decides
-          which board sits above them. */}
-      <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
-      <Section id="files" title="Files">
-        <FileTree
-          projectId={selected}
-          reloadToken={reloadToken}
-          onChanged={refresh}
-          // The open file follows a rename and closes on a delete;
-          // otherwise the editor would save the old name back into
-          // existence on the next keystroke.
-          onMoved={(from, to) => {
-            if (openFile && (openFile.path === from || openFile.path.startsWith(`${from}/`))) {
-              setRenamedFrom(openFile.path);
-            }
-            setOpenFile((f) => {
-              if (!f) return f;
-              if (f.path === from) return { ...f, path: to, name: to.split("/").pop() ?? to };
-              if (f.path.startsWith(`${from}/`)) return { ...f, path: to + f.path.slice(from.length) };
-              return f;
-            });
-          }}
-          canMove={(from, to) =>
-            moveRefusalForDraft(openFile?.path ?? null, editorDirty, from, to, editorSaving)
-          }
-          canDelete={(path) =>
-            deleteRefusalForDraft(openFile?.path ?? null, editorDirty, path, editorSaving)
-          }
-          onDeleted={(path) =>
-            setOpenFile((f) =>
-              f && (f.path === path || f.path.startsWith(`${path}/`)) ? null : f,
-            )
-          }
-          onOpen={openNode}
-        />
-      </Section>
-      <Section id="pipeline" title="Pipeline" defaultOpen={false}>
-        <StageRunner
-          projectId={selected}
-          board={board}
-          onFinished={() => {
-            bump();
-            refresh();
-          }}
-        />
-      </Section>
-      <Section id="runs" title="Runs" defaultOpen={false}>
-        <RunHistory projectId={selected} reloadToken={reloadToken} />
-      </Section>
-    </>
+    phone ? (
+      <>
+        <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
+        <Section id="files" title="Files">{fileTreeEl}</Section>
+        <Section id="pipeline" title="Pipeline" defaultOpen={false}>{stageRunnerEl}</Section>
+        <Section id="runs" title="Runs" defaultOpen={false}>{runHistoryEl}</Section>
+      </>
+    ) : (
+      <>
+        {!railCollapsed && activityPanel === "boards" && (
+          <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
+        )}
+        {/* Always mounted, shown or not. The runner holds a run's live output
+            and is what refreshes the project when the run ends, so unmounting
+            it for another drawer, or for a collapsed rail, drops both in the
+            middle of a run. Idle it costs nothing: it neither polls nor
+            streams until a run is started. */}
+        <div className="rail-pane" hidden={railCollapsed || activityPanel !== "pipeline"}>
+          {stageRunnerEl}
+        </div>
+        {/* The rest are unmounted when out of sight, as a folded section is:
+            they poll, and a hidden one would go on fetching unseen. */}
+        {!railCollapsed && activityPanel === "runs" && (
+          <div className="rail-pane">{runHistoryEl}</div>
+        )}
+        {!railCollapsed && activityPanel === "explorer" && (
+          <>
+            {/* Board first: it scopes everything under it. A stage run, a BOM
+                and a file are all statements about one board, so the control
+                that decides which board sits above them. */}
+            <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
+            <Section id="files" title="Files">{fileTreeEl}</Section>
+          </>
+        )}
+      </>
+    )
   );
 
   const viewerBody = selected && (
     <>
       <TabBar
-        items={[
-          { id: "board", label: "Board", hint: "The emitted board, in 2D and 3D" },
-          { id: "schematic", label: "Schematic", hint: "The emitted schematic, page by page, with a PDF of every page" },
-          {
-            id: "preflight",
-            label: "Preflight",
-            hint: "What the pipeline would lose or misread in your markdown. Check it after every edit.",
-          },
-          // Only while a KiCad file is open. A tab that is empty most
-          // of the time is a tab people learn to skip past, and the
-          // Board tab already answers "show me this project's board" —
-          // this one answers "show me the file I just clicked".
-          ...(openFile && destinationFor(openFile) === "kicad"
-            ? [{ id: "kicad" as const, label: "KiCad", hint: "The KiCad file you opened from the tree" }]
-            : []),
-          { id: "edit", label: "View/Edit", hint: "The open file, rendered; design documents can be edited here" },
-          { id: "bom", label: "BOM", hint: "The parts Stage 1 resolved, with CSV and purchasing exports" },
-          { id: "lifecycle", label: "Lifecycle", hint: "Each part's lifecycle status, and what you found when you checked" },
-          { id: "modules", label: "Modules", hint: "Reusable blocks lifted from finished boards, and their ports" },
-          { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
-          { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
-          { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
-          { id: "incoming", label: "Incoming files", hint: "Uploads and fetched datasheets: what was checked, what was held and why, and the files the assistant does not read" },
-          { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
-        ]}
+        // In one fixed order whatever the mode: a bar that re-sorted itself
+        // around the mode moved the tabs out from under the pointer each
+        // time a click crossed into another mode.
+        items={allTabItems}
         active={tab}
         onSelect={setTab}
       />
       <div className="ask-chat-row">
         <AskChatButton reference={askReference(tab, openFile?.path ?? null, board)} />
       </div>
-      {tab === "board" && (
-        <DesignView
+      <div className="viewer-content">
+        {tab === "board" && (
+          <DesignView
+            projectId={selected}
+            board={board}
+            reloadToken={reloadToken}
+            highlight={highlight}
+            part="pcb"
+          />
+        )}
+        {tab === "schematic" && (
+          <DesignView
+            projectId={selected}
+            board={board}
+            reloadToken={reloadToken}
+            highlight={highlight}
+            part="sch"
+          />
+        )}
+        {tab === "preflight" && (
+          <Preflight projectId={selected} board={board} reloadToken={reloadToken} />
+        )}
+        {tab === "edit" && openFile && destinationFor(openFile) === "pdf" && (
+          <PdfView projectId={selected} path={openFile.path} />
+        )}
+        {tab === "edit" && !(openFile && destinationFor(openFile) === "pdf") && (
+          <FileView
+            projectId={selected}
+            onSaved={refresh}
+            reloadToken={reloadToken}
+            path={
+              openFile && destinationFor(openFile) === "text" ? openFile.path : null
+            }
+            renamedFrom={renamedFrom}
+            onDirtyChange={setEditorDirty}
+            onSavingChange={setEditorSaving}
+            saveHandle={editorSave}
+          />
+        )}
+        {tab === "kicad" && openFile && (
+          <KicadFileView projectId={selected} path={openFile.path} />
+        )}
+        {tab === "bom" && (
+          <BomTable projectId={selected} board={board} reloadToken={reloadToken} />
+        )}
+        {tab === "lifecycle" && (
+          <LifecycleTable projectId={selected} reloadToken={reloadToken} />
+        )}
+        {tab === "modules" && <ModuleLibrary projectId={selected} reloadToken={reloadToken} />}
+        {tab === "reports" && (
+          <Reports
+            projectId={selected}
+            board={board}
+            reloadToken={reloadToken}
+            onOpenFile={openPath}
+          />
+        )}
+        {tab === "release" && <ReleasePanel projectId={selected} board={board} reloadToken={reloadToken} />}
+        {tab === "artifacts" && (
+          <Outputs
+            projectId={selected}
+            board={board}
+            reloadToken={reloadToken}
+            onGoTab={setTab}
+          />
+        )}
+        {tab === "incoming" && <IncomingFiles projectId={selected} reloadToken={reloadToken} />}
+        {tab === "changes" && <DiffView projectId={selected} reloadToken={reloadToken} />}
+      </div>
+      {!phone && (
+        <BottomStatusDrawer
           projectId={selected}
           board={board}
           reloadToken={reloadToken}
-          highlight={highlight}
-          part="pcb"
+          preflightShowing={tab === "preflight"}
+          runsShowing={!railCollapsed && activityPanel === "runs"}
+          onOpenPreflightTab={() => setTab("preflight")}
+          onOpenReportsTab={() => setTab("reports")}
         />
       )}
-      {tab === "schematic" && (
-        <DesignView
-          projectId={selected}
-          board={board}
-          reloadToken={reloadToken}
-          highlight={highlight}
-          part="sch"
-        />
-      )}
-      {tab === "preflight" && (
-        <Preflight projectId={selected} board={board} reloadToken={reloadToken} />
-      )}
-      {tab === "edit" && openFile && destinationFor(openFile) === "pdf" && (
-        <PdfView projectId={selected} path={openFile.path} />
-      )}
-      {tab === "edit" && !(openFile && destinationFor(openFile) === "pdf") && (
-        <FileView
-          projectId={selected}
-          onSaved={refresh}
-          reloadToken={reloadToken}
-          path={
-            openFile && destinationFor(openFile) === "text" ? openFile.path : null
-          }
-          renamedFrom={renamedFrom}
-          onDirtyChange={setEditorDirty}
-          onSavingChange={setEditorSaving}
-          saveHandle={editorSave}
-        />
-      )}
-      {tab === "kicad" && openFile && (
-        <KicadFileView projectId={selected} path={openFile.path} />
-      )}
-      {tab === "bom" && (
-        <BomTable projectId={selected} board={board} reloadToken={reloadToken} />
-      )}
-      {tab === "lifecycle" && (
-        <LifecycleTable projectId={selected} reloadToken={reloadToken} />
-      )}
-      {tab === "modules" && <ModuleLibrary projectId={selected} reloadToken={reloadToken} />}
-      {tab === "reports" && (
-        <Reports
-          projectId={selected}
-          board={board}
-          reloadToken={reloadToken}
-          onOpenFile={openPath}
-        />
-      )}
-      {tab === "release" && <ReleasePanel projectId={selected} board={board} reloadToken={reloadToken} />}
-      {tab === "artifacts" && (
-        <Outputs
-          projectId={selected}
-          board={board}
-          reloadToken={reloadToken}
-          onGoTab={setTab}
-        />
-      )}
-      {tab === "incoming" && <IncomingFiles projectId={selected} reloadToken={reloadToken} />}
-      {tab === "changes" && <DiffView projectId={selected} reloadToken={reloadToken} />}
     </>
   );
 
@@ -483,6 +612,45 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           </div>
         </div>
       )}
+      {showCommand && selected && (
+        <div className="modal-backdrop" onClick={() => setShowCommand(false)}>
+          <div className="modal small cmd-palette" role="dialog" aria-label="Jump to workspace view" onClick={(e) => e.stopPropagation()}>
+            <div className="cmd-search">
+              <SearchIcon size={15} />
+              <input
+                autoFocus
+                type="search"
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                placeholder="Jump to a view, tool, or panel…"
+                aria-label="Filter views"
+              />
+            </div>
+            <div className="cmd-list" role="listbox" aria-label="Matching views">
+              {allTabItems
+                .filter((item) => {
+                  const q = commandQuery.trim().toLowerCase();
+                  return !q || item.label.toLowerCase().includes(q) || (item.hint?.toLowerCase().includes(q) ?? false);
+                })
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`cmd-item${item.id === tab ? " on" : ""}`}
+                    onClick={() => {
+                      setTab(item.id);
+                      setShowCommand(false);
+                      toView();
+                    }}
+                  >
+                    <span className="cmd-item-label">{item.label}</span>
+                    <span className="cmd-item-mode">{modeForTab(item.id)}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 
@@ -510,6 +678,9 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         {projectSettings()}
         {activeBoard}
         <span className="spacer wide-only" />
+        <span className="wide-only">
+          <ThemeSwitcher />
+        </span>
         <span className="wide-only">
           <LaunchKicad className="link kicad-launch" version={kicad} projectId={selected} board={board} />
         </span>
@@ -563,23 +734,141 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           <div className="sync-slot" hidden={phone && pane !== "more"}>
             <ProjectSync projectId={selected} onChanged={bump} reloadToken={gitToken} />
           </div>
-          <main className={phone ? "phone-panes" : undefined}>
-            {!phone && railCollapsed && (
-              // A gutter, not nothing: the control that brings the rail back
-              // has to stay somewhere you can click.
-              <div key="rail-gutter" className="rail-gutter">
-                <RailToggle collapsed onToggle={toggleRail} />
+          {!phone && (
+            <div className="modebar">
+              <span className="modebar-caption">Workflow</span>
+              <div className="mode-switch" role="tablist" aria-label="Workflow modes">
+                {WORKFLOW_MODES.map((m) => {
+                  const active = activeMode === m.id;
+                  const icon =
+                    m.id === "design" ? <DesignIcon size={14} /> :
+                    m.id === "build" ? <LayersIcon size={14} /> :
+                    m.id === "verify" ? <VerifyIcon size={14} /> :
+                    <ExternalLink size={14} />;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`mode-btn${active ? " on" : ""}`}
+                      title={m.hint}
+                      onClick={() => selectWorkflowMode(m.id)}
+                    >
+                      {icon}
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
               </div>
+              <div className="mode-crumb" aria-live="polite">
+                <span className="muted">›</span>
+                <strong>{WORKFLOW_MODES.find((m) => m.id === activeMode)?.label}</strong>
+                {activeTabMeta && (
+                  <>
+                    <span className="muted">·</span>
+                    <span>{activeTabMeta.label}</span>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                className="cmd-trigger"
+                onClick={() => {
+                  setCommandQuery("");
+                  setShowCommand(true);
+                }}
+                title="Jump to any workspace view (Ctrl+K / Cmd+K)"
+              >
+                <SearchIcon size={13} />
+                <span>Jump to view</span>
+                <kbd>⌘K</kbd>
+              </button>
+            </div>
+          )}
+          <main className={phone ? "phone-panes" : undefined}>
+            {!phone && (
+              <nav className="activity-rail" aria-label="Workspace activity">
+                <button
+                  type="button"
+                  className={`activity-btn${!railCollapsed && activityPanel === "explorer" ? " on" : ""}`}
+                  aria-label="Explorer and project files"
+                  aria-pressed={!railCollapsed && activityPanel === "explorer"}
+                  title="Explorer & Files"
+                  onClick={() => selectActivity("explorer")}
+                >
+                  <Folder size={17} />
+                </button>
+                <button
+                  type="button"
+                  className={`activity-btn${!railCollapsed && activityPanel === "boards" ? " on" : ""}`}
+                  aria-label="Boards and mates"
+                  aria-pressed={!railCollapsed && activityPanel === "boards"}
+                  title="Boards & Mates"
+                  onClick={() => selectActivity("boards")}
+                >
+                  <BoardsIcon size={17} />
+                </button>
+                <button
+                  type="button"
+                  className={`activity-btn${!railCollapsed && activityPanel === "pipeline" ? " on" : ""}`}
+                  aria-label="Pipeline runner"
+                  aria-pressed={!railCollapsed && activityPanel === "pipeline"}
+                  title="Pipeline Runner"
+                  onClick={() => selectActivity("pipeline")}
+                >
+                  <PipelineIcon size={17} />
+                </button>
+                <button
+                  type="button"
+                  className={`activity-btn${!railCollapsed && activityPanel === "runs" ? " on" : ""}`}
+                  aria-label="Run history"
+                  aria-pressed={!railCollapsed && activityPanel === "runs"}
+                  title="Run History"
+                  onClick={() => selectActivity("runs")}
+                >
+                  <HistoryIcon size={17} />
+                </button>
+                <button
+                  type="button"
+                  className={`activity-btn${tab === "modules" ? " on" : ""}`}
+                  aria-label="Modules"
+                  title="Modules"
+                  onClick={() => setTab("modules")}
+                >
+                  <LayersIcon size={17} />
+                </button>
+                <button
+                  type="button"
+                  className={`activity-btn${tab === "release" ? " on" : ""}`}
+                  aria-label="Release package"
+                  title="Release"
+                  onClick={() => setTab("release")}
+                >
+                  <ReleaseIcon size={17} />
+                </button>
+              </nav>
             )}
-            {(phone || !railCollapsed) && (
+            {/* Mounted while collapsed too, only hidden: the pipeline runner
+                inside has to outlive a collapse (see railBody). */}
+            {(
               <aside
                 key="rail"
                 className="rail"
                 style={phone ? undefined : { width: sidebar.width }}
-                hidden={phone && pane !== "files"}
+                hidden={phone ? pane !== "files" : railCollapsed}
               >
                 {!phone && (
                   <div className="rail-top">
+                    <span className="rail-drawer-label">
+                      {activityPanel === "explorer"
+                        ? "Explorer"
+                        : activityPanel === "boards"
+                          ? "Boards & Mates"
+                          : activityPanel === "pipeline"
+                            ? "Pipeline Runner"
+                            : "Run History"}
+                    </span>
                     <RailToggle collapsed={false} onToggle={toggleRail} />
                   </div>
                 )}
@@ -643,6 +932,9 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                   >
                     <span>← All projects</span>
                   </button>
+                  <div className="more-account">
+                    <ThemeSwitcher />
+                  </div>
                   <div className="more-account">
                     <UserControl />
                     <span className="muted small">Account</span>

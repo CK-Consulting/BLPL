@@ -153,3 +153,107 @@ export const Ellipsis = (p: IconProps = {}) =>
     </>,
     p,
   );
+
+/** Sun — light color scheme indicator. */
+export const Sun = (p: IconProps = {}) =>
+  svg(
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </>,
+    p,
+  );
+
+/** Moon — dark color scheme indicator. */
+export const Moon = (p: IconProps = {}) =>
+  svg(<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />, p);
+
+/** Boards & mates — multi-board hierarchy icon. */
+export const BoardsIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <rect x="9" y="3" width="6" height="6" rx="1" />
+      <rect x="3" y="15" width="6" height="6" rx="1" />
+      <rect x="15" y="15" width="6" height="6" rx="1" />
+      <path d="M12 9v3M6 15v-2a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v2" />
+    </>,
+    p,
+  );
+
+/** Pipeline runner — lightning bolt. */
+export const PipelineIcon = (p: IconProps = {}) =>
+  svg(<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />, p);
+
+/** Run history — clock with counterclockwise arrow. */
+export const HistoryIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </>,
+    p,
+  );
+
+/** Modules / layers — stacked planes. */
+export const LayersIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 12 12 17 22 12" />
+      <polyline points="2 17 12 22 22 17" />
+    </>,
+    p,
+  );
+
+/** Release package — download tray. */
+export const ReleaseIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </>,
+    p,
+  );
+
+/** Design mode — document with code brackets. */
+export const DesignIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <polyline points="14 2 14 8 20 8" />
+      <path d="M9 13h6M9 17h4" />
+    </>,
+    p,
+  );
+
+/** Verify mode — shield with check. */
+export const VerifyIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+      <path d="m9 12 2 2 4-4" />
+    </>,
+    p,
+  );
+
+/** Bottom status drawer icon. */
+export const PanelBottom = (p: IconProps = {}) =>
+  svg(
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 15h18" />
+    </>,
+    p,
+  );
+
+/** Search / command jump icon. */
+export const SearchIcon = (p: IconProps = {}) =>
+  svg(
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m21 21-4.3-4.3" />
+    </>,
+    p,
+  );
