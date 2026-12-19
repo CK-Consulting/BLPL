@@ -217,8 +217,9 @@ From the dashboard, press **+ Project**. Three ways in:
 | **New** | Starting a design. **Requires an empty remote repository**: create one first (on GitHub, GitLab, Gitea, Forgejo or Codeberg), then give its URL and an access token. **Test connection** checks both before anything is created. "How do I set this up?" explains the tokens for each host. |
 | **Clone git remote** | The design already lives in git. Give the clone URL and branch. |
 | **Import files** | You have markdown (or a .zip of a project) on your machine. No remote is needed; you can add one later under Project settings > Git. |
+| **Folder on server** | Super admin only, and shown only when there is one: a git working copy that is already in the server's projects folder (copied in or cloned from a shell) but is not a project. Adopting it makes it a project where it is, owned by you, with its history, remote and branch as they are. A folder that cannot be adopted is listed with the reason (not a git repository, not on a branch). Automatic pushing needs a remote and a saved credential that may push the folder's branch. |
 
-For New and Clone you also set:
+For New, Clone and Folder on server you also set:
 
 - **Commit name and email** for this project ("Also use as my default" saves it for every project). Commits are refused until an identity is set.
 - **Push policy**: push automatically after every commit (recommended), or push manually. Manual means commits stay only on the server until you push.

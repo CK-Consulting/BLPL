@@ -306,6 +306,8 @@ export function ProjectSync({
   );
 }
 
+type AdoptableFolder = { name: string; remote: string; branch: string; problem: string | null };
+
 /**
  * "+ Project" as a labelled button, with its dialog.
  *
@@ -353,7 +355,10 @@ export function NewProject({
   const setOpen = (v: boolean) => {
     if (!v) onClose();
   };
-  const [mode, setMode] = useState<"init" | "clone" | "import">("init");
+  const [mode, setMode] = useState<"init" | "clone" | "import" | "adopt">("init");
+  // Folders in the server's projects folder that are not projects. Only the
+  // super admin is sent any, and the choice is offered only then.
+  const [adoptable, setAdoptable] = useState<AdoptableFolder[]>([]);
   const [name, setName] = useState("");
   const [remote, setRemote] = useState("");
   const [branch, setBranch] = useState("main");
@@ -396,6 +401,14 @@ export function NewProject({
       })
       .catch(() => {
         /* the fields stay empty and the server says what is missing */
+      });
+  }, []);
+
+  useEffect(() => {
+    getJSON<{ allowed: boolean; folders: AdoptableFolder[] }>("/api/projects/adoptable")
+      .then((r) => setAdoptable(r?.allowed ? r.folders : []))
+      .catch(() => {
+        /* not offered, which is what everyone but the super admin sees anyway */
       });
   }, []);
 
@@ -473,6 +486,15 @@ export function NewProject({
           onCreated(name);
           return;
         }
+      } else if (mode === "adopt") {
+        await postJSON("/api/projects/adopt", {
+          name,
+          push_policy: pushPolicy,
+          git_name: identity.name.trim(),
+          git_email: identity.email.trim(),
+          save_as_default: saveDefault,
+          ...policy.value,
+        });
       } else if (mode === "import") {
         const form = new FormData();
         form.append("name", name);
@@ -556,13 +578,60 @@ export function NewProject({
               >
                 Import files
               </button>
+              {adoptable.length > 0 && (
+                <button
+                  className={mode === "adopt" ? "on" : ""}
+                  onClick={() => {
+                    setMode("adopt");
+                    // The name is the folder's, so it is chosen, not typed.
+                    setName("");
+                  }}
+                  title="Make a project of a folder that is already in this server's projects folder"
+                >
+                  Folder on server
+                </button>
+              )}
             </div>
-            <input
-              placeholder="Project name (e.g. dev.05)"
-              aria-label="Project name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
+            {mode !== "adopt" && (
+              <input
+                placeholder="Project name (e.g. dev.05)"
+                aria-label="Project name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+            {mode === "adopt" && (
+              <>
+                <div className="policy-group" role="radiogroup" aria-label="Folder on server">
+                  {adoptable.map((f) => (
+                    <label className="policy-option" key={f.name}>
+                      <input
+                        type="radio"
+                        name="adopt-folder"
+                        checked={name === f.name}
+                        disabled={!!f.problem}
+                        onChange={() => setName(f.name)}
+                      />
+                      <span>
+                        <code>{f.name}</code>{" "}
+                        {f.problem ? (
+                          <span className="gate-error small">cannot be adopted: {f.problem}</span>
+                        ) : (
+                          <span className="muted small">
+                            {f.remote ? `${f.remote}, branch ${f.branch}` : `no remote, branch ${f.branch}`}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="muted">
+                  These folders are in the server's projects folder but are not projects. Adopting one
+                  makes it a project where it is, owned by you, keeping its history, remote and branch.
+                  Nothing is copied or re-cloned.
+                </p>
+              </>
+            )}
             {mode === "init" && (
               <>
                 <label className="dialog-field">
@@ -691,7 +760,7 @@ export function NewProject({
             {/* Asked by New and by Clone alike: either way the project gets
                 commits from this person, and either way someone has to decide
                 whether its unpushed work may sit on this server alone. */}
-            {(mode === "init" || mode === "clone") && (
+            {(mode === "init" || mode === "clone" || mode === "adopt") && (
               <>
                 <h4>Your commits in this project</h4>
                 <IdentityFields value={identity} onChange={setIdentity} />
@@ -762,6 +831,8 @@ export function NewProject({
               title={
                 mode === "clone"
                   ? "Clone the repository into a new project on this server"
+                  : mode === "adopt"
+                    ? "Make the chosen folder a project, where it is"
                   : mode === "import"
                     ? "Create a project from the chosen files"
                     : "Create the project and push its first commit to the remote"
@@ -771,11 +842,12 @@ export function NewProject({
                 !name ||
                 (mode === "init" && !initReady) ||
                 (mode === "clone" && (!remote || !choicesReady || !!cloneWarning)) ||
+                (mode === "adopt" && !choicesReady) ||
                 // No files picked, or the import already ran and we're showing its skip report.
                 (mode === "import" && (picked.length === 0 || skipped.length > 0))
               }
             >
-              {busy ? "…" : mode === "clone" ? "Clone" : mode === "import" ? "Import" : "Create"}
+              {busy ? "…" : mode === "clone" ? "Clone" : mode === "import" ? "Import" : mode === "adopt" ? "Adopt" : "Create"}
             </button>
           </div>
         </>
