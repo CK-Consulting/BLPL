@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type ThemeId = "solder-dark" | "drafting-light" | "graphite-dark" | "warm-light";
+export type ThemeId = "solder-dark" | "drafting-light" | "graphite-dark" | "warm-light" | "classic";
 
 export type ThemeMeta = {
   id: ThemeId;
@@ -131,6 +131,33 @@ export const THEMES: ThemeMeta[] = [
       danger: "#9A2323",
       dangerSoft: "#FBE8E8",
       focus: "#7D4106",
+    },
+  },
+  {
+    // The look the app had before themes. Its values are the ones the older
+    // stylesheet used; see the Classic block in styles.css.
+    id: "classic",
+    name: "Classic",
+    scheme: "dark",
+    description: "The original charcoal workspace with blue accents",
+    tokens: {
+      bg: "#0F1115",
+      surface: "#15181D",
+      surface2: "#191C22",
+      rail: "#14161A",
+      ink: "#E6E6E6",
+      muted: "#9AA4B0",
+      line: "#6B6F75",
+      accent: "#3D6FB4",
+      accentInk: "#FFFFFF",
+      accentSoft: "#1B2A3D",
+      good: "#6EE7A0",
+      goodSoft: "#16351F",
+      warn: "#F0C674",
+      warnSoft: "#3A2F14",
+      danger: "#FF8E8E",
+      dangerSoft: "#3A1A1D",
+      focus: "#80A8FF",
     },
   },
 ];

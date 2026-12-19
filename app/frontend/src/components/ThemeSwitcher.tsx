@@ -3,8 +3,8 @@ import { THEMES, getThemeMeta, type ThemeId, useTheme } from "../theme";
 import { Moon, Sun } from "./Icons";
 
 /**
- * Accessible WCAG 2.2 theme switcher menu for choosing between dark and light
- * color schemes without leaving the current screen.
+ * The theme menu: pick any of the colour schemes without leaving the screen.
+ * The choice is kept in this browser.
  */
 export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
   const [theme, setTheme] = useTheme();
@@ -51,7 +51,7 @@ export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
 
       {open && (
         <div className="theme-menu" role="menu" aria-label="Color scheme">
-          <div className="theme-menu-heading">WCAG 2.2 Color Schemes</div>
+          <div className="theme-menu-heading">Color scheme</div>
           {THEMES.map((item) => {
             const active = item.id === theme;
             return (

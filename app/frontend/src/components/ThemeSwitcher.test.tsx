@@ -34,4 +34,15 @@ describe("ThemeSwitcher", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it("offers the look the app had before themes as Classic", async () => {
+    const user = userEvent.setup();
+    render(<ThemeSwitcher />);
+    await user.click(screen.getByRole("button", { name: /Color scheme:/i }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(5);
+    await user.click(screen.getByRole("menuitemradio", { name: /Classic/i }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("classic");
+    expect(document.documentElement.getAttribute("data-color-scheme")).toBe("dark");
+    expect(localStorage.getItem("blpl.theme")).toBe("classic");
+  });
 });

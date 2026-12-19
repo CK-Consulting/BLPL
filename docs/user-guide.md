@@ -244,19 +244,28 @@ In the left rail open **Pipeline**, choose **Pipeline**, from `stage0` to `stage
 
 ### The layout
 
-On a wide screen the workspace has three panes:
+On a wide screen the workspace has an icon column, a side panel, the viewer and the chat:
 
 ```
-┌────────────┬──────────────────────────────────────┬────────────┐
-│  Rail      │  Viewer tabs                         │  Chat      │
-│  Boards    │  Board | Preflight | View/Edit | BOM │            │
-│  Files     │  Lifecycle | Modules | Reports       │            │
-│  Pipeline  │  Release | Artifacts | Changes       │            │
-│  Runs      │                                      │            │
-└────────────┴──────────────────────────────────────┴────────────┘
+┌──┬────────────┬──────────────────────────────────────┬────────────┐
+│  │ Workflow:  Design | Build | Verify | Ship      Jump to view ⌘K │
+├──┼────────────┼──────────────────────────────────────┼────────────┤
+│▣ │ Side panel │  Viewer tabs                         │  Chat      │
+│▣ │ (one of    │  Board | Schematic | Preflight | ... │            │
+│▣ │ Explorer,  │                                      │            │
+│▣ │ Boards,    ├──────────────────────────────────────┤            │
+│▣ │ Pipeline,  │  Status: Pipeline logs | Preflight   │            │
+│▣ │ Runs)      │                                      │            │
+└──┴────────────┴──────────────────────────────────────┴────────────┘
 ```
 
-- Drag the borders between panes to resize them; double-click a border to reset it. `«` / `»` collapses the rail. The chat icon in the header shows or hides the chat. These choices are remembered in your browser.
+- **Icon column.** The top four icons choose what the side panel shows: **Explorer** (the board list and the files), **Boards**, **Pipeline** and **Runs**. Clicking the icon of the panel that is showing collapses the side panel; clicking any icon brings it back. The last two icons open the Modules and Release tabs.
+- **A run keeps going when you look elsewhere.** The Pipeline panel keeps its live output while another panel is showing or the side panel is collapsed, so you can open a file in the middle of a run and come back to the log.
+- **Workflow bar.** Design, Build, Verify and Ship each jump to the first tab of that stage of the work. The tabs themselves stay in one order.
+- **Jump to view** (Ctrl+K, or ⌘K on a Mac) opens a list of every tab to type into.
+- **Status drawer.** Under the viewer, collapsed until you open it: the run history or Preflight, without leaving the tab you are on. If that view is already open elsewhere the drawer says where, not a second copy.
+- **Colour scheme.** The menu in the header (also on the project list and in the admin interface) offers five: Solder Mask Dark, Graphite Dark, Drafting Daylight, Warm Lab Light, and Classic, the look the app had before the others. The choice is remembered in your browser. Diagrams keep their own dark background in a light scheme.
+- Drag the borders between panes to resize them; double-click a border to reset it. The chat icon in the header shows or hides the chat. These choices are remembered in your browser.
 - Tabs that do not fit fold into **More ▾**.
 - Above every tab, **Ask chat agent about this** puts a reference to what you are looking at into the chat box (it never sends by itself).
 - On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. Settings, sharing, new project and the KiCad link live under More.
