@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import { installDiagnostics } from "./diag";
+import { initTheme } from "./theme";
 
+initTheme();
 installDiagnostics();
 
 // Kill the browser's "Backspace navigates back" behaviour when focus is not in a
