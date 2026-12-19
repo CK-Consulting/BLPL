@@ -128,7 +128,7 @@ from blpl.core import bom_export, library_upload, limits, project_manifest, quar
 from . import conversations as conversations_mod
 from . import knobs
 from .conversations import Conversation, list_conversations
-from .projects import ProjectError, Projects, check_remote_url
+from .projects import ProjectError, Projects, _redact_url, check_remote_url
 from .vault import VaultError
 from .references import (
     FilesystemSandbox,
@@ -2682,6 +2682,122 @@ def clone_project(
     _record_policy(session, project, body, actor_id=user.id)
     activity.record(session, project, user, activity.IMPORTED, f"cloned from {body.remote}")
     return {"ok": True, "id": body.name, "warning": warning}
+
+
+class AdoptBody(PolicyFields):
+    """Make a project of a working copy that is already in the projects folder.
+
+    What Clone asks, without the remote and branch: those are read from the
+    folder, which is the thing being adopted.
+    """
+
+    name: str
+    push_policy: str | None = None
+    git_name: str = ""
+    git_email: str = ""
+    save_as_default: bool = False
+
+
+@app.get("/api/projects/adoptable")
+def adoptable_folders(
+    user: User = Depends(require_onboarded), session: Session = Depends(session_scope)
+) -> dict:
+    """The folders on disk that are not projects, for the super admin.
+
+    Anyone else gets an empty answer, not a 403: the New project dialog asks
+    this of everyone to decide whether to offer the choice at all, and "there
+    is nothing here for you" is the whole truth for them.
+    """
+    if not instanceroles.is_super_admin(user):
+        return {"allowed": False, "folders": []}
+    known = set(session.scalars(select(Project.name)))
+    return {"allowed": True, "folders": projects.unregistered(known)}
+
+
+@app.post("/api/projects/adopt")
+def adopt_project(
+    body: AdoptBody,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key),
+) -> dict:
+    """Give a folder already in the projects folder a project record, owned by
+    whoever adopts it.
+
+    A working copy put there by hand had no way into the app: every creation
+    route refuses a name whose folder exists, so it had to be moved away and
+    cloned back. This records it where it is, with everything Clone records:
+    the owner, the project's key, the push policy, the commit identity and the
+    library declaration.
+
+    The super admin only. Any folder under the root can be named here, and
+    adopting one is taking ownership of whatever is in it; the account the
+    deployment names is the one that could already read that disk.
+
+    Nothing leaves the server unless pushing is to be automatic, in which case
+    the remote is asked first whether this account's credential may push the
+    folder's branch, as Clone asks.
+    """
+    if not instanceroles.is_super_admin(user):
+        raise HTTPException(status_code=403, detail="only the super admin can do that")
+    _refuse_taken_name(session, body.name)
+    try:
+        policy = autopush.validate_policy(body.push_policy)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        identity = gitidentity.validate(body.git_name, body.git_email)
+    except gitidentity.IdentityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _validate_library_policy(body)
+    try:
+        remote, branch = projects.describe_folder(body.name)
+    except ProjectError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    folder = PROJECTS_ROOT / body.name
+    if not os.access(folder, os.W_OK) or not os.access(folder / ".git", os.W_OK):
+        # Copied in as another user. Adopted like that, every save and commit
+        # would fail with a permission error that names a file, not the cause.
+        raise HTTPException(
+            status_code=400,
+            detail=f"the server cannot write to {body.name!r}; fix the folder's ownership first "
+            "(app/fix-data-ownership.sh)",
+        )
+    if policy == "auto":
+        if not remote:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{body.name!r} has no remote, so pushing cannot be automatic",
+            )
+        try:
+            with _git_credentials(session, master_key, user, remote) as env:
+                problem = projects.branch_problem(remote, branch, env=env)
+                if problem:
+                    raise HTTPException(status_code=400, detail=problem)
+                refused = projects.probe_write(remote, env=env, branch=branch)
+                if refused is not None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{_PROBE_SENTENCES[refused.status]} "
+                        f"{autopush.scrub(refused.message, [])}".strip()
+                        + " Pushing cannot be automatic with this credential.",
+                    )
+        except ProjectError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    project = projectacl.create(session, user, body.name, remote=remote, branch=branch)
+    project.push_policy = policy
+    gitidentity.set_for_project(session, user, project, identity)
+    if body.save_as_default:
+        gitidentity.set_account_default(session, user, identity)
+    _note_workspace_open(
+        session, project.name, folder,
+        grants.create_project_key(session, project, user, master_key),
+        user.id,
+    )
+    _record_policy(session, project, body, actor_id=user.id)
+    activity.record(session, project, user, activity.IMPORTED,
+                    "adopted from a folder already on this server")
+    return {"ok": True, "id": body.name, "remote": _redact_url(remote), "branch": branch}
 
 
 class InitBody(PolicyFields):

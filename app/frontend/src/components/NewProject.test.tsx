@@ -13,7 +13,7 @@ function json(body: unknown, status = 200) {
 
 /** The server as the dialog sees it, recording every request. */
 function server(
-  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string> } = {},
+  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string>; adoptable?: unknown } = {},
 ) {
   const calls: { method: string; url: string; body: any }[] = [];
   vi.stubGlobal(
@@ -42,6 +42,7 @@ function server(
       if (url.includes("/api/projects/check-remote")) {
         return json(over.check ?? { status: "ok", ok: true, empty: true, message: "Connected.", detail: "", credential: null });
       }
+      if (url.includes("/api/projects/adoptable")) return json(over.adoptable ?? { allowed: false, folders: [] });
       if (url.includes("/api/projects/clone") && over.clone) return json(over.clone);
       if (url.includes("/api/projects/init")) {
         const [status, body] = over.init ?? [200, { ok: true, id: "p" }];
@@ -329,6 +330,51 @@ describe("the clone tab", () => {
     await user.click(screen.getByRole("button", { name: "Import files" }));
     expect(screen.queryByLabelText("I'll push manually")).toBeNull();
     expect(screen.queryByLabelText("Commit name")).toBeNull();
+  });
+});
+
+describe("a folder already on the server", () => {
+  const FOLDERS = {
+    allowed: true,
+    folders: [
+      { name: "byhand", remote: "https://github.com/o/byhand.git", branch: "main", problem: null },
+      { name: "plain", remote: "", branch: "", problem: "'plain' is not a git repository" },
+    ],
+  };
+
+  it("is not offered to someone the server sends no folders", async () => {
+    server();
+    render(<NewProject onCreated={() => {}} onClose={() => {}} />);
+    await screen.findByDisplayValue("Ada Lovelace");
+    expect(screen.queryByRole("button", { name: "Folder on server" })).toBeNull();
+  });
+
+  it("lists the folders, says why one cannot be adopted, and adopts the chosen one", async () => {
+    const user = userEvent.setup();
+    const calls = server({ adoptable: FOLDERS });
+    const created = vi.fn();
+    render(<NewProject onCreated={created} onClose={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Folder on server" }));
+    // The name is the folder's: there is nothing to type.
+    expect(screen.queryByLabelText("Project name")).toBeNull();
+    expect(screen.getByText(/github\.com\/o\/byhand\.git, branch main/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot be adopted: 'plain' is not a git repository/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /plain/ })).toBeDisabled();
+
+    const adopt = screen.getByRole("button", { name: "Adopt" });
+    expect(adopt).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /byhand/ }));
+    // Chosen, but the push policy still has no default.
+    expect(adopt).toBeDisabled();
+    await user.click(screen.getByLabelText("I'll push manually"));
+    await user.click(adopt);
+
+    await waitFor(() => expect(created).toHaveBeenCalledWith("byhand"));
+    const sent = calls.find((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")!;
+    expect(sent.body).toMatchObject({
+      name: "byhand", push_policy: "manual", git_name: "Ada Lovelace", git_email: "ada@example.com",
+    });
+    expect(sent.body.remote).toBeUndefined();
   });
 });
 

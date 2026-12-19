@@ -407,6 +407,52 @@ class Projects:
         )
         return dest
 
+    def describe_folder(self, name: str) -> tuple[str, str]:
+        """The remote and branch of a working copy that is already on disk, for
+        adopting it as a project. ("", branch) when it has no remote.
+
+        A folder gets here by somebody's hands: copied in, cloned from a shell,
+        or left by a project whose record is gone. So what clone would have
+        guaranteed is checked instead: a real directory directly under the
+        root (not a link out of it), with its own repository (a ``.git`` file
+        is a worktree or a submodule, whose history lives somewhere this app
+        does not manage), on a branch (nothing can be pushed from a detached
+        HEAD), with one remote URL a project may point at.
+        """
+        d = self.project_dir(name)
+        if (self.root / name).is_symlink() or not d.is_dir():
+            raise ProjectError(f"there is no folder named {name!r} on this server")
+        if not (d / ".git").is_dir():
+            raise ProjectError(f"{name!r} is not a git repository")
+        branch = self._git(d, "branch", "--show-current").strip()
+        if not branch:
+            raise ProjectError(f"{name!r} is not on a branch (a detached HEAD); check one out first")
+        remote = self.remote_of(name, operation="fetch")
+        return (check_remote_url(remote) if remote else ""), branch
+
+    def unregistered(self, known: set[str]) -> list[dict]:
+        """Folders under the root that no project record names, each with its
+        remote and branch, or with the reason it cannot be adopted as it is.
+
+        The reason is listed, not hidden: a folder that is silently absent
+        from this list reads as "the app cannot see it", which is the question
+        the list exists to answer.
+        """
+        out = []
+        for child in sorted(self.root.iterdir(), key=lambda c: c.name.lower()):
+            if child.name.startswith(".") or child.name in known:
+                continue
+            if child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                remote, branch = self.describe_folder(child.name)
+            except ProjectError as exc:
+                out.append({"name": child.name, "remote": "", "branch": "", "problem": str(exc)})
+                continue
+            out.append({"name": child.name, "remote": _redact_url(remote), "branch": branch,
+                        "problem": None})
+        return out
+
     def init_local(self, name: str, *, identity: GitIdentity | None) -> Path:
         """Create a fresh git repo for a project, its first commits by ``identity``.
 
