@@ -422,8 +422,11 @@ class Projects:
         d = self.project_dir(name)
         if (self.root / name).is_symlink() or not d.is_dir():
             raise ProjectError(f"there is no folder named {name!r} on this server")
-        if not (d / ".git").is_dir():
-            raise ProjectError(f"{name!r} is not a git repository")
+        # A real directory, not a link to one: sealing archives a link without
+        # following it, so the history would be left out and the project could
+        # not be reopened once sealed (Codex, PR #156).
+        if (d / ".git").is_symlink() or not (d / ".git").is_dir():
+            raise ProjectError(f"{name!r} is not a git repository with its own .git directory")
         branch = self._git(d, "branch", "--show-current").strip()
         if not branch:
             raise ProjectError(f"{name!r} is not on a branch (a detached HEAD); check one out first")

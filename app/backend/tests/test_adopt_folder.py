@@ -130,6 +130,21 @@ def test_a_name_with_no_folder_or_one_reaching_outside_is_refused(boss, tmp_path
     assert boss.get("/api/projects").json() == []
 
 
+def test_a_folder_whose_history_is_a_link_to_somewhere_else_is_refused(boss, tmp_path):
+    # Sealing archives a link without following it, so the history would be
+    # left behind and the project could not be reopened once sealed.
+    d = _folder("linkedgit", remote=False)
+    elsewhere = tmp_path / "history.git"
+    (d / ".git").rename(elsewhere)
+    (d / ".git").symlink_to(elsewhere)
+    assert _git(d, "rev-parse", "HEAD")  # git itself is content with it
+    (row,) = boss.get("/api/projects/adoptable").json()["folders"]
+    assert "its own .git directory" in row["problem"]
+    r = boss.post("/api/projects/adopt", json=_body("linkedgit"))
+    assert r.status_code == 400 and "its own .git directory" in r.json()["detail"]
+    assert boss.get("/api/projects").json() == []
+
+
 def test_an_existing_project_cannot_be_adopted_again(boss):
     _folder("byhand")
     assert boss.post("/api/projects/adopt", json=_body("byhand")).status_code == 200
