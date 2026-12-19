@@ -107,6 +107,32 @@ describe("colour in the stylesheet", () => {
   });
 });
 
+describe("hovering a button", () => {
+  // A selector's weight as (ids, classes and the like, elements), with
+  // :where() counting for nothing, which is all the rules here need.
+  const weight = (selector: string): number => {
+    const s = selector.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "");
+    const classes = (s.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+(\([^)]*\))?/g) ?? []).length;
+    const elements = (s.replace(/\.[\w-]+|\[[^\]]+\]|:[\w-]+(\([^)]*\))?/g, " ").match(/[a-z][\w-]*/gi) ?? []).length;
+    return classes * 100 + elements;
+  };
+  it("never puts the hover colour under a label drawn for an accent fill", () => {
+    // Every rule that fills with a token and sets a label made for that fill.
+    const fills = rules.filter((r) =>
+      r.decls.some(([k, v]) => k === "color" && /--(accent-ink|blpl-attention-ink)\)/.test(v)) &&
+      r.decls.some(([k]) => k === "background"));
+    expect(fills.length).toBeGreaterThan(3);
+    const general = rules.filter((r) =>
+      r.decls.some(([k, v]) => k === "background" && v === "var(--hover)") &&
+      r.selectors.some((s) => /(^|\s)button(:where\(|:hover)/.test(s) && !/\./.test(s.replace(/:where\(:root[^)]*\)\)/, ""))));
+    expect(general.length).toBe(1);
+    const hover = Math.max(...general[0].selectors.filter((s) => /button/.test(s)).map(weight));
+    for (const fill of fills) {
+      for (const sel of fill.selectors) expect(weight(sel), sel).toBeGreaterThanOrEqual(hover);
+    }
+  });
+});
+
 describe("a diagram's frame", () => {
   it("stays dark enough for the diagram's light text in every theme", () => {
     // The drawing has light text and no background of its own. On a theme's

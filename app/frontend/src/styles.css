@@ -1537,7 +1537,13 @@ header, .admin-head { padding: .55rem .9rem; }
 
 :where(:root:not([data-theme="classic"])) select,
 :where(:root:not([data-theme="classic"])) button { background: var(--surface-2); color: var(--ink); border-color: var(--line); }
-select:hover:not(:disabled), button:hover:not(:disabled) {
+/* A plain button's hover. The state sits inside :where() so this weighs no
+   more than "button": written as button:hover:not(:disabled) it outweighed
+   every one-class rule, and a button filled with the accent turned the
+   hover colour under its accent-coloured label, about 1.2:1 (Codex, PR
+   #155). Not for Classic, which had no general hover. */
+:where(:root:not([data-theme="classic"])) select:where(:hover:not(:disabled)),
+:where(:root:not([data-theme="classic"])) button:where(:hover:not(:disabled)) {
   background: var(--hover);
 }
 button.primary { font-weight: 600; }
@@ -1626,7 +1632,7 @@ button.primary:hover:not(:disabled) {
 :where(:root:not([data-theme="classic"])) .tabs { background: var(--surface); border-bottom-color: var(--line-subtle); }
 .tabs button { border-color: transparent; }
 :where(:root:not([data-theme="classic"])) .tabs button { color: var(--muted); }
-.tabs button:hover {
+:where(:root:not([data-theme="classic"])) .tabs button:hover {
   background: var(--hover);
   color: var(--ink);
 }
