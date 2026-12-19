@@ -2036,4 +2036,4 @@ code { background: var(--code-bg); color: var(--ink); }
   letter-spacing: .06em;
   color: var(--muted);
 }
-
+.bottom-drawer-note { margin: 0; padding: .7rem .9rem; }

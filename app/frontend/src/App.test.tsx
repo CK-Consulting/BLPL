@@ -212,4 +212,18 @@ describe("the side panels on a wide screen", () => {
     await userEvent.click(activity("Run history"));
     expect(screen.queryByText("runs")).toBeNull();
   });
+
+  it("keeps the tabs in one order when the workflow mode changes", async () => {
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    await screen.findByRole("navigation", { name: "Workspace activity" });
+    const order = () =>
+      [...document.querySelectorAll(".tabs-row > button")].map((b) => b.textContent);
+    const before = order();
+    expect(before.slice(0, 3)).toEqual(["Board", "Schematic", "Preflight"]);
+    await userEvent.click(
+      within(screen.getByRole("tablist", { name: "Workflow modes" })).getByRole("tab", { name: "Ship" }),
+    );
+    expect(document.querySelector(".tabs-row > button.on")?.textContent).toBe("Release");
+    expect(order()).toEqual(before);
+  });
 });

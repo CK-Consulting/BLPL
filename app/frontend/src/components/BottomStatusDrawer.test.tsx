@@ -49,4 +49,21 @@ describe("BottomStatusDrawer", () => {
     expect(screen.queryByText(/preflight-drawer/)).toBeNull();
     expect(localStorage.getItem("blpl.bottomDrawerOpen")).toBe("0");
   });
+
+  it("does not mount a second copy of a view that is already on screen", async () => {
+    const user = userEvent.setup();
+    const props = { projectId: "demo", board: "core", reloadToken: 0, onOpenPreflightTab: () => {}, onOpenReportsTab: () => {} };
+    const { rerender } = render(<BottomStatusDrawer {...props} preflightShowing />);
+    await user.click(screen.getByRole("tab", { name: "Preflight diagnostics" }));
+    expect(screen.queryByText(/preflight-drawer/)).toBeNull();
+    expect(screen.getByText("Preflight is open in the tab above.")).toBeInTheDocument();
+    // Leave the Preflight tab and the drawer's copy is the only one: shown.
+    rerender(<BottomStatusDrawer {...props} />);
+    expect(screen.getByText("preflight-drawer demo core")).toBeInTheDocument();
+
+    rerender(<BottomStatusDrawer {...props} runsShowing />);
+    await user.click(screen.getByRole("tab", { name: "Pipeline logs" }));
+    expect(screen.queryByText(/logs-drawer/)).toBeNull();
+    expect(screen.getByText("Run history is open in the side panel.")).toBeInTheDocument();
+  });
 });

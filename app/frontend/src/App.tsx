@@ -360,6 +360,10 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       label: "Preflight",
       hint: "What the pipeline would lose or misread in your markdown. Check it after every edit.",
     },
+    // Only while a KiCad file is open. A tab that is empty most of the time
+    // is a tab people learn to skip past, and the Board tab already answers
+    // "show me this project's board"; this one answers "show me the file I
+    // just clicked".
     ...(openFile && destinationFor(openFile) === "kicad"
       ? [{ id: "kicad" as const, label: "KiCad", hint: "The KiCad file you opened from the tree" }]
       : []),
@@ -375,13 +379,6 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   ];
 
   const activeMode = modeForTab(tab);
-  const modePriority = MODE_TABS[activeMode];
-  const orderedTabs: TabItem<TabId>[] = [
-    ...modePriority
-      .map((id) => allTabItems.find((item) => item.id === id))
-      .filter((item): item is TabItem<TabId> => Boolean(item)),
-    ...allTabItems.filter((item) => !modePriority.includes(item.id)),
-  ];
   const activeTabMeta = allTabItems.find((item) => item.id === tab);
 
   const selectWorkflowMode = (mode: WorkflowMode) => {
@@ -394,6 +391,9 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       projectId={selected}
       reloadToken={reloadToken}
       onChanged={refresh}
+      // The open file follows a rename and closes on a delete; otherwise the
+      // editor would save the old name back into existence on the next
+      // keystroke.
       onMoved={(from, to) => {
         if (openFile && (openFile.path === from || openFile.path.startsWith(`${from}/`))) {
           setRenamedFrom(openFile.path);
@@ -475,7 +475,10 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const viewerBody = selected && (
     <>
       <TabBar
-        items={orderedTabs}
+        // In one fixed order whatever the mode: a bar that re-sorted itself
+        // around the mode moved the tabs out from under the pointer each
+        // time a click crossed into another mode.
+        items={allTabItems}
         active={tab}
         onSelect={setTab}
       />
@@ -556,6 +559,8 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           projectId={selected}
           board={board}
           reloadToken={reloadToken}
+          preflightShowing={tab === "preflight"}
+          runsShowing={!railCollapsed && activityPanel === "runs"}
           onOpenPreflightTab={() => setTab("preflight")}
           onOpenReportsTab={() => setTab("reports")}
         />
