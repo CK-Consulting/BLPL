@@ -16,7 +16,14 @@ vi.mock("./components/AuthGate", () => ({ UserControl: () => <span>user</span>, 
 vi.mock("./components/Invitations", () => ({ Invitations: () => null }));
 vi.mock("./components/ActiveBoard", () => ({ ActiveBoard: () => <span>active board</span> }));
 vi.mock("./components/BoardPanel", () => ({ BoardPanel: () => <div>board panel</div> }));
-vi.mock("./components/StageRunner", () => ({ StageRunner: () => <div>stages</div> }));
+vi.mock("./components/StageRunner", () => ({
+  // Counts like the chat stub, standing in for a run's live output: a runner
+  // that was unmounted comes back at 0.
+  StageRunner: () => {
+    const [n, setN] = useState(0);
+    return <button onClick={() => setN(n + 1)}>run output {n}</button>;
+  },
+}));
 vi.mock("./components/RunHistory", () => ({ RunHistory: () => <div>runs</div> }));
 vi.mock("./components/Visualizer", () => ({ DesignView: () => <div>design view</div> }));
 vi.mock("./components/FileView", () => ({
@@ -162,5 +169,47 @@ describe("the workspace on a wide screen", () => {
     expect(await screen.findByText("design view")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Panes" })).toBeNull();
     expect(screen.getByText("project settings icon")).toBeInTheDocument();
+  });
+});
+
+
+describe("the side panels on a wide screen", () => {
+  beforeEach(() => {
+    setPhone(false);
+    localStorage.clear();
+  });
+  const activity = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Workspace activity" })).getByRole("button", { name });
+
+  it("keeps a run's output when another panel is opened, and when the rail is collapsed", async () => {
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    await screen.findByRole("navigation", { name: "Workspace activity" });
+    await userEvent.click(activity("Pipeline runner"));
+    await userEvent.click(screen.getByText("run output 0"));
+    expect(shown("run output 1")).toBe(true);
+
+    // The file tree, mid-run: the runner is out of sight, not gone.
+    await userEvent.click(activity("Explorer and project files"));
+    expect(shown("run output 1")).toBe(false);
+    expect(shown("open board.md")).toBe(true);
+    await userEvent.click(activity("Pipeline runner"));
+    expect(shown("run output 1")).toBe(true);
+
+    // The same button again collapses the rail; once more brings it back.
+    await userEvent.click(activity("Pipeline runner"));
+    expect(shown("run output 1")).toBe(false);
+    await userEvent.click(activity("Pipeline runner"));
+    expect(shown("run output 1")).toBe(true);
+  });
+
+  it("unmounts the panels that poll when they are not the one showing", async () => {
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    await screen.findByRole("navigation", { name: "Workspace activity" });
+    expect(screen.queryByText("runs")).toBeNull();
+    await userEvent.click(activity("Run history"));
+    expect(shown("runs")).toBe(true);
+    expect(screen.queryByText("open board.md")).toBeNull();
+    await userEvent.click(activity("Run history"));
+    expect(screen.queryByText("runs")).toBeNull();
   });
 });

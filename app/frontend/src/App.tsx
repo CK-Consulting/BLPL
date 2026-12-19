@@ -441,17 +441,33 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         <Section id="pipeline" title="Pipeline" defaultOpen={false}>{stageRunnerEl}</Section>
         <Section id="runs" title="Runs" defaultOpen={false}>{runHistoryEl}</Section>
       </>
-    ) : activityPanel === "boards" ? (
-      <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
-    ) : activityPanel === "pipeline" ? (
-      <div className="rail-pane">{stageRunnerEl}</div>
-    ) : activityPanel === "runs" ? (
-      <div className="rail-pane">{runHistoryEl}</div>
     ) : (
       <>
-        {/* Explorer drawer: active board scope + project files together */}
-        <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
-        <Section id="files" title="Files">{fileTreeEl}</Section>
+        {!railCollapsed && activityPanel === "boards" && (
+          <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
+        )}
+        {/* Always mounted, shown or not. The runner holds a run's live output
+            and is what refreshes the project when the run ends, so unmounting
+            it for another drawer, or for a collapsed rail, drops both in the
+            middle of a run. Idle it costs nothing: it neither polls nor
+            streams until a run is started. */}
+        <div className="rail-pane" hidden={railCollapsed || activityPanel !== "pipeline"}>
+          {stageRunnerEl}
+        </div>
+        {/* The rest are unmounted when out of sight, as a folded section is:
+            they poll, and a hidden one would go on fetching unseen. */}
+        {!railCollapsed && activityPanel === "runs" && (
+          <div className="rail-pane">{runHistoryEl}</div>
+        )}
+        {!railCollapsed && activityPanel === "explorer" && (
+          <>
+            {/* Board first: it scopes everything under it. A stage run, a BOM
+                and a file are all statements about one board, so the control
+                that decides which board sits above them. */}
+            <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
+            <Section id="files" title="Files">{fileTreeEl}</Section>
+          </>
+        )}
       </>
     )
   );
@@ -828,12 +844,14 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                 </button>
               </nav>
             )}
-            {(phone || !railCollapsed) && (
+            {/* Mounted while collapsed too, only hidden: the pipeline runner
+                inside has to outlive a collapse (see railBody). */}
+            {(
               <aside
                 key="rail"
                 className="rail"
                 style={phone ? undefined : { width: sidebar.width }}
-                hidden={phone && pane !== "files"}
+                hidden={phone ? pane !== "files" : railCollapsed}
               >
                 {!phone && (
                   <div className="rail-top">
