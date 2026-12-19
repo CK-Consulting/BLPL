@@ -96,6 +96,8 @@ describe("the door", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Enter with passkey" }));
     expect(await screen.findByRole("navigation", { name: "Admin pages" })).toBeTruthy();
     expect(screen.getByText("super admin")).toBeTruthy();
+    // The admin page is themed with the workspace and can change the theme.
+    expect(screen.getByRole("button", { name: /Color scheme:/i })).toBeTruthy();
   });
 
   it("says where to add a passkey when the account has none", () => {
