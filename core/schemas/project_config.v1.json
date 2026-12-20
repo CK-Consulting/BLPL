@@ -395,8 +395,12 @@
             "type": "object",
             "required": ["ref"],
             "additionalProperties": false,
-            "if": {"required": ["pads"]},
-            "then": {"required": ["escape"], "properties": {"escape": {"const": "inpad"}}},
+            "allOf": [
+              {"if": {"required": ["pads"]},
+               "then": {"required": ["escape"], "properties": {"escape": {"const": "inpad"}}}},
+              {"if": {"anyOf": [{"required": ["via_dia"]}, {"required": ["via_drill"]}]},
+               "then": {"required": ["escape", "via_dia", "via_drill"], "properties": {"escape": {"const": "inpad"}}}}
+            ],
             "properties": {
               "ref": {"type": "string", "minLength": 1, "description": "The part's reference designator, e.g. U1."},
               "escape": {
@@ -409,6 +413,22 @@
                 "minItems": 1,
                 "items": {"type": "string", "minLength": 1},
                 "description": "With escape inpad: the pads that get a via, by name, e.g. [J3, J5]. Left out: every surface pad that is not in the outermost row or column of the part's pads. A pad with no net, on a plane's net or on an impedance-controlled net never gets one."
+              },
+              "clearance": {
+                "type": "number", "exclusiveMinimum": 0,
+                "description": "How close, in mm, copper of another net may come to this part's pads and to the vias under it, when that is closer than the Default class's clearance. For a part whose pads are too close together for a track to pass at the class's clearance: the rest of the board keeps the class's. The routing stage writes KiCad custom rules (a .kicad_dru beside the board) saying the same, so the design-rule check passes this gap at this part and nowhere else. The pads need a corner radius of at least the difference (class clearance less this) for it to hold round their corners; the review says when they do not."
+              },
+              "track_width": {
+                "type": "number", "exclusiveMinimum": 0,
+                "description": "The track width, in mm, needed to reach this part, when that is narrower than the Default class's: the gap between two of its pads less twice the clearance. The router has one width per class, so the Default class is routed at this width and every segment is then widened back to the class's width (or the widest 0.05 mm step below it) wherever that still clears what is round it. The routing report says how much track ends at each width."
+              },
+              "via_dia": {
+                "type": "number", "exclusiveMinimum": 0,
+                "description": "With escape inpad: the diameter, in mm, of the vias put in this part's pads, in place of the Default class's. A via in a pad should be no wider than the pad. Goes with via_drill."
+              },
+              "via_drill": {
+                "type": "number", "exclusiveMinimum": 0,
+                "description": "With escape inpad: the drill, in mm, of the vias put in this part's pads. Goes with via_dia, and is smaller than it."
               }
             }
           }

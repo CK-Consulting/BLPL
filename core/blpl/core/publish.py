@@ -59,6 +59,7 @@ from blpl.emitter import sch as _sch, sexpr
 
 PUBLISH_DIRNAME = "kicad"
 _SUFFIXES = (".kicad_pro", ".kicad_sch", ".kicad_pcb")
+RULES_SUFFIX = ".kicad_dru"
 # Stage 6's stamp, as stage6_compile_kicad._utc_stamp writes it.
 _STAMP = re.compile(r"_\d{4}-\d{2}-\d{2}_\d{6}Z$")
 LIBS_DIRNAME = "libs"
@@ -131,6 +132,17 @@ def publish(
         dest = dest_dir / f"{name}{suffix}"
         _write_atomic(dest, data)
         out[suffix.removeprefix(".kicad_")] = dest
+    # The board's custom rules, when the route wrote some (a part with its
+    # own clearance, krt_route.write_part_rules): KiCad reads them by the
+    # project's name, and without them its check fails what the project
+    # allowed. Removed when this board has none, or last run's would pass it.
+    rules = Path(base_dir) / f"{base}{RULES_SUFFIX}"
+    dest = dest_dir / f"{name}{RULES_SUFFIX}"
+    if rules.is_file():
+        _write_atomic(dest, rules.read_bytes())
+        out["dru"] = dest
+    else:
+        dest.unlink(missing_ok=True)
     for page, data in pages.items():
         _write_atomic(dest_dir / page, data)
     for old in dest_dir.glob(f"{name}-p*.kicad_sch"):

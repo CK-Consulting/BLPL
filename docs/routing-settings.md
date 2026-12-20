@@ -76,6 +76,9 @@ A list of `{ref, escape, pads}`. KiCad Routing Tools only.
 | A list | Exactly those parts. A failure fails the route. |
 | `escape` | `dogbone` (default), `channel`, `underpad`, `auto`, `inpad` |
 | `pads` | With `inpad` only: the pads that get a via, by name. Left out: every surface pad not in the outermost row or column of the part. |
+| `clearance` | How close, in mm, another net's copper may come to this part's pads and to the vias under it, when that is closer than the Default class's clearance. The rest of the board keeps the class's. |
+| `track_width` | The track width, in mm, needed to pass between this part's pads, when that is narrower than the Default class's. The board is routed at it and widened back wherever there is room. |
+| `via_dia`, `via_drill` | With `inpad` only, and together: the size of the vias put in this part's pads, in place of the Default class's. |
 
 The escapes use the Default class's track, clearance and via, and stay off
 the plane layers. No pad on an impedance-controlled net is fanned out.
@@ -114,6 +117,51 @@ the plane layers. No pad on an impedance-controlled net is fanned out.
 The report's `fanout` list has one row per part: `ref`, `escape`, `escaped`,
 `requested`, and where they apply `unescaped_nets`, `pads`, `left` (pads that
 got no via, with why) and `reason`.
+
+**A part the class's rules do not fit.** Some parts cannot be reached at the
+rules the rest of the board should keep. A module with 0.4 mm pads 0.3 mm
+apart lets a track between two pads only at 0.1 mm wide with 0.1 mm either
+side. Lowering the Default class to that puts every track on the board at
+the fab's limit. Say it for the part alone:
+
+```yaml
+net_classes:
+  Default: {trace_width: 0.2, clearance: 0.15, via_dia: 0.5, via_drill: 0.3}
+routing:
+  fanout:
+    - {ref: U1, escape: inpad, clearance: 0.1, track_width: 0.1, via_dia: 0.35, via_drill: 0.2}
+```
+
+- `clearance` holds against that part's pads and the vias under it, and
+  nowhere else. The router has one clearance per class, so while it runs the
+  part's pads (and the vias in them) are drawn smaller by the difference, and
+  put back before anything else touches the board. The routing stage writes
+  the same rule for KiCad: `<board>.kicad_dru`, beside the board, published
+  and released with it. KiCad's check then passes 0.1 mm at U1 and fails it
+  anywhere else. A rules file BLPL did not write is left alone, and the review
+  says so (`FO-004`).
+- The part's pads need a corner radius of at least the difference (0.05 mm
+  here), as roundrects. Round a square corner a diagonal track can come
+  closer than asked: 0.079 mm where 0.1 was set. The review counts the pads
+  that are too sharp (`FO-003`).
+- `track_width` makes the router lay the Default class, and the necked-down
+  taps of the power classes, at that width. Afterwards every narrow segment is
+  widened in 0.05 mm steps toward the Default class's width for as long as it
+  still clears what is round it; a long segment that is tight in one place is
+  split so only that stretch stays narrow. The report's `track_widths` lists
+  the length of track that ends at each width.
+- `via_dia` and `via_drill` size the vias in this part's pads. A via in a pad
+  should be no wider than the pad, and the fab's filled-via limits apply
+  (commonly 0.15 mm drill and 0.35 mm diameter at the least).
+
+The report's `part_clearance` has one row per such part: `ref`, `clearance`,
+`class_clearance`, `pads` and, when any are too sharp, `sharp_pads`.
+`rules_file` names the `.kicad_dru` and whether it was written.
+
+On that board (four layers, 0.15 mm clearance everywhere else) the route left
+nothing open at the first search order, with 76% of the narrow-routed track
+back at 0.2 mm, 14% at 0.15 and 10% at 0.1. With the whole Default class at
+0.15 mm and at 0.2 mm track it left 1 and 2 connections open.
 
 ### `routing.search`
 

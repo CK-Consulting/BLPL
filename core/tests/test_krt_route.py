@@ -2510,3 +2510,319 @@ def test_a_stopped_attempts_router_is_killed_not_waited_for():
         assert late.returncode == 1 and "timed out" in late.stderr
     finally:
         krt_route._ATTEMPT.cancel = None
+
+
+# --- a part with its own clearance, track width and in-pad via size ---------
+
+FINE = {"ref": "U1", "escape": "inpad", "clearance": 0.1, "track_width": 0.1, "via_dia": 0.35, "via_drill": 0.2}
+
+
+def test_a_fanout_entry_takes_its_own_clearance_width_and_via_and_the_schema_agrees():
+    from blpl.core import schema
+
+    fanout = [FINE, {"ref": "U2", "clearance": 0.1}, {"ref": "U3", "escape": "dogbone", "track_width": 0.1}]
+    assert krt_route.check_fanout(fanout) == fanout
+    schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]}, "routing": {"fanout": fanout}})
+
+
+@pytest.mark.parametrize("entry", [
+    {"ref": "U1", "clearance": 0}, {"ref": "U1", "clearance": "0.1"}, {"ref": "U1", "track_width": -0.1},
+    {"ref": "U1", "escape": "inpad", "via_dia": 0.35},                       # no drill
+    {"ref": "U1", "escape": "inpad", "via_drill": 0.2},                      # no diameter
+    {"ref": "U1", "via_dia": 0.35, "via_drill": 0.2},                        # the router's own vias
+    {"ref": "U1", "escape": "dogbone", "via_dia": 0.35, "via_drill": 0.2},
+])
+def test_a_size_that_is_not_one_or_a_via_without_inpad_is_refused(entry):
+    from blpl.core import schema
+
+    with pytest.raises(ValueError, match="routing.fanout"):
+        krt_route.check_fanout([entry])
+    with pytest.raises(jsonschema.ValidationError):
+        schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]},
+                                           "routing": {"fanout": [entry]}})
+
+
+def test_a_drill_as_wide_as_its_via_and_a_clearance_of_true_are_refused():
+    # The schema cannot compare two fields, and takes true for no number.
+    with pytest.raises(ValueError, match="leaves no copper"):
+        krt_route.check_fanout([{"ref": "U1", "escape": "inpad", "via_dia": 0.3, "via_drill": 0.3}])
+    with pytest.raises(ValueError, match="clearance is a size"):
+        krt_route.check_fanout([{"ref": "U1", "clearance": True}])
+
+
+def test_a_part_is_fine_only_below_the_class_clearance_and_narrow_only_below_its_width():
+    assert krt_route.fine_parts([FINE], 0.15) == [
+        {"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2}]
+    # At or above the class's the class already gives it; unknown class, nothing to compare.
+    assert krt_route.fine_parts([{"ref": "U1", "clearance": 0.15}, {"ref": "U2", "clearance": 0.2}], 0.15) == []
+    assert krt_route.fine_parts([FINE], None) == [] and krt_route.fine_parts(None, 0.15) == []
+    assert krt_route.narrow_width([FINE, {"ref": "U2", "track_width": 0.12}], 0.2) == 0.1
+    assert krt_route.narrow_width([FINE], 0.1) is None and krt_route.narrow_width([{"ref": "U1"}], 0.2) is None
+
+
+def test_the_default_class_is_routed_at_the_narrow_width_and_the_vias_are_the_entrys(layered):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    pro = board.with_suffix(".kicad_pro")
+    steps = krt_route.plan(board, pro, {}, fanout=[FINE])
+    assert steps[0]["script"] == krt_route.IN_PAD and (steps[0]["via_mm"], steps[0]["drill_mm"]) == (0.35, 0.2)
+    last = steps[-1]["args"]
+    assert last[last.index("--track-width") + 1] == "0.1"
+    # The clearance is not the router's to lower: it stays the class's.
+    assert last[last.index("--clearance") + 1] == "0.15"
+    # Without the entry's width the class's own, as ever; other classes keep theirs either way.
+    plain = krt_route.plan(board, pro, {}, fanout=[{"ref": "U1", "escape": "inpad"}])[-1]["args"]
+    assert plain[plain.index("--track-width") + 1] == "0.2"
+    rf = next(s["args"] for s in steps if "RF_ANT" in s["args"][:3])
+    assert rf[rf.index("--track-width") + 1] == "0.35"
+
+
+def _fine_routing(monkeypatch, tmp_path, run, calls, *, sharp=0, fail_restore=False):
+    """_routing with the pad, via and widening steps recorded in ``calls``."""
+
+    def part_pads(python, pcb, parts, *, shrink):
+        side = Path(pcb).with_suffix(krt_route.FINE_PADS_SUFFIX)
+        calls.append("shrink" if shrink else "restore")
+        if shrink:
+            side.write_text("{}")
+            return subprocess.CompletedProcess([], 0, json.dumps({p["ref"]: [9, sharp] for p in parts}) + "\n", "")
+        if fail_restore:
+            return subprocess.CompletedProcess([], 1, "", "pcbnew fell over")
+        side.unlink()
+        return subprocess.CompletedProcess([], 0, "9 1\n", "")
+
+    def in_pad(python, pcb, ref, names, *, via_mm, drill_mm):
+        calls.append(("vias", via_mm, drill_mm))
+        return subprocess.CompletedProcess([], 0, f"{len(names)} 0\n", "")
+
+    def widen(python, pcb, nets, **k):
+        calls.append(("widen", sorted(nets), k["width_mm"], k["clearance_mm"]))
+        return subprocess.CompletedProcess([], 0, "[[0.1, 2, 1.5], [0.2, 7, 30.25]]\n", "")
+
+    _routing(monkeypatch, tmp_path, run, in_pad)
+    monkeypatch.setattr(krt_route, "_part_pads", part_pads)
+    monkeypatch.setattr(krt_route, "_widen", widen)
+    for name in ("_snap_terminals", "_fill", "_trim_dangling"):
+        monkeypatch.setattr(krt_route, name,
+                            lambda *a, n=name: calls.append(n) or subprocess.CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(krt_route, "_stitch",
+                        lambda *a, **k: calls.append("stitch") or subprocess.CompletedProcess([], 0, "", ""))
+
+
+def test_a_fine_parts_pads_are_small_only_while_the_router_runs(layered, tmp_path, monkeypatch):
+    """The router keeps the class's clearance from what it is shown, so the
+    part's pads and the vias in them are shown smaller, and are their real
+    size again before anything joins, fills, widens or measures."""
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    calls = []
+    _fine_routing(monkeypatch, tmp_path,
+                  lambda cmd, t: calls.append(Path(cmd[1]).name) or subprocess.CompletedProcess(cmd, 0, "", ""), calls)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE])
+    assert result.ok, result.reason
+    # 0.05 closer: the via 0.1 smaller across and its drill 0.05, until the pads go back.
+    assert calls[:2] == ["shrink", ("vias", 0.25, 0.15)]
+    order = [c if isinstance(c, str) else c[0] for c in calls]
+    assert order.index("restore") > max(i for i, c in enumerate(order) if c == "route.py")
+    assert order.index("restore") < order.index("widen") < order.index("_snap_terminals") < order.index("stitch")
+    assert order.count("restore") == 1 and not board.with_suffix(krt_route.FINE_PADS_SUFFIX).exists()
+    # Every net's narrow track, a power net's necked-down tap among them, up to
+    # the Default class's width.
+    assert next(c for c in calls if c[0] == "widen") == ("widen", ["GND", "RF_ANT", "SPI_SCK", "VBAT"], 0.2, 0.15)
+    assert result.extra["part_clearance"] == [{"ref": "U1", "clearance": 0.1, "class_clearance": 0.15, "pads": 9}]
+    assert result.extra["track_widths"] == {"width": 0.2, "routed_at": 0.1, "by_width": [
+        {"width": 0.1, "segments": 2, "length_mm": 1.5}, {"width": 0.2, "segments": 7, "length_mm": 30.25}]}
+    # KiCad is told the same, beside the board, and the report names the file.
+    rules = board.with_suffix(".kicad_dru").read_text()
+    assert result.extra["rules_file"] == {"file": "b.kicad_dru", "written": True}
+    assert "memberOfFootprint('U1')" in rules and "(constraint clearance (min 0.1mm))" in rules
+    assert "(constraint via_diameter (min 0.35mm))" in rules and "(constraint hole_size (min 0.2mm))" in rules
+    assert krt_route.fanout_review(result.extra, {"via_protection": "filled_capped"}) == []
+
+
+def test_a_route_that_stops_half_way_still_puts_the_pads_back(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    calls = []
+
+    def run(cmd, t):
+        calls.append(Path(cmd[1]).name)
+        return subprocess.CompletedProcess(cmd, 1, "", "the router fell over")
+
+    _fine_routing(monkeypatch, tmp_path, run, calls)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE])
+    assert not result.ok and "the router fell over" in result.reason
+    assert calls[0] == "shrink" and calls[-1] == "restore" and "widen" not in [c[0] for c in calls if not isinstance(c, str)]
+    assert not board.with_suffix(krt_route.FINE_PADS_SUFFIX).exists()
+
+
+def test_pads_that_cannot_be_put_back_fail_the_route(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    calls = []
+    _fine_routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""), calls,
+                  fail_restore=True)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE])
+    assert not result.ok and "pads back" in result.reason and "pcbnew fell over" in result.reason
+
+
+def test_pads_left_small_by_a_route_that_died_are_mended_before_the_next(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    board.with_suffix(krt_route.FINE_PADS_SUFFIX).write_text("{}")
+    calls = []
+    _fine_routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""), calls)
+    assert krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE]).ok
+    assert calls[:2] == ["restore", "shrink"]
+
+
+def test_a_clearance_no_closer_than_the_class_changes_nothing(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    board.with_suffix(".kicad_dru").write_text(f"(version 1)\n{krt_route.RULES_MARK}\n")  # last run's
+    calls = []
+    _fine_routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""), calls)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "inpad", "clearance": 0.15}])
+    assert result.ok and calls[0] == ("vias", 0.6, 0.3)
+    assert "shrink" not in calls and "part_clearance" not in result.extra and "rules_file" not in result.extra
+    # Last run's allowance does not go on passing this run's board.
+    assert not board.with_suffix(".kicad_dru").exists()
+
+
+def test_rules_someone_else_wrote_are_left_and_the_review_says_so(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    theirs = '(version 1)\n(rule "mine" (constraint clearance (min 0.3mm)))\n'
+    board.with_suffix(".kicad_dru").write_text(theirs)
+    calls = []
+    _fine_routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""), calls, sharp=4)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE])
+    assert result.ok and board.with_suffix(".kicad_dru").read_text() == theirs
+    assert result.extra["rules_file"]["written"] is False
+    found = {f["rule_id"]: f for f in krt_route.fanout_review(result.extra, {"via_protection": "filled_capped"})}
+    # Square corners: the clearance holds along the sides and not round them.
+    assert set(found) == {"FO-003", "FO-004"}
+    assert "4 of U1's pads" in found["FO-003"]["summary"] and "0.079 mm" in found["FO-003"]["summary"]
+    assert "0.05 mm" in found["FO-003"]["recommendation"] and "b.kicad_dru" in found["FO-004"]["summary"]
+
+
+def test_the_rules_follow_from_the_clearance_and_the_smaller_ring():
+    text = krt_route.part_rules_text(
+        [{"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2},
+         {"ref": "U7", "clearance": 0.12, "delta": 0.03}],
+        {"via_diameter": 0.5, "via_drill": 0.3})
+    assert text.startswith("(version 1)\n" + krt_route.RULES_MARK)
+    # Copper 0.1 from a 0.35/0.2 via is 0.175 from its hole; a hair under, so that passes.
+    assert text.count("(constraint hole_clearance (min 0.17mm))") == 2
+    assert "(constraint annular_width (min 0.075mm))" in text
+    # U7 names no via: the class's 0.1 ring, and no size rule.
+    assert text.count("(constraint hole_clearance (min 0.215mm))") == 2 and text.count("vias under the part: size") == 1
+    assert text.count("(") == text.count(")")
+
+
+def test_fine_pads_shrink_and_come_back_with_their_vias_in_real_pcbnew(tmp_path):
+    """A rect pad, a roundrect with a tighter corner than the allowance and
+    one with a wider: 0.05 off every side, the corner radius with it, and
+    all of it back, with the vias in the pads at their real size."""
+    pcbnew = pytest.importorskip("pcbnew")
+    mm = pcbnew.FromMM
+    board = pcbnew.BOARD()
+    net = pcbnew.NETINFO_ITEM(board, "A", 1)
+    board.Add(net)
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetReference("U1")
+    board.Add(fp)
+    for number, x, shape, ratio in (("1", 0.0, pcbnew.PAD_SHAPE_RECT, 0), ("2", 0.7, pcbnew.PAD_SHAPE_ROUNDRECT, 0.125),
+                                    ("3", 1.4, pcbnew.PAD_SHAPE_ROUNDRECT, 0.25)):
+        pad = pcbnew.PAD(fp)
+        pad.SetNumber(number)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pad.SMDMask())
+        pad.SetShape(pcbnew.F_Cu, shape)
+        pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+        if ratio:
+            pad.SetRoundRectRadiusRatio(pcbnew.F_Cu, ratio)
+        pad.SetPosition(pcbnew.VECTOR2I(mm(x), 0))
+        pad.SetNet(net)
+        fp.Add(pad)
+    fp.SetPosition(pcbnew.VECTOR2I(mm(20), mm(20)))
+    pcb = tmp_path / "b.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+    parts = [{"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2}]
+
+    def pads():
+        b = pcbnew.LoadBoard(str(pcb))
+        return b, {p.GetNumber(): (pcbnew.ToMM(p.GetSize(pcbnew.F_Cu).x), int(p.GetShape(pcbnew.F_Cu)),
+                                   round(pcbnew.ToMM(p.GetRoundRectCornerRadius(pcbnew.F_Cu)), 4)
+                                   if p.GetShape(pcbnew.F_Cu) == pcbnew.PAD_SHAPE_ROUNDRECT else 0)
+                   for p in b.FindFootprintByReference("U1").Pads()}
+
+    _, before = pads()
+    shrunk = krt_route._part_pads(sys.executable, pcb, parts, shrink=True)
+    assert shrunk.returncode == 0, shrunk.stderr
+    # Pad 1 is square: one sharp corner set, said. Pad 2's 0.05 radius is the allowance exactly.
+    assert json.loads(shrunk.stdout.strip().splitlines()[-1]) == {"U1": [3, 1]}
+    _, small = pads()
+    rect, rr = int(pcbnew.PAD_SHAPE_RECT), int(pcbnew.PAD_SHAPE_ROUNDRECT)
+    assert small == {"1": (0.3, rect, 0), "2": (0.3, rect, 0), "3": (0.3, rr, 0.05)}
+    assert pcb.with_suffix(krt_route.FINE_PADS_SUFFIX).is_file()
+    # A via in pad 2, as the route places it: small while the pads are.
+    assert krt_route._in_pad_vias(sys.executable, pcb, "U1", ["2"], via_mm=0.25, drill_mm=0.15).returncode == 0
+    back = krt_route._part_pads(sys.executable, pcb, parts, shrink=False)
+    assert back.returncode == 0, back.stderr
+    after_board, after = pads()
+    assert after == before and not pcb.with_suffix(krt_route.FINE_PADS_SUFFIX).exists()
+    via = next(v for v in after_board.GetTracks() if v.Type() == pcbnew.PCB_VIA_T)
+    assert (pcbnew.ToMM(via.GetWidth(pcbnew.F_Cu)), pcbnew.ToMM(via.GetDrillValue())) == (0.35, 0.2)
+
+
+def test_tracks_are_widened_where_there_is_room_and_nowhere_else_in_real_pcbnew(tmp_path):
+    """Four 0.1 mm tracks of one class: one in the open, one 0.2 mm off
+    another net's track, one passing a pad at one end of a long run, and one
+    of a net that is not being widened."""
+    pcbnew = pytest.importorskip("pcbnew")
+    mm = pcbnew.FromMM
+    board = pcbnew.BOARD()
+    nets = {}
+    for i, name in enumerate(("A", "B", "C", "D", "P"), 1):
+        nets[name] = pcbnew.NETINFO_ITEM(board, name, i)
+        board.Add(nets[name])
+
+    def track(net, x0, y0, x1, y1, width=0.1):
+        t = pcbnew.PCB_TRACK(board)
+        board.Add(t)
+        t.SetStart(pcbnew.VECTOR2I(mm(x0), mm(y0)))
+        t.SetEnd(pcbnew.VECTOR2I(mm(x1), mm(y1)))
+        t.SetWidth(mm(width))
+        t.SetLayer(pcbnew.F_Cu)
+        t.SetNet(nets[net])
+
+    track("A", 0, 0, 10, 0)                 # in the open
+    track("B", 0, 5, 10, 5)                 # 0.3 mm centre to centre from C: both fit at 0.15, not at 0.2
+    track("C", 0, 5.3, 10, 5.3)
+    track("D", 0, 10, 16, 10)               # long, and tight only beside the pad at x = 1
+    track("P", 0, 15, 10, 15)               # not one of the nets asked for
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetReference("R1")
+    board.Add(fp)
+    pad = pcbnew.PAD(fp)
+    pad.SetNumber("1")
+    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+    pad.SetLayerSet(pad.SMDMask())
+    pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+    pad.SetPosition(pcbnew.VECTOR2I(mm(1), mm(10.4)))   # its edge 0.15 from D's 0.1 mm track
+    pad.SetNet(nets["P"])
+    fp.Add(pad)
+    pcb = tmp_path / "b.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+
+    proc = krt_route._widen(sys.executable, pcb, ["A", "B", "C", "D"], width_mm=0.2, clearances={},
+                            clearance_mm=0.15, hole_mm=0.25, edge_mm=0.5)
+    assert proc.returncode == 0, proc.stderr
+    after = pcbnew.LoadBoard(str(pcb))
+    by_net: dict[str, list] = {}
+    for t in after.GetTracks():
+        by_net.setdefault(t.GetNetname(), []).append(
+            (round(pcbnew.ToMM(t.GetStart().x), 3), round(pcbnew.ToMM(t.GetEnd().x), 3), pcbnew.ToMM(t.GetWidth())))
+    assert by_net["A"] == [(0, 10, 0.2)] and by_net["P"] == [(0, 10, 0.1)]
+    assert by_net["B"] == [(0, 10, 0.15)] and by_net["C"] == [(0, 10, 0.15)]
+    # D: halved until the stretch beside the pad is on its own, and only that stays narrow.
+    d = sorted(by_net["D"])
+    assert d[0][0] == 0 and d[-1][1] == 16 and all(a[1] == b[0] for a, b in zip(d, d[1:]))
+    narrow = [seg for seg in d if seg[2] < 0.2]
+    assert narrow and all(seg[1] <= 2 for seg in narrow) and all(seg[2] == 0.2 for seg in d if seg[0] >= 2)
+    rows = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert sum(r[1] for r in rows) == len(d) + 3 and round(sum(r[2] for r in rows), 2) == 46.0

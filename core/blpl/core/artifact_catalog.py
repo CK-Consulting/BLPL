@@ -73,6 +73,9 @@ CATALOG: tuple[Entry, ...] = (
     Entry(rf".+_{_STAMP}\.kicad_pro", "stage6", "KiCad project",
           "The KiCad project file that goes with the schematic and board of the same time: "
           "net classes and design rules."),
+    Entry(rf".+_{_STAMP}\.kicad_dru", "stage6a", "KiCad custom rules",
+          "Design rules for the parts that routing.fanout gives their own clearance or via size, "
+          "written by the routing stage so KiCad's check reads the same rules the board was routed to."),
     Entry(rf".+_{_STAMP}\.kicad_prl", "stage6", "KiCad local settings",
           "KiCad's own per-user view settings for that project. Not part of the design.", work=True),
     Entry(r"(sym|fp)-lib-table", "stage6", "Library table",

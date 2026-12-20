@@ -1485,6 +1485,20 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
         if not fan.get("escaped"):
             print(f"autoroute: the fan-out of {fan.get('ref')} ({fan.get('escape')}) escaped nothing: "
                   f"{fan.get('reason') or 'no pad escaped'}", file=sys.stderr)
+    # A part with its own clearance or track width (routing.fanout): where
+    # the board is tighter than its classes, in the summary a person reads.
+    for part in (result.extra or {}).get("part_clearance") or []:
+        print(f"           {part.get('ref')}: clearance {part.get('clearance'):g} mm at its pads "
+              f"(class {part.get('class_clearance'):g})")
+    widths = (result.extra or {}).get("track_widths")
+    if widths:
+        rows = ", ".join(f"{r['length_mm']:g} mm at {r['width']:g}" for r in widths.get("by_width") or [])
+        print(f"           routed at {widths.get('routed_at'):g} mm and widened toward {widths.get('width'):g}: {rows}")
+    rules = (result.extra or {}).get("rules_file")
+    if rules:
+        print(f"           custom rules {rules.get('file')}" if rules.get("written") else
+              f"autoroute: custom rules not written: {rules.get('reason')}",
+              file=sys.stdout if rules.get("written") else sys.stderr)
     print(f"           snapshot {result.snapshot}")
     print(f"           wrote {report_path}")
     # The route changed the board in place; the tracked copy follows it.
