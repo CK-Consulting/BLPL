@@ -563,9 +563,14 @@
     },
     "routing.fanout[].escape": {
       "label": "Escape",
-      "help": "How the pads are escaped. dogbone puts each via in the diagonal gap between pads. channel runs short 45 degree stubs out through the channels between rows. underpad puts a via in each pad and routes away underneath on the inner layers, for arrays too full for the others. auto lets the router choose, and may put vias in pads.",
+      "help": "How the pads are escaped. dogbone puts each via in the diagonal gap between pads. channel runs short 45 degree stubs out through the channels between rows. underpad puts a via in each pad and routes away underneath on the inner layers, for arrays too full for the others. auto lets the router choose, and may put vias in pads. inpad puts a via in the centre of each enclosed pad and draws no track, leaving the way out to the router: for a module whose pads are staggered or irregular, which the others do not recognise as a grid.",
       "hint": "A via in a pad has to be filled and capped by the fab (IPC-4761 Type VII), and the order has to say so.",
       "default": "dogbone"
+    },
+    "routing.fanout[].pads": {
+      "label": "Pads",
+      "help": "With the inpad escape, the pads that get a via, by name.",
+      "hint": "Leave it out to take every pad that is not in the outermost row or column of the part. Name pads when fewer are enough: each via in a pad is one more for the fab to fill and cap."
     },
     "routing.search": {
       "label": "Search settings",

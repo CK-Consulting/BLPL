@@ -1479,6 +1479,12 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     warning = (result.extra or {}).get("layer_warning")
     if warning:
         print(f"autoroute: {warning}", file=sys.stderr)
+    # A fan-out that escaped nothing exits 0 and is in the list of steps that
+    # ran: said here, since that part is where the open connections will be.
+    for fan in (result.extra or {}).get("fanout") or []:
+        if not fan.get("escaped"):
+            print(f"autoroute: the fan-out of {fan.get('ref')} ({fan.get('escape')}) escaped nothing: "
+                  f"{fan.get('reason') or 'no pad escaped'}", file=sys.stderr)
     print(f"           snapshot {result.snapshot}")
     print(f"           wrote {report_path}")
     # The route changed the board in place; the tracked copy follows it.

@@ -275,12 +275,15 @@ def search_args(search: dict | None) -> list[str]:
 
 
 FANOUT = "bga_fanout.py"
-FANOUT_ESCAPES = ("dogbone", "channel", "underpad", "auto")
+#: A fan-out that is not a router call: a via in each enclosed pad, and no
+#: track (``_in_pad_vias``).
+IN_PAD = "@in-pad-vias"
+FANOUT_ESCAPES = ("dogbone", "channel", "underpad", "auto", "inpad")
 
 
 def check_fanout(fanout) -> list[dict] | None:
-    """routing.fanout, checked: a list of {ref, escape?} mappings, or None
-    when the project does not set it.
+    """routing.fanout, checked: a list of {ref, escape?, pads?} mappings, or
+    None when the project does not set it.
 
     Stage 6a reads project.yaml without the schema, so a malformed entry
     reaches here as it was written. Refused before the board is touched, it
@@ -296,11 +299,18 @@ def check_fanout(fanout) -> list[dict] | None:
     for i, entry in enumerate(fanout):
         if not isinstance(entry, dict) or not isinstance(entry.get("ref"), str) or not entry["ref"]:
             raise ValueError(f"routing.fanout[{i}]: each entry needs a ref, e.g. {{ref: U1}}")
-        unknown = sorted(set(entry) - {"ref", "escape"})
+        unknown = sorted(set(entry) - {"ref", "escape", "pads"})
         if unknown:
-            raise ValueError(f"routing.fanout[{i}]: unknown setting(s) {', '.join(unknown)}; known: ref, escape")
+            raise ValueError(f"routing.fanout[{i}]: unknown setting(s) {', '.join(unknown)}; known: ref, escape, pads")
         if entry.get("escape", "dogbone") not in FANOUT_ESCAPES:
             raise ValueError(f"routing.fanout[{i}]: escape {entry['escape']!r}; one of {', '.join(FANOUT_ESCAPES)}")
+        if "pads" in entry:
+            named = entry["pads"]
+            if not isinstance(named, list) or not named or not all(isinstance(n, str) and n for n in named):
+                raise ValueError(f"routing.fanout[{i}]: pads is a list of pad names, e.g. [J3, J5]")
+            if entry.get("escape") != "inpad":
+                # bga_fanout.py chooses its own pads; said, not dropped.
+                raise ValueError(f"routing.fanout[{i}]: pads goes with escape: inpad only")
     return fanout
 
 _REF = re.compile(r'\(property "Reference" "([^"]+)"')
@@ -310,11 +320,17 @@ def footprint_pads(pcb_text: str) -> dict[str, list[tuple[float, float, str, flo
     """Each footprint's pads as (x, y, net, width, height, smd), in the
     footprint's own frame, so a part's grid reads the same at any rotation.
     ``smd`` is a surface pad with copper; a paste-only aperture is left out."""
+    return {ref: [pad[1:] for pad in pads] for ref, pads in named_pads(pcb_text).items()}
+
+
+def named_pads(pcb_text: str) -> dict[str, list[tuple[str, float, float, str, float, float, bool]]]:
+    """``footprint_pads`` with each pad's name in front: (name, x, y, net,
+    width, height, smd)."""
     from ..emitter import sexpr
 
     tree = sexpr.parse(pcb_text)
     top = tree if sexpr.head(tree) == "kicad_pcb" else tree[0]
-    out: dict[str, list[tuple[float, float, str, float, float, bool]]] = {}
+    out: dict[str, list[tuple[str, float, float, str, float, float, bool]]] = {}
     for fp in sexpr.find_all(top, "footprint"):
         ref = next((sexpr.unquote(c[2]) for c in fp if isinstance(c, list) and sexpr.head(c) == "property"
                     and len(c) > 2 and sexpr.unquote(c[1]) == "Reference"), None)
@@ -334,9 +350,78 @@ def footprint_pads(pcb_text: str) -> dict[str, list[tuple[float, float, str, flo
             net = sexpr.find(pad, "net")
             name = sexpr.unquote(net[-1]) if net is not None and len(net) > 1 else ""
             smd = len(pad) > 2 and pad[2] == "smd"
-            pads.append((float(at[1]), float(at[2]), name, w, h, smd))
+            pads.append((sexpr.unquote(pad[1]) if len(pad) > 1 else "",
+                         float(at[1]), float(at[2]), name, w, h, smd))
         out[ref] = pads
     return out
+
+
+def enclosed_pads(pads: list[tuple[str, float, float, str, float, float, bool]]) -> list[str]:
+    """The names of a part's surface pads that are not on the outline of its
+    pad field: every pad but the outermost row and column on each side.
+
+    Read in the footprint's own frame, so it is the same answer for the part
+    at any rotation, on either side, on any board outline. Those are the
+    pads a track can only leave between two others, and on a module whose
+    pads are staggered there is often no such gap: the MN54LM-C20A's inner
+    0.4 mm pads sit 0.3 mm apart, and neither a track nor a fan-out stub
+    left them.
+    """
+    smd = [p for p in pads if p[6]]
+    if not smd:
+        return []
+    xs, ys = [p[1] for p in smd], [p[2] for p in smd]
+    edge = 1e-3
+    return [p[0] for p in smd
+            if min(xs) + edge < p[1] < max(xs) - edge and min(ys) + edge < p[2] < max(ys) - edge]
+
+
+def in_pad_vias(pads: list[tuple[str, float, float, str, float, float, bool]], names: list[str], *,
+                via_mm: float, clearance_mm: float, skip_nets: set[str] | frozenset[str] = frozenset(),
+                ) -> tuple[list[str], list[dict]]:
+    """Which of the pads ``names`` take a via at their centre, and which do
+    not, with the reason.
+
+    A via goes in a surface pad that carries a signal. Not in one with no
+    net, one whose net is in ``skip_nets`` (a plane's, which the plane step
+    connects; an impedance-controlled one, which takes no via), or one where
+    the via's copper would come closer than ``clearance_mm`` to another
+    net's pad: a 0.5 mm via in a 0.4 mm pad is wider than the pad, and what
+    it has to clear is the neighbour.
+    """
+    import math
+
+    by_name: dict[str, list] = {}
+    for p in pads:
+        by_name.setdefault(p[0], []).append(p)
+    place: list[str] = []
+    left: list[dict] = []
+    for name in names:
+        for p in by_name.get(name) or [None]:
+            if p is None:
+                left.append({"pad": name, "reason": "no pad with this name"})
+                continue
+            _, x, y, net, _w, _h, smd = p
+            if not smd:
+                left.append({"pad": name, "reason": "not a surface pad"})
+            elif not net or net.startswith("unconnected-"):
+                left.append({"pad": name, "reason": "not connected"})
+            elif net in skip_nets:
+                left.append({"pad": name, "reason": f"{net} is a plane or impedance-controlled net"})
+            else:
+                near = None
+                for q in pads:
+                    if q is p or q[3] == net:
+                        continue
+                    gap = math.hypot(max(abs(q[1] - x) - q[4] / 2, 0), max(abs(q[2] - y) - q[5] / 2, 0)) - via_mm / 2
+                    if gap < clearance_mm - 1e-6 and (near is None or gap < near[1]):
+                        near = (q[0], gap)
+                if near:
+                    left.append({"pad": name, "reason": f"a {via_mm:g} mm via would be {max(near[1], 0):.3f} mm "
+                                                        f"from pad {near[0]}; the clearance is {clearance_mm:g}"})
+                elif name not in place:
+                    place.append(name)
+    return place, left
 
 
 def is_grid(pads: list[tuple[float, float, str, float, float, bool]]) -> bool:
@@ -418,7 +503,8 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
                   copper_layers: list[str] | None, refused: list[dict] | None,
                   fanout: list[dict] | None,
                   class_layers: dict[str, list[str]] | None = None) -> list[dict]:
-    """One bga_fanout.py call per routing.fanout entry, at the Default class.
+    """One fan-out step per routing.fanout entry, at the Default class: a
+    bga_fanout.py call, or for ``escape: inpad`` a via in each enclosed pad.
 
     The router alone could not leave a dense grid of pads. On the BM20BC's
     0.9 mm LGA (verdacor-ear-tag-bm20) it left 18 of the module's
@@ -426,11 +512,20 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
     went to 10. Default's sizes because an escape is a short stub between
     pads whatever the net: a power class's width is what does not fit there.
     The escapes stay off the plane layers, as every signal does.
+
+    ``inpad`` is for the part bga_fanout.py does not take: a module whose
+    pads are staggered is not a grid to it, and it escaped nothing from the
+    MN54LM-C20A while exiting 0. Presented with the module's inner block
+    alone it did draw escapes, and the board routed no better (7 to 10 open
+    against 8): a stub fixes the way out before the router has seen the
+    board. A bare via in the pad leaves that choice to the router, and with
+    0.1 mm rules the same board routed with nothing open.
     """
     fanout = check_fanout(fanout)
     text = Path(pcb).read_text(encoding="utf-8")
     on_board = set(_REF.findall(text))
-    pads = footprint_pads(text)
+    named = named_pads(text)
+    pads = {ref: [p[1:] for p in ps] for ref, ps in named.items()}
     if fanout is None:
         # Not set: every IC (U1, U2, U_MCU) whose pads fill a grid, the part
         # the router cannot leave and nobody thought to name. Parts with
@@ -456,6 +551,21 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
             # A misspelt or removed part: said, and the rest still routes.
             if refused is not None:
                 refused.append({"fanout": ref, "reason": "no footprint with this reference on the board"})
+            continue
+        if entry.get("escape") == "inpad":
+            names = entry.get("pads") or enclosed_pads(named.get(ref, []))
+            place, left = in_pad_vias(
+                named.get(ref, []), names, via_mm=default.get("via_diameter", 0.6),
+                clearance_mm=default.get("clearance", 0.2), skip_nets=controlled | set(planes))
+            if not entry.get("pads"):
+                # Chosen by position, so a pad with no net or on a plane is
+                # simply not one of them: only "no room" is worth saying.
+                left = [l for l in left if "mm via would be" in l["reason"]]
+            # A step even with nothing to place: the report then says this
+            # part got no via, where no step would say nothing at all.
+            steps.append({"script": IN_PAD, "args": [ref, *place], "left": left,
+                          "via_mm": default.get("via_diameter", 0.6),
+                          "drill_mm": default.get("via_drill", 0.3)})
             continue
         nets = sorted({p[2] for p in pads.get(ref, []) if p[2]})
         only: list[str] = []
@@ -990,6 +1100,108 @@ def _via_band_areas(python: str, pcb: Path, rects: list | None) -> subprocess.Co
         return autoroute._pcbnew(python, code)
     finally:
         geometry.unlink(missing_ok=True)
+
+
+def _in_pad_vias(python: str, pcb: Path, ref: str, names: list[str], *,
+                 via_mm: float, drill_mm: float) -> subprocess.CompletedProcess:
+    """A through via at the centre of each pad ``names`` of ``ref``, on the
+    pad's net. Prints how many it placed.
+
+    Through, whichever side the part is on: the via is the pad's way to
+    every other layer, and the router picks the one it leaves on. A pad
+    that already has a via on it keeps that one."""
+    from . import autoroute
+
+    return autoroute._pcbnew(python, (
+        "import pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        f"fp = b.FindFootprintByReference({ref!r})\n"
+        f"names = set({list(names)!r})\n"
+        "have = {(v.GetPosition().x, v.GetPosition().y) for v in b.GetTracks() if v.Type() == pcbnew.PCB_VIA_T}\n"
+        "n = 0\n"
+        "for pad in (fp.Pads() if fp else []):\n"
+        "    at = pad.GetPosition()\n"
+        "    if pad.GetNumber() not in names or (at.x, at.y) in have:\n"
+        "        continue\n"
+        "    v = pcbnew.PCB_VIA(b)\n"
+        "    b.Add(v)\n"
+        f"    v.SetPosition(at); v.SetWidth(pcbnew.FromMM({via_mm!r})); v.SetDrill(pcbnew.FromMM({drill_mm!r}))\n"
+        "    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu); v.SetNetCode(pad.GetNetCode())\n"
+        "    have.add((at.x, at.y)); n += 1\n"
+        f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+        "print(n)\n"
+    ))
+
+
+_FANOUT_SUMMARY = re.compile(r"^JSON_SUMMARY:\s*(\{.*\})\s*$", re.M)
+
+
+def fanout_summary(stdout: str) -> dict:
+    """What a bga_fanout.py run says it did: {escaped, requested, ...}.
+
+    It exits 0 when it escapes nothing. A part it does not take for a grid
+    gets a warning line and no summary; one it does gets a JSON_SUMMARY
+    line. Read here so that "0 of 9" and "not a grid" reach the report: on
+    the ear tag the module's fan-out was such a run, the report listed the
+    step as run, and the 8 connections left open were all at that module.
+    """
+    import json
+
+    found = _FANOUT_SUMMARY.findall(stdout or "")
+    if found:
+        try:
+            data = json.loads(found[-1])
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("escaped"), int):
+            out = {"escaped": data["escaped"]}
+            if isinstance(data.get("requested"), int):
+                out["requested"] = data["requested"]
+            if data.get("unescaped_nets"):
+                out["unescaped_nets"] = [str(n) for n in data["unescaped_nets"]]
+            return out
+    warned = [l.strip() for l in (stdout or "").splitlines() if l.strip().lower().startswith("warning")]
+    return {"escaped": 0, "reason": (warned[-1] if warned else "the fan-out reported no escapes")[:300]}
+
+
+def fanout_review(report: dict, fabrication: dict | None = None) -> list[dict]:
+    """Stage 8's findings from a routing report's fan-outs: one for each part
+    whose fan-out escaped nothing, and one for vias put in pads on a board
+    whose fabrication settings do not ask for them to be filled and capped.
+
+    A part that escaped nothing is where the open connections will be, and
+    the routing report alone lists its step among those that ran. An open
+    via in a pad takes the solder off the joint, and the fab builds what the
+    order says."""
+    out = []
+    in_pads = [e for e in report.get("fanout") or []
+               if isinstance(e, dict) and e.get("escape") == "inpad" and e.get("escaped")]
+    if in_pads and (fabrication or {}).get("via_protection") != "filled_capped":
+        refs = sorted({str(e.get("ref")) for e in in_pads})
+        out.append({
+            "source": "routing", "rule_id": "FO-002", "severity": "warning",
+            "summary": f"{sum(e['escaped'] for e in in_pads)} via(s) are in the pads of {', '.join(refs)}, and "
+                       "fabrication.via_protection is not filled_capped: an open via in a pad wicks the solder "
+                       "away from the joint.",
+            "recommendation": "Set fabrication.via_protection to filled_capped (IPC-4761 Type VII) and order the "
+                              "board with filled and capped vias.",
+            "components": refs, "nets": []})
+    for entry in report.get("fanout") or []:
+        if not isinstance(entry, dict) or entry.get("escaped"):
+            continue
+        ref, escape = entry.get("ref", "?"), entry.get("escape", "dogbone")
+        why = entry.get("reason") or f"0 of {entry.get('requested', 0)} pads escaped"
+        out.append({
+            "source": "routing", "rule_id": "FO-001", "severity": "warning",
+            "summary": f"The fan-out of {ref} ({escape}) escaped nothing: {why}. Its inner pads were "
+                       "left for the router to reach unaided.",
+            "recommendation": (
+                "Name other pads under routing.fanout, or check the Default class's via fits between this "
+                "part's pads." if escape == "inpad" else
+                f"If {ref}'s pads are staggered or irregular, set routing.fanout to "
+                f"[{{ref: {ref}, escape: inpad}}]: a via in each enclosed pad, which the fab must fill and cap."),
+            "components": [ref], "nets": []})
+    return out
 
 
 #: How far off a pad's copper a track end may be and still be joined to it: a
@@ -1961,6 +2173,29 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
             result.extra["via_bands"] = len(rects)
             log.append(f"$ via bands beside {', '.join(step['args'])}: {len(rects)} area(s)")
             continue
+        if step["script"] == IN_PAD:
+            ref, names = step["args"][0], step["args"][1:]
+            placed = _in_pad_vias(python, pcb, ref, names, via_mm=step["via_mm"], drill_mm=step["drill_mm"])
+            restore_pro()
+            if placed.returncode != 0:
+                left = unband()
+                result.reason = (f"pcbnew could not place vias in {ref}'s pads: {autoroute._msg(placed)}"
+                                 + (f"; and {left}" if left else ""))
+                if band:
+                    unbanded = _edge_band(python, pcb, 0, add=False)
+                    restore_pro()
+                    if unbanded.returncode != 0:
+                        result.reason += f"; and pcbnew could not remove the edge band: {autoroute._msg(unbanded)}"
+                return result
+            count = ((placed.stdout or "").strip().splitlines() or ["0"])[-1]
+            count = int(count) if count.isdigit() else 0
+            result.extra.setdefault("fanout", []).append({
+                "ref": ref, "escape": "inpad", "escaped": count, "requested": len(names),
+                **({"pads": names} if names else {}),
+                **({"left": step["left"]} if step.get("left") else {}),
+                **({} if names else {"reason": "no enclosed pad of this part takes a via"})})
+            log.append(f"$ vias in {ref}'s pads {', '.join(names) or '(none)'}: {count} placed")
+            continue
         script = str(home / "py_router" / step["script"])
         target = ([str(pcb), str(pcb)] if step["script"] == "route_planes.py"
                   else [str(pcb), "--output", str(pcb)] if step["script"] == FANOUT
@@ -1979,6 +2214,12 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
             result.extra.setdefault("fanout_skipped", []).append(
                 {"ref": ref, "reason": f"exited {proc.returncode}: {autoroute._msg(proc)[-300:]}"})
             continue
+        if proc.returncode == 0 and step["script"] == FANOUT:
+            args = step["args"]
+            result.extra.setdefault("fanout", []).append({
+                "ref": args[args.index("--component") + 1],
+                "escape": args[args.index("--escape-method") + 1],
+                **fanout_summary(proc.stdout)})
         if proc.returncode != 0:
             left = unband()
             result.reason = f"{step['script']} exited {proc.returncode}: {autoroute._msg(proc)[-800:]}" + (f"; and {left}" if left else "")
