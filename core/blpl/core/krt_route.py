@@ -1204,6 +1204,8 @@ def _via_band_areas(python: str, pcb: Path, rects: list | None) -> subprocess.Co
 
 #: Beside the board while a part's pads are drawn small: what they were.
 FINE_PADS_SUFFIX = ".fine-pads.json"
+# The pads given the fab's clearance for the route (_holed_pad_clearance).
+FAB_PADS_SUFFIX = ".fab-pads.json"
 
 
 def narrow_width(fanout, class_width: float | None) -> float | None:
@@ -1600,6 +1602,8 @@ def write_part_rules(pcb: Path, fanout, fab: dict | None = None) -> dict | None:
             lines.insert(2 + 4 + len(asked["lines"]), "# The parts routing.fanout gives their own clearance.")
         said["fab"] = {"fab": asked["fab"], "variant": asked["variant"],
                        "rules": [name for name, *_ in asked["rules"]]}
+        if asked["left_out"]:
+            said["fab"]["left_out"] = asked["left_out"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return said
 
@@ -1615,33 +1619,49 @@ def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subp
     widening. Routed without it, verdacor-ear-tag-arad had one track
     0.153 mm from a battery contact's pad.
 
-    Only on a pad with none of its own, and off again by value: the board is
-    left as its library has it, and the rule in the .kicad_dru is what says
-    it from then on. A pad whose library gives it exactly this figure loses
-    it to that same rule.
+    Only on a pad with none of its own, and off again from those pads
+    alone: which they were is kept beside the board until then, so a pad
+    whose library gives it this same figure keeps it, against zones and vias
+    as well as tracks (Codex, PR #160). A route that died with the figure on
+    leaves the file, and the next one takes it off the same pads.
     """
     from . import autoroute
 
-    change = ("        if has is None:\n            pad.SetLocalClearance(want); n += 1\n" if on else
-              "        if has == want:\n            pad.SetLocalClearance(None); n += 1\n")
-    # Off, the zones are filled again in the same save. KiCad takes a pad's
-    # own clearance in place of the zone's, so a pour that asks 0.3 mm was
-    # filled to 0.2 mm of these pads while the figure was on them, and
-    # without it that is five clearance errors on the Arad board.
-    refill = "" if on else ("zones = b.Zones()\n"
-                            "if n and len(zones):\n"
-                            "    pcbnew.ZONE_FILLER(b).Fill(zones)\n")
+    side = str(Path(pcb).with_suffix(FAB_PADS_SUFFIX))
+    if on:
+        change = ("        if has is None:\n"
+                  "            pad.SetLocalClearance(want); n += 1; mine.add(key)\n")
+        after = ("with open(side, 'w', encoding='utf-8') as f:\n"
+                 "    json.dump(sorted(mine), f)\n")
+    else:
+        change = ("        if key in mine and has == want:\n"
+                  "            pad.SetLocalClearance(None); n += 1\n")
+        # The zones are filled again in the same save. KiCad takes a pad's
+        # own clearance in place of the zone's, so a pour that asks 0.3 mm
+        # was filled to 0.2 mm of these pads while the figure was on them,
+        # and without it that is five clearance errors on the Arad board.
+        after = ("zones = b.Zones()\n"
+                 "if n and len(zones):\n"
+                 "    pcbnew.ZONE_FILLER(b).Fill(zones)\n")
     return autoroute._pcbnew(python, (
-        "import pcbnew\n"
+        "import json, os, pcbnew\n"
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        f"side = {side!r}\n"
         f"want = pcbnew.FromMM({mm!r}); n = 0\n"
+        "mine = set()\n"
+        "if os.path.isfile(side):\n"
+        "    with open(side, encoding='utf-8') as f:\n"
+        "        mine = set(json.load(f))\n"
         "for fp in b.GetFootprints():\n"
         "    for pad in fp.Pads():\n"
         "        if not pad.HasHole():\n"
         "            continue\n"
+        "        at = pad.GetPosition()\n"
+        "        key = f'{fp.GetReference()}|{pad.GetNumber()}|{at.x}|{at.y}'\n"
         "        has = pad.GetLocalClearance()\n"
-        + change + refill +
+        + change + after +
         f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+        + ("" if on else "if os.path.isfile(side):\n    os.remove(side)\n") +
         "print(n)\n"
     ))
 

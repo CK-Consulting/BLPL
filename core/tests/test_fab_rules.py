@@ -84,6 +84,35 @@ def test_a_fabs_rule_is_kept_only_where_it_asks_for_more_than_the_board():
     assert text.count("(") == text.count(")") and "(opt " not in text
 
 
+def test_a_class_a_condition_cannot_name_takes_the_rule_out_and_is_said():
+    """A class with more clearance than the fab asks is stepped round by
+    name. One with a quote in its name cannot be named without ending the
+    string, and the rule without the exception would lower its clearance:
+    so the rule goes, and the report says which."""
+    classes = {"Default": {"clearance": 0.15}, 'RF "feed"': {"clearance": 0.25}, "it's": {"clearance": 0.3}}
+    asked = fab_rules.for_board("jlcpcb", layers=4, copper_outer_oz=1, classes=classes, board_rules=BOARD)
+    assert "JLCPCB: Pad to Trace" not in _by_name(asked["rules"])
+    assert asked["left_out"] == [{"rule": "JLCPCB: Pad to Trace", "classes": ['RF "feed"', "it's"]}]
+    # Such a class with less than the fab asks is not named at all.
+    low = fab_rules.for_board("jlcpcb", layers=4, copper_outer_oz=1, board_rules=BOARD,
+                              classes={"Default": {"clearance": 0.15}, 'odd "one"': {"clearance": 0.1}})
+    assert "JLCPCB: Pad to Trace" in _by_name(low["rules"]) and low["left_out"] == []
+    assert not any('odd' in line for line in low["lines"])
+
+
+def test_strings_are_written_by_the_s_expression_writer():
+    from blpl.emitter import sexpr
+
+    lines = fab_rules.text([('a "quoted" rule', ('"', "?.SilkS"), 'A.Type == \'Pad\' && A.Name == "x"',
+                             [("assertion", {"assert": 'A.Layer == "F.Cu"'}), ("clearance", {"min": 0.2})])])
+    parsed = sexpr.parse("\n".join(lines))
+    assert parsed[1] == sexpr.quote('a "quoted" rule') or sexpr.unquote(parsed[1]) == 'a "quoted" rule'
+    flat = "\n".join(lines)
+    assert '(rule "a \\"quoted\\" rule"' in flat and '(layer "?.SilkS")' in flat
+    assert '(condition "A.Type == \'Pad\' && A.Name == \\"x\\"")' in flat
+    assert '(constraint assertion "A.Layer == \\"F.Cu\\"")' in flat and "(constraint clearance (min 0.2mm)))" in flat
+
+
 def test_a_size_that_only_costs_more_is_a_warning():
     asked = fab_rules.for_board("jlcpcb", layers=4, copper_outer_oz=1, classes=CLASSES, board_rules=BOARD)
     lines = asked["lines"]
@@ -280,6 +309,7 @@ def test_a_track_is_not_widened_into_a_holed_pads_own_clearance_in_real_pcbnew(t
     board.Add(zone)
     pad("2", pcbnew.PAD_ATTRIB_SMD, 30, 40)
     pad("3", pcbnew.PAD_ATTRIB_PTH, 30, 50, own=0.3)   # the library's own figure
+    pad("4", pcbnew.PAD_ATTRIB_PTH, 30, 60, own=0.2)   # the library's own, and the fab's figure exactly
     pcb = tmp_path / "b.kicad_pcb"
     pcbnew.SaveBoard(str(pcb), board)
 
@@ -290,7 +320,9 @@ def test_a_track_is_not_widened_into_a_holed_pads_own_clearance_in_real_pcbnew(t
 
     on = krt_route._holed_pad_clearance(sys.executable, pcb, 0.2, on=True)
     assert on.returncode == 0, on.stderr
-    assert own()[0] == {"1": 0.2, "2": None, "3": 0.3} and on.stdout.strip() == "1"
+    assert own()[0] == {"1": 0.2, "2": None, "3": 0.3, "4": 0.2} and on.stdout.strip() == "1"
+    # Which pads were given it is kept beside the board until it comes off.
+    assert json.loads(pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).read_text()) == ["J1|1|5000000|25770000"]
 
     proc = krt_route._widen(sys.executable, pcb, ["A"], width_mm=0.2, clearances={},
                             clearance_mm=0.15, hole_mm=0.25, edge_mm=0.5)
@@ -316,6 +348,8 @@ def test_a_track_is_not_widened_into_a_holed_pads_own_clearance_in_real_pcbnew(t
 
     off = krt_route._holed_pad_clearance(sys.executable, pcb, 0.2, on=False)
     assert off.returncode == 0, off.stderr
-    assert own()[0] == {"1": None, "2": None, "3": 0.3}
+    # Off pad 1 alone: pad 4 had 0.2 before the route and still has.
+    assert own()[0] == {"1": None, "2": None, "3": 0.3, "4": 0.2} and off.stdout.strip() == "1"
+    assert not pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).exists()
     # And the pour is filled again to what the zone asks.
     assert pour_gap() == 0.3

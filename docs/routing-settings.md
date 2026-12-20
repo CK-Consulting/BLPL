@@ -402,6 +402,9 @@ asked for. Each rule is kept only where it asks for more than the board does:
 
 The report's `rules_file.fab.rules` lists the rules that were written, which
 is the list of places where the fab is stricter than the project.
+`rules_file.fab.left_out` lists any clearance rule that could not be written
+because a net class with more clearance has a quote or a backslash in its
+name: a rule's condition cannot name such a class to step round it.
 
 Two figures come from JLCPCB's own design guides, where they ask for more
 than its capabilities table: castellated holes of at least 0.6 mm, and

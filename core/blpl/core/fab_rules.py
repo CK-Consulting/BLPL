@@ -167,10 +167,22 @@ def parse(text: str) -> list[tuple]:
     return rules
 
 
-def floors(rules: list[tuple], classes: dict[str, dict], board_rules: dict) -> list[tuple]:
+def _nameable(net_class: str) -> bool:
+    """Whether a rule's condition can name this class. One with a quote or
+    a backslash in it would end the string it is written in (Codex, PR #160)."""
+    return not any(c in net_class for c in "'\"\\")
+
+
+def floors(rules: list[tuple], classes: dict[str, dict], board_rules: dict,
+           left: list[dict] | None = None) -> list[tuple]:
     """``rules`` (parse) with every constraint that would lower something
     the board asks for taken out, and each clearance narrowed to the nets
-    whose class has less. Same shape; a rule left with no constraint goes."""
+    whose class has less. Same shape; a rule left with no constraint goes.
+
+    A clearance that would have to step round a class a condition cannot
+    name is left out whole, and listed in ``left`` as {rule, classes}: the
+    rule written without the exception would lower that class's clearance.
+    """
     gaps = {name: c.get("clearance") for name, c in classes.items()
             if isinstance(c.get("clearance"), (int, float))}
     out = []
@@ -187,8 +199,13 @@ def floors(rules: list[tuple], classes: dict[str, dict], board_rules: dict) -> l
             low = values.get("min")
             if low is not None and kind == "clearance":
                 under = [n for n, g in gaps.items() if g < low - 1e-9]
+                odd = sorted(n for n in set(gaps) - set(under) if not _nameable(n))
                 if gaps and not under:
                     del values["min"]
+                elif odd:
+                    del values["min"]
+                    if left is not None:
+                        left.append({"rule": name, "classes": odd})
                 else:
                     # Either net in a class with as much or more: the class
                     # decides, as KiCad takes the larger of the two anyway.
@@ -207,19 +224,22 @@ def floors(rules: list[tuple], classes: dict[str, dict], board_rules: dict) -> l
 
 
 def text(rules: list[tuple]) -> list[str]:
-    """``rules`` as .kicad_dru lines, with no version line."""
+    """``rules`` as .kicad_dru lines, with no version line. Every string is
+    written by the s-expression writer the KiCad files are."""
+    from ..emitter.sexpr import quote
+
     lines: list[str] = []
     for name, layer, condition, constraints in rules:
-        lines += ["", f'(rule "{name}"']
+        lines += ["", f"(rule {quote(name)}"]
         if any(mark in name for mark in _COST):
             lines.append("  (severity warning)")
         if layer:
-            lines.append(f"  (layer {layer if isinstance(layer, str) else chr(34) + layer[1] + chr(34)})")
+            lines.append(f"  (layer {layer if isinstance(layer, str) else quote(layer[1])})")
         if condition:
-            lines.append(f'  (condition "{condition}")')
+            lines.append(f"  (condition {quote(condition)})")
         for kind, values in constraints:
             if kind == "assertion":
-                lines.append(f'  (constraint assertion "{values["assert"]}")')
+                lines.append(f"  (constraint assertion {quote(values['assert'])})")
             else:
                 lines.append(f"  (constraint {kind} "
                              + " ".join(f"({k} {values[k]:g}mm)" for k in ("min", "max") if k in values) + ")")
@@ -230,16 +250,17 @@ def text(rules: list[tuple]) -> list[str]:
 def for_board(fab: str, *, layers: int, copper_outer_oz: float | None,
               classes: dict[str, dict], board_rules: dict) -> dict:
     """What ``fab`` asks of this board beyond what the board asks of itself:
-    {fab, variant, rules: [...], lines: [...]}. ValueError for a fab there
-    are no rules for."""
+    {fab, variant, rules: [...], lines: [...], left_out: [...]} (left_out as
+    floors' ``left``). ValueError for a fab there are no rules for."""
     if fab not in FABS:
         raise ValueError(f"fabrication.design_rules: no rules for {fab!r}; one of {', '.join(sorted(FABS))}")
     which = variant(layers, copper_outer_oz)
     rules = parse(source_text(fab, which))
     if fab == "jlcpcb":
         rules += _JLCPCB_MORE["*"] + _JLCPCB_MORE.get(which, [])
-    rules = floors(rules, classes, board_rules)
-    return {"fab": fab, "variant": which, "rules": rules, "lines": text(rules)}
+    left: list[dict] = []
+    rules = floors(rules, classes, board_rules, left)
+    return {"fab": fab, "variant": which, "rules": rules, "lines": text(rules), "left_out": left}
 
 
 def limit(rules: list[tuple], name_ends: str, kind: str) -> float | None:
