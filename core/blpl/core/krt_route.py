@@ -331,13 +331,15 @@ def check_fanout(fanout) -> list[dict] | None:
     return fanout
 
 
-def fine_parts(fanout, class_clearance: float | None) -> list[dict]:
+def fine_parts(fanout, default_class: dict | None) -> list[dict]:
     """The routing.fanout entries that let copper closer to a part than the
-    Default class does, each as {ref, clearance, delta, via?, drill?}.
+    Default class does, each as {ref, clearance, delta, via?, drill?, sized?}.
 
     ``delta`` is how much closer: the class clearance less the part's own.
     An entry whose clearance is not below the class's asks for nothing the
-    class does not already give, and is not one of these.
+    class does not already give, and is not one of these. ``via`` and
+    ``drill`` are the size of the vias an ``inpad`` entry puts in the part's
+    pads, the entry's own (``sized``) or the class's.
 
     On the MN54LM-C20A (verdacor-ear-tag-arad) the pads are 0.3 mm apart, so
     a 0.1 mm track passes between two only with 0.1 mm either side. Lowering
@@ -348,13 +350,43 @@ def fine_parts(fanout, class_clearance: float | None) -> list[dict]:
     module, were under 0.15.
     """
     out = []
+    default = default_class or {}
+    class_clearance = default.get("clearance")
     for entry in check_fanout(fanout) or []:
         local = entry.get("clearance")
         if local is None or not isinstance(class_clearance, (int, float)) or local >= class_clearance - 1e-9:
             continue
-        out.append({"ref": entry["ref"], "clearance": local, "delta": round(class_clearance - local, 6),
-                    **({"via": entry["via_dia"], "drill": entry["via_drill"]} if "via_dia" in entry else {})})
+        part = {"ref": entry["ref"], "clearance": local, "delta": round(class_clearance - local, 6)}
+        if entry.get("escape") == "inpad":
+            part["via"] = entry.get("via_dia", default.get("via_diameter", 0.6))
+            part["drill"] = entry.get("via_drill", default.get("via_drill", 0.3))
+            if "via_dia" in entry:
+                part["sized"] = True
+        out.append(part)
     return out
+
+
+def widened_nets(groups: dict[str, list[str]], classes: dict[str, dict],
+                 class_layers: dict[str, list[str]] | None, width: float) -> list[str]:
+    """The nets whose narrow track is brought back to ``width`` (the Default
+    class's) after a narrow route: the Default class, and every class that is
+    wider throughout, whose only narrow track is a tap necked down to the
+    routing width.
+
+    Never an impedance-controlled class, and never a class with a width of
+    its own below the Default's: an RF class at 0.15 mm beside a 0.2 mm
+    Default is 0.15 mm for its impedance, and widening it changes that
+    (Codex, PR #158).
+    """
+    out: set[str] = set()
+    for name, nets in groups.items():
+        if name != "Default":
+            if name in (class_layers or {}) or name not in classes:
+                continue
+            if min(_class_widths(classes[name])) < width - 1e-9:
+                continue
+        out.update(nets)
+    return sorted(out)
 
 _REF = re.compile(r'\(property "Reference" "([^"]+)"')
 
@@ -1335,7 +1367,7 @@ def _widen(python: str, pcb: Path, nets: list[str], *, width_mm: float, clearanc
     ))
 
 
-def _part_pads(python: str, pcb: Path, parts: list[dict], *, shrink: bool) -> subprocess.CompletedProcess:
+def _part_pads(python: str, pcb: Path, parts: list[dict] | None, *, shrink: bool) -> subprocess.CompletedProcess:
     """Draw the surface pads of each of ``parts`` (fine_parts) smaller by its
     ``delta`` on every side, or put them back and give the vias in them
     their real size.
@@ -1355,8 +1387,10 @@ def _part_pads(python: str, pcb: Path, parts: list[dict], *, shrink: bool) -> su
     diagonal track past pad K4 came to (0.091). Shrinking prints, per part,
     the pads it shrank and how many of them have such a corner.
 
-    What the pads were is kept beside the board until they are put back, so
-    a route that died half way leaves a board the next one can mend.
+    What the pads were, and the size the vias in them are to get, is kept
+    beside the board until they are put back, so a route that died half way
+    leaves a board the next one can mend from that file alone, whatever the
+    project says by then (``parts`` is not read to put them back).
     """
     from . import autoroute
 
@@ -1364,7 +1398,7 @@ def _part_pads(python: str, pcb: Path, parts: list[dict], *, shrink: bool) -> su
     head = (
         "import json, os, pcbnew\n"
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
-        f"parts = {[(p['ref'], p['delta'], p.get('via'), p.get('drill')) for p in parts]!r}\n"
+        f"parts = {[(p['ref'], p['delta'], p.get('via'), p.get('drill')) for p in parts or []]!r}\n"
         f"side = {side!r}\n"
         "L = pcbnew.F_Cu\n"
         "def smd(ref):\n"
@@ -1399,16 +1433,17 @@ def _part_pads(python: str, pcb: Path, parts: list[dict], *, shrink: bool) -> su
             "        n += 1\n"
             "    said[ref] = [n, sharp]\n"
             "with open(side, 'w', encoding='utf-8') as f:\n"
-            "    json.dump(saved, f)\n"
+            "    json.dump({'pads': saved, 'vias': {ref: [via, drill] for ref, _d, via, drill in parts}}, f)\n"
             f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
             "print(json.dumps(said))\n"
         )
     else:
         body = (
             "with open(side, encoding='utf-8') as f:\n"
-            "    saved = json.load(f)\n"
+            "    kept = json.load(f)\n"
+            "saved = kept.get('pads') or {}\n"
             "n = vias = 0\n"
-            "for ref, _delta, via, drill in parts:\n"
+            "for ref, (via, drill) in (kept.get('vias') or {}).items():\n"
             "    on = {}\n"
             "    for pad in smd(ref):\n"
             "        was = saved.get(key(ref, pad))\n"
@@ -1454,6 +1489,7 @@ def part_rules_text(parts: list[dict], default_class: dict) -> str:
     for p in parts:
         ref, gap = p["ref"], p["clearance"]
         ring = min([class_ring] + ([(p["via"] - p["drill"]) / 2] if "via" in p else []))
+        sized = p.get("sized")
         # A hair under the sum: copper exactly at the clearance must pass.
         hole = max(gap + ring - 0.005, 0.0)
         lines += [
@@ -1470,7 +1506,7 @@ def part_rules_text(parts: list[dict], default_class: dict) -> str:
             f"  (constraint clearance (min {gap:g}mm))",
             f"  (constraint hole_clearance (min {hole:g}mm)))",
         ]
-        if "via" in p:
+        if sized:
             lines += [
                 "",
                 f'(rule "{ref} vias under the part: size"',
@@ -1495,7 +1531,7 @@ def write_part_rules(pcb: Path, fanout) -> dict | None:
     ours = not path.is_file() or RULES_MARK in path.read_text(encoding="utf-8", errors="replace")
     classes, _ = _classes(pcb.with_suffix(".kicad_pro"))
     default = classes.get("Default", {})
-    parts = fine_parts(fanout, default.get("clearance"))
+    parts = fine_parts(fanout, default)
     if not parts:
         if path.is_file() and ours:
             path.unlink()
@@ -2339,6 +2375,15 @@ def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return autoroute.RouteResult(False, str(exc), pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     pcb = Path(pcb)
     work = Path(work_dir)
+    # A route that died with a fine part's pads drawn small: put back here,
+    # on the board itself, before it is copied for the attempts. The copies
+    # do not carry the file that says what the pads were, so each attempt
+    # would shrink them again and restore them to the wrong size (Codex,
+    # PR #158).
+    ok, _why = available()
+    mended = _restore_parts(pcb) if ok else ""
+    if mended:
+        return autoroute.RouteResult(False, mended, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     protects = (True, False) if _restricted_nets(pcb, class_layers) else (True,)
     runs = [(extra, protect) for extra in [{}, *(retry or [])] for protect in protects]
     if len(runs) == 1:
@@ -2561,40 +2606,39 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     if not ok:
         return autoroute.RouteResult(False, why, attempted=False, pcb=str(pcb))
     pcb = Path(pcb)
-    fine: list[dict] = []
     try:
-        result = _route_steps_fine(pcb, fine, work_dir=work_dir, timeout=timeout,
+        result = _route_steps_fine(pcb, work_dir=work_dir, timeout=timeout,
                                    class_layers=class_layers, search=search, fanout=fanout)
     finally:
-        left = _restore_parts(pcb, fine)
+        left = _restore_parts(pcb)
     if left:
         result.ok = False
         result.reason = f"{result.reason}; and {left}" if result.reason else left
     return result
 
 
-def _restore_parts(pcb: Path, fine: list[dict]) -> str:
+def _restore_parts(pcb: Path) -> str:
     """Put the fine parts' pads back if they are still drawn small; what
     went wrong, or nothing. The project file with it, as after every pcbnew
     save here."""
     from . import autoroute
 
     pcb = Path(pcb)
-    if not fine or not pcb.with_suffix(FINE_PADS_SUFFIX).is_file():
+    if not pcb.with_suffix(FINE_PADS_SUFFIX).is_file():
         return ""
     pro = pcb.with_suffix(".kicad_pro")
     kept = pro.read_bytes() if pro.is_file() else None
-    back = _part_pads(autoroute.find_pcbnew_python(), pcb, fine, shrink=False)
+    back = _part_pads(autoroute.find_pcbnew_python(), pcb, None, shrink=False)
     if kept is not None:
         pro.write_bytes(kept)
     return "" if back.returncode == 0 else f"pcbnew could not put the fine parts' pads back: {autoroute._msg(back)}"
 
 
-def _route_steps_fine(pcb: Path, fine: list[dict], *, work_dir: Path, timeout: int = 3600,
+def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                       class_layers: dict[str, list[str]] | None = None,
                       search: dict | None = None, fanout: list[dict] | None = None):
-    """``fine`` is filled here with the parts whose pads are drawn small for
-    the route, for the caller to put back whatever happens."""
+    """The route. It may return with a fine part's pads still drawn small;
+    the caller puts them back whatever happened here."""
     from . import autoroute
 
     pcb = Path(pcb)
@@ -2623,13 +2667,9 @@ def _route_steps_fine(pcb: Path, fine: list[dict], *, work_dir: Path, timeout: i
     # Parts that may be approached closer than the class allows: their pads
     # drawn that much smaller until the tracks are down (_part_pads). First
     # of all, so the fan-outs and the band see the board the router will.
-    fine += fine_parts(fanout, classes.get("Default", {}).get("clearance"))
+    fine = fine_parts(fanout, classes.get("Default", {}))
     deltas = {p["ref"]: p["delta"] for p in fine}
     if fine:
-        mended = _restore_parts(pcb, fine)  # a route that died with them small
-        if mended:
-            result.reason = mended
-            return result
         shrunk = _part_pads(python, pcb, fine, shrink=True)
         restore_pro()
         if shrunk.returncode != 0:
@@ -2701,10 +2741,6 @@ def _route_steps_fine(pcb: Path, fine: list[dict], *, work_dir: Path, timeout: i
             d = deltas.get(ref, 0.0)
             if d and via_mm - 2 * d > drill_mm - d + 0.02:
                 via_mm, drill_mm = round(via_mm - 2 * d, 6), round(drill_mm - d, 6)
-                for p in fine:
-                    if p["ref"] == ref:
-                        p.setdefault("via", step["via_mm"])
-                        p.setdefault("drill", step["drill_mm"])
             placed = _in_pad_vias(python, pcb, ref, names, via_mm=via_mm, drill_mm=drill_mm)
             restore_pro()
             if placed.returncode != 0:
@@ -2778,7 +2814,7 @@ def _route_steps_fine(pcb: Path, fine: list[dict], *, work_dir: Path, timeout: i
     # The tracks are down: the fine parts' pads and vias at their real size
     # again, before a track end is joined to one, a zone filled round one or
     # the board measured.
-    restored = _restore_parts(pcb, fine)
+    restored = _restore_parts(pcb)
     if restored:
         result.reason = restored
         return result
@@ -2791,11 +2827,11 @@ def _route_steps_fine(pcb: Path, fine: list[dict], *, work_dir: Path, timeout: i
         gaps = {n: classes[c]["clearance"] for c, ns in groups.items() for n in ns
                 if isinstance(classes.get(c, {}).get("clearance"), (int, float))}
         edge_mm = edge if isinstance(edge, (int, float)) else 0.5
-        # Every net, not the Default class alone: a power net's tap to a
-        # small pad is necked down to the width this route ran at, and on the
-        # Arad board that left 110 mm of 0.1 mm track on GND and the supply
-        # rails, away from the part the width was for.
-        widened = _widen(python, pcb, sorted({n for ns in groups.values() for n in ns}),
+        # Not the Default class alone: a power net's tap to a small pad is
+        # necked down to the width this route ran at, and on the Arad board
+        # that left 110 mm of 0.1 mm track on GND and the supply rails, away
+        # from the part the width was for (widened_nets).
+        widened = _widen(python, pcb, widened_nets(groups, classes, class_layers, default_width),
                          width_mm=default_width, clearances=gaps,
                          clearance_mm=max([classes.get("Default", {}).get("clearance") or 0.0,
                                            rules.get("min_clearance") or 0.0]),

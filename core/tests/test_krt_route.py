@@ -2551,11 +2551,16 @@ def test_a_drill_as_wide_as_its_via_and_a_clearance_of_true_are_refused():
 
 
 def test_a_part_is_fine_only_below_the_class_clearance_and_narrow_only_below_its_width():
-    assert krt_route.fine_parts([FINE], 0.15) == [
-        {"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2}]
+    default = {"clearance": 0.15, "via_diameter": 0.5, "via_drill": 0.3}
+    assert krt_route.fine_parts([FINE], default) == [
+        {"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2, "sized": True}]
+    # An inpad entry with no via of its own: the class's, to give the vias back; any other escape, none.
+    assert krt_route.fine_parts([{"ref": "U1", "escape": "inpad", "clearance": 0.1}, {"ref": "U2", "clearance": 0.1}],
+                                default) == [{"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.5, "drill": 0.3},
+                                             {"ref": "U2", "clearance": 0.1, "delta": 0.05}]
     # At or above the class's the class already gives it; unknown class, nothing to compare.
-    assert krt_route.fine_parts([{"ref": "U1", "clearance": 0.15}, {"ref": "U2", "clearance": 0.2}], 0.15) == []
-    assert krt_route.fine_parts([FINE], None) == [] and krt_route.fine_parts(None, 0.15) == []
+    assert krt_route.fine_parts([{"ref": "U1", "clearance": 0.15}, {"ref": "U2", "clearance": 0.2}], default) == []
+    assert krt_route.fine_parts([FINE], None) == [] and krt_route.fine_parts(None, default) == []
     assert krt_route.narrow_width([FINE, {"ref": "U2", "track_width": 0.12}], 0.2) == 0.1
     assert krt_route.narrow_width([FINE], 0.1) is None and krt_route.narrow_width([{"ref": "U1"}], 0.2) is None
 
@@ -2671,6 +2676,43 @@ def test_pads_left_small_by_a_route_that_died_are_mended_before_the_next(layered
     assert calls[:2] == ["restore", "shrink"]
 
 
+def test_pads_left_small_are_mended_on_the_board_before_it_is_copied_for_the_attempts(layered, tmp_path, monkeypatch):
+    """The attempts route copies, and a copy does not carry what the pads
+    were: mended there, each would shrink them twice (Codex, PR #158)."""
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    board.with_suffix(krt_route.FINE_PADS_SUFFIX).write_text("{}")
+    calls, seen = [], []
+    _fine_routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""), calls)
+    inner = krt_route._part_pads
+
+    def part_pads(python, pcb, parts, *, shrink):
+        # What the first restore finds: the board, with no snapshot of it taken yet.
+        seen.append((shrink, Path(pcb), (tmp_path / "w" / "b.unrouted.kicad_pcb").exists()))
+        return inner(python, pcb, parts, shrink=shrink)
+
+    monkeypatch.setattr(krt_route, "_part_pads", part_pads)
+    monkeypatch.setattr(autoroute, "_measure_board", lambda py, pcb: {"unconnected": 1, "segments": 1})
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[FINE], retry=[{"ordering": "inside_out"}])
+    assert result.ok and len(result.extra["attempts"]) == 2
+    assert seen[0] == (False, board, False) and [s[0] for s in seen[1:]] == [True, False, True, False]
+
+
+def test_only_the_classes_routed_narrow_are_widened(board):
+    """A controlled class, or one narrower than the Default by its own
+    rules, keeps the width it was routed at (Codex, PR #158)."""
+    pro = json.loads(board.with_suffix(".kicad_pro").read_text())
+    groups, classes = krt_route.nets_by_class(board, board.with_suffix(".kicad_pro"))
+    assert krt_route.widened_nets(groups, classes, None, 0.2) == ["GND", "RF_ANT", "SPI_SCK", "VBAT"]
+    # Impedance-controlled: never, whatever its width.
+    assert krt_route.widened_nets(groups, classes, {"RF_50R": ["F.Cu"]}, 0.2) == ["GND", "SPI_SCK", "VBAT"]
+    # Narrower than the Default on purpose, as a pair's own width can be.
+    pro["net_settings"]["classes"][2]["track_width"] = 0.15
+    pro["net_settings"]["classes"][1]["diff_pair_width"] = 0.12
+    board.with_suffix(".kicad_pro").write_text(json.dumps(pro))
+    groups, classes = krt_route.nets_by_class(board, board.with_suffix(".kicad_pro"))
+    assert krt_route.widened_nets(groups, classes, None, 0.2) == ["SPI_SCK"]
+
+
 def test_a_clearance_no_closer_than_the_class_changes_nothing(layered, tmp_path, monkeypatch):
     board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
     board.with_suffix(".kicad_dru").write_text(f"(version 1)\n{krt_route.RULES_MARK}\n")  # last run's
@@ -2701,7 +2743,7 @@ def test_rules_someone_else_wrote_are_left_and_the_review_says_so(layered, tmp_p
 
 def test_the_rules_follow_from_the_clearance_and_the_smaller_ring():
     text = krt_route.part_rules_text(
-        [{"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2},
+        [{"ref": "U1", "clearance": 0.1, "delta": 0.05, "via": 0.35, "drill": 0.2, "sized": True},
          {"ref": "U7", "clearance": 0.12, "delta": 0.03}],
         {"via_diameter": 0.5, "via_drill": 0.3})
     assert text.startswith("(version 1)\n" + krt_route.RULES_MARK)
@@ -2761,7 +2803,8 @@ def test_fine_pads_shrink_and_come_back_with_their_vias_in_real_pcbnew(tmp_path)
     assert pcb.with_suffix(krt_route.FINE_PADS_SUFFIX).is_file()
     # A via in pad 2, as the route places it: small while the pads are.
     assert krt_route._in_pad_vias(sys.executable, pcb, "U1", ["2"], via_mm=0.25, drill_mm=0.15).returncode == 0
-    back = krt_route._part_pads(sys.executable, pcb, parts, shrink=False)
+    # Put back from the file beside the board alone, whatever the project says by then.
+    back = krt_route._part_pads(sys.executable, pcb, None, shrink=False)
     assert back.returncode == 0, back.stderr
     after_board, after = pads()
     assert after == before and not pcb.with_suffix(krt_route.FINE_PADS_SUFFIX).exists()
