@@ -1287,7 +1287,9 @@ def _widen(python: str, pcb: Path, nets: list[str], *, width_mm: float, clearanc
         "        for l in copper:\n"
         "            if pad.IsOnLayer(l):\n"
         "                s = pad.GetEffectiveShape(l)\n"
-        "                others[l].append([s, box(s), pad.GetNetname()])\n"
+        # With the pad's own clearance when it has one: the fab's figure
+        # for a through-hole pad is there while the board is routed.
+        "                others[l].append([s, box(s), pad.GetNetname(), pad.GetLocalClearance() or 0])\n"
         "        if pad.GetDrillSize().x > 0:\n"
         "            s = pad.GetEffectiveHoleShape()\n"
         "            holes.append([s, box(s), pad.GetNetname()])\n"
@@ -1298,16 +1300,17 @@ def _widen(python: str, pcb: Path, nets: list[str], *, width_mm: float, clearanc
         "for z in b.Zones():\n"
         "    if z.GetIsRuleArea() and z.GetDoNotAllowTracks():\n"
         "        areas.append((z, box(z)))\n"
+        "PADGAP = max([o[3] for l in copper for o in others[l] if len(o) > 3] or [0])\n"
         "STEP = pcbnew.FromMM(0.05)\n"
         "def fits(t, l, entry, net, width):\n"
         "    t.SetWidth(width)\n"
         "    s = t.GetEffectiveShape(l)\n"
         "    own = pcbnew.FromMM(gaps.get(net, GAP))\n"
-        "    reach = box(s, max(pcbnew.FromMM(max([GAP] + list(gaps.values()))), HOLE, EDGE))\n"
+        "    reach = box(s, max(pcbnew.FromMM(max([GAP] + list(gaps.values()))), HOLE, EDGE, PADGAP))\n"
         "    for o in others[l]:\n"
         "        if o is entry or o[2] == net or not near(reach, o[1]):\n"
         "            continue\n"
-        "        if s.Collide(o[0], max(own, pcbnew.FromMM(gaps.get(o[2], GAP)))):\n"
+        "        if s.Collide(o[0], max(own, pcbnew.FromMM(gaps.get(o[2], GAP)), o[3] if len(o) > 3 else 0)):\n"
         "            return None\n"
         "    if any(near(reach, h[1]) and h[2] != net and s.Collide(h[0], HOLE) for h in holes):\n"
         "        return None\n"
@@ -1524,29 +1527,123 @@ def part_rules_text(parts: list[dict], default_class: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_part_rules(pcb: Path, fanout) -> dict | None:
-    """Write (or remove) the board's .kicad_dru for its fine parts; what was
-    written, for the report, or None when the project has none.
+def copper_layers(pcb: Path) -> int:
+    """How many copper layers the board file declares."""
+    head = Path(pcb).read_text(encoding="utf-8", errors="replace")[:20000]
+    return len(set(re.findall(r'\(\d+ "?((?:F|B|In\d+)\.Cu)"? ', head))) or 2
+
+
+def fab_rules_for(pcb: Path, fab: dict | None) -> dict | None:
+    """The fab's rules for this board (fab_rules.for_board), or None when
+    the project names no fab. ``fab`` is {rules: 'jlcpcb', copper_outer_oz}."""
+    from . import fab_rules
+
+    if not fab or not fab.get("rules"):
+        return None
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    classes, _ = _classes(pro)
+    try:
+        own = ((json.loads(pro.read_text(encoding="utf-8")).get("board") or {})
+               .get("design_settings") or {}).get("rules") or {}
+    except (OSError, ValueError):
+        own = {}
+    # Only what the project file states, plus what BLPL's own boards are
+    # given: a KiCad default nobody chose is not something to defend from
+    # the fab's figure.
+    from ..emitter.pro import BOARD_RULE_DEFAULTS
+
+    return fab_rules.for_board(fab["rules"], layers=copper_layers(pcb),
+                               copper_outer_oz=fab.get("copper_outer_oz"),
+                               classes=classes, board_rules={**BOARD_RULE_DEFAULTS, **own})
+
+
+def write_part_rules(pcb: Path, fanout, fab: dict | None = None) -> dict | None:
+    """Write (or remove) the board's .kicad_dru: the fab's rules where they
+    ask for more than the board does (``fab``, see fab_rules_for), then the
+    fine parts' own. What was written, for the report, or None when the
+    project asks for neither.
+
+    The parts' rules come last because KiCad applies the last rule that
+    matches: a part the project lets copper closer to is let closer than
+    the fab's general figure too, and nothing else is.
 
     Removed when the project no longer asks: left behind, last run's
     allowance would go on passing this run's board. Only a file BLPL wrote
     is ever replaced or removed; someone's own rules are left and named.
     """
+    from . import fab_rules
+
     pcb = Path(pcb)
     path = pcb.with_suffix(".kicad_dru")
     ours = not path.is_file() or RULES_MARK in path.read_text(encoding="utf-8", errors="replace")
     classes, _ = _classes(pcb.with_suffix(".kicad_pro"))
     default = classes.get("Default", {})
     parts = fine_parts(fanout, default)
-    if not parts:
+    asked = fab_rules_for(pcb, fab)
+    if not parts and not asked:
         if path.is_file() and ours:
             path.unlink()
         return None
     if not ours:
         return {"file": path.name, "written": False,
-                "reason": "the board has custom rules BLPL did not write; add the part's clearance to them by hand"}
-    path.write_text(part_rules_text(parts, default), encoding="utf-8")
-    return {"file": path.name, "written": True}
+                "reason": "the board has custom rules BLPL did not write; add "
+                          + " and ".join((["the part's clearance"] if parts else [])
+                                         + (["the fab's rules"] if asked else [])) + " to them by hand"}
+    lines = part_rules_text(parts, default).rstrip("\n").split("\n")
+    said = {"file": path.name, "written": True}
+    if asked:
+        lines[2:2] = ["", f"# {fab_rules.FABS[asked['fab']]} {asked['variant']}, from {fab_rules.SOURCE}: only the",
+                      "# rules that ask for more than this board's own classes and settings do.",
+                      *asked["lines"]]
+        if parts:
+            lines.insert(2 + 3 + len(asked["lines"]), "")
+            lines.insert(2 + 4 + len(asked["lines"]), "# The parts routing.fanout gives their own clearance.")
+        said["fab"] = {"fab": asked["fab"], "variant": asked["variant"],
+                       "rules": [name for name, *_ in asked["rules"]]}
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return said
+
+
+def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subprocess.CompletedProcess:
+    """Give every pad with a hole ``mm`` as its own clearance, or take it
+    off again. Prints how many pads it changed.
+
+    A fab asks more between a track and a through-hole pad than between two
+    tracks (JLCPCB 0.2 mm), and the router has one clearance per class. A
+    pad's own clearance is the one thing it reads that raises the floor for
+    that pad alone, so the fab's figure goes there for the route and the
+    widening. Routed without it, verdacor-ear-tag-arad had one track
+    0.153 mm from a battery contact's pad.
+
+    Only on a pad with none of its own, and off again by value: the board is
+    left as its library has it, and the rule in the .kicad_dru is what says
+    it from then on. A pad whose library gives it exactly this figure loses
+    it to that same rule.
+    """
+    from . import autoroute
+
+    change = ("        if has is None:\n            pad.SetLocalClearance(want); n += 1\n" if on else
+              "        if has == want:\n            pad.SetLocalClearance(None); n += 1\n")
+    # Off, the zones are filled again in the same save. KiCad takes a pad's
+    # own clearance in place of the zone's, so a pour that asks 0.3 mm was
+    # filled to 0.2 mm of these pads while the figure was on them, and
+    # without it that is five clearance errors on the Arad board.
+    refill = "" if on else ("zones = b.Zones()\n"
+                            "if n and len(zones):\n"
+                            "    pcbnew.ZONE_FILLER(b).Fill(zones)\n")
+    return autoroute._pcbnew(python, (
+        "import pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        f"want = pcbnew.FromMM({mm!r}); n = 0\n"
+        "for fp in b.GetFootprints():\n"
+        "    for pad in fp.Pads():\n"
+        "        if not pad.HasHole():\n"
+        "            continue\n"
+        "        has = pad.GetLocalClearance()\n"
+        + change + refill +
+        f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+        "print(n)\n"
+    ))
 
 
 def _in_pad_vias(python: str, pcb: Path, ref: str, names: list[str], *,
@@ -1659,9 +1756,10 @@ def fanout_review(report: dict, fabrication: dict | None = None) -> list[dict]:
     if isinstance(rules, dict) and rules.get("written") is False:
         out.append({
             "source": "routing", "rule_id": "FO-004", "severity": "warning",
-            "summary": f"The board's custom rules ({rules.get('file')}) were not written for the parts with "
-                       f"their own clearance: {rules.get('reason')}. KiCad's check will fail what the project allowed.",
-            "recommendation": "Remove the hand-written rules file and route again, or add the part's rules to it.",
+            "summary": f"The board's custom rules ({rules.get('file')}) were not written: "
+                       f"{rules.get('reason')}. KiCad's check will fail what the project allowed for a part, "
+                       "and will not hold the board to the fab's rules.",
+            "recommendation": "Remove the hand-written rules file and route again, or add the rules to it.",
             "components": [], "nets": []})
     for entry in report.get("fanout") or []:
         if not isinstance(entry, dict) or entry.get("escaped"):
@@ -2317,19 +2415,56 @@ def _enforce_layers(pcb: Path, result, class_layers: dict[str, list[str]] | None
 def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
           class_layers: dict[str, list[str]] | None = None,
           search: dict | None = None, retry: list[dict] | None = None,
-          fanout: list[dict] | None = None):
+          fanout: list[dict] | None = None, fab: dict | None = None):
     """``_route``, and the board's custom rules written for what it was
     routed to: a part with its own clearance in routing.fanout gets a
     .kicad_dru beside the board saying so, whichever attempt was kept and
-    even when none routed, so the next check reads the project's rules."""
-    result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
-                    search=search, retry=retry, fanout=fanout)
+    even when none routed, so the next check reads the project's rules.
+
+    ``fab`` is the fab whose rules the project asks for
+    (fabrication.design_rules, with the outer copper weight). They go in the
+    same file, and what they ask between a track and a pad with a hole is on
+    those pads while the board is routed (_holed_pad_clearance).
+    """
+    from . import autoroute, fab_rules
+
+    pcb = Path(pcb)
+    try:
+        asked = fab_rules_for(pcb, fab)
+    except (OSError, ValueError) as exc:
+        return autoroute.RouteResult(False, str(exc), pcb=str(pcb), extra={"router": "kicad-routing-tools"})
+    pad_gap = fab_rules.limit(asked["rules"], "Pad to Trace", "clearance") if asked else None
+    ok, _why = available()
+    pro = pcb.with_suffix(".kicad_pro")
+
+    def pads(on: bool) -> str:
+        """The fab's pad clearance put on or taken off; what went wrong."""
+        kept = pro.read_bytes() if pro.is_file() else None
+        done = _holed_pad_clearance(autoroute.find_pcbnew_python(), pcb, pad_gap, on=on)
+        if kept is not None:
+            pro.write_bytes(kept)
+        return "" if done.returncode == 0 else (
+            f"pcbnew could not {'give' if on else 'take from'} the through-hole pads the fab's "
+            f"clearance: {autoroute._msg(done)}")
+
+    if ok and pad_gap:
+        wrong = pads(True)
+        if wrong:
+            return autoroute.RouteResult(False, wrong, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
+    try:
+        result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
+                        search=search, retry=retry, fanout=fanout)
+    finally:
+        left = pads(False) if ok and pad_gap else ""
+    if left:
+        result.ok = False
+        result.reason = f"{result.reason}; and {left}" if result.reason else left
     if not result.attempted:
         return result
     try:
-        written = write_part_rules(Path(pcb), fanout)
+        written = write_part_rules(pcb, fanout, fab)
     except (OSError, ValueError) as exc:
-        written = {"file": Path(pcb).with_suffix(".kicad_dru").name, "written": False, "reason": str(exc)}
+        written = {"file": pcb.with_suffix(".kicad_dru").name, "written": False, "reason": str(exc)}
     if written:
         result.extra["rules_file"] = written
     return result

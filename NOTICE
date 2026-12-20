@@ -38,6 +38,12 @@ and two sections of core/blpl/skills/controlled-impedance/SKILL.md
   MIT License — licenses/kicad-routing-tools.txt. Changes are described in
   ACKNOWLEDGMENTS.md.
 
+core/blpl/core/fab_rules_data/kicad-druid/
+  KiCad custom design rules for JLCPCB and PCBWay, unchanged, from kicad-druid,
+  https://github.com/Cimos/kicad-druid (forked from labtroll/KiCad-DesignRules)
+  Copyright (c) 2023 Cimos
+  MIT License — core/blpl/core/fab_rules_data/kicad-druid/LICENSE
+
 Installed in the container images, not part of this source distribution:
   KiCad Routing Tools v0.23.1  MIT  https://github.com/drandyhaas/KiCadRoutingTools
 

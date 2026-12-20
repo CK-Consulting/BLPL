@@ -333,6 +333,14 @@
           ],
           "description": "How vias are protected, as IPC-4761 types: tented (Type I), plugged (Type III), filled (Type V, non-conductive fill), filled_capped (Type VII, filled and plated over, for via-in-pad)."
         },
+        "design_rules": {
+          "enum": [
+            "jlcpcb",
+            "pcbway",
+            "generic"
+          ],
+          "description": "The fab whose published limits the board is held to. Routing writes them into the board's KiCad custom rules (.kicad_dru), only where they ask for more than the board's own net classes and settings, and keeps tracks the fab's distance from through-hole pads. generic is the stricter of JLCPCB and PCBWay for each figure. The table used follows the layer count and fabrication.copper_oz.outer. KiCad Routing Tools only."
+        },
         "castellated": {
           "type": "boolean",
           "description": "Plated half-holes along the board edge, for mounting it as a module."

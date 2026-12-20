@@ -366,3 +366,54 @@ in this document.
 5. If no setting closes it, change the design: a class of its own for the
    net, a zone for a supply, or a placement hint.
 6. Check the result with Stage 7's DRC, not the router's own count.
+
+## The fab's rules
+
+```yaml
+fabrication:
+  design_rules: jlcpcb        # or pcbway, or generic (the stricter of the two)
+  copper_oz: {outer: 1}
+```
+
+With this set, routing with KiCad Routing Tools writes the fab's published
+limits into the board's KiCad custom rules (`<board>.kicad_dru`), so KiCad's
+own check, Stage 7 and anyone who opens the board are all held to them. The
+rules are [kicad-druid](https://github.com/Cimos/kicad-druid)'s (MIT), which
+are generated from each fab's capabilities page and checked against a test
+board. The table used follows the board: 2 layers, 4, or 6 and more at 1 oz,
+and the 2 oz table whenever `copper_oz.outer` is 2 or more.
+
+They are not written as published. A KiCad custom rule replaces the net
+class's figure for whatever it matches, larger or smaller, so JLCPCB's
+0.09 mm between tracks would stop KiCad checking the 0.25 mm an RF class
+asked for. Each rule is kept only where it asks for more than the board does:
+
+- a clearance applies to nets whose class has less, and is left out when
+  every class has as much;
+- a figure the board's own rules already meet (hole clearance, hole to hole,
+  edge clearance, minimum track width) is left out;
+- a preferred value, such as the impedance presets, is left out: it is not
+  a limit;
+- a size the fab makes at extra cost is a warning, not an error.
+- the silk-to-pad clearance is left out. The fab clips silk over a pad
+  opening itself, and KiCad's own library footprints sit 0.14 mm from it where
+  JLCPCB prints 0.15, so the rule fails a board for its stock parts. The text
+  height and line width rules stay; `silkscreen.label_size` sets the labels'.
+
+The report's `rules_file.fab.rules` lists the rules that were written, which
+is the list of places where the fab is stricter than the project.
+
+Two figures come from JLCPCB's own design guides, where they ask for more
+than its capabilities table: castellated holes of at least 0.6 mm, and
+0.16 mm trace and space at 2 oz.
+
+The router has one clearance per net class. What a fab asks between a track
+and a pad with a hole (0.2 mm at JLCPCB) is put on those pads as their own
+clearance while the board is routed and its tracks are widened, and taken off
+again; the rule in the file says it from then on.
+
+A part given its own clearance under `routing.fanout` keeps it: its rules are
+written after the fab's, and KiCad applies the last rule that matches.
+
+A `.kicad_dru` that BLPL did not write is never replaced. The review says so
+(`FO-004`), and the fab's rules are then yours to add.

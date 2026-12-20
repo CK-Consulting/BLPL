@@ -478,6 +478,12 @@
       "hint": "A via in a pad needs filled and capped, or solder wicks into the barrel. The router keeps vias out of pads unless a fan-out is told otherwise.",
       "default": "tented"
     },
+    "fabrication.design_rules": {
+      "label": "Fab design rules",
+      "help": "Hold the board to a fab's published limits: JLCPCB, PCBWay, or generic (the stricter of the two). They are written into the board's KiCad custom rules where they ask for more than the board already does.",
+      "hint": "The rules come from kicad-druid. A part given its own clearance under routing.fanout keeps it.",
+      "default": "none"
+    },
     "fabrication.castellated": {
       "label": "Castellated edge",
       "help": "Plated half-holes along the board edge, for soldering the board down as a module.",
