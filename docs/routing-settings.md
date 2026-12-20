@@ -67,14 +67,15 @@ Routing Tools is installed but cannot be used.
 
 ### `routing.fanout`
 
-A list of `{ref, escape}`. KiCad Routing Tools only.
+A list of `{ref, escape, pads}`. KiCad Routing Tools only.
 
 | | |
 |---|---|
 | Not set | Every part whose reference starts with `U` and whose pads fill a grid (a BGA, an LGA module) is fanned out. One the fan-out cannot handle is put back and named under `fanout_skipped` in the report. |
 | `[]` | No fan-out. |
 | A list | Exactly those parts. A failure fails the route. |
-| `escape` | `dogbone` (default), `channel`, `underpad`, `auto` |
+| `escape` | `dogbone` (default), `channel`, `underpad`, `auto`, `inpad` |
+| `pads` | With `inpad` only: the pads that get a via, by name. Left out: every surface pad not in the outermost row or column of the part. |
 
 The escapes use the Default class's track, clearance and via, and stay off
 the plane layers. No pad on an impedance-controlled net is fanned out.
@@ -89,6 +90,30 @@ the plane layers. No pad on an impedance-controlled net is fanned out.
   pads a 0.5 mm via clears its neighbours by 0.19 mm, a 0.6 mm one by 0.14.
 - `underpad` and `auto` may put a via in a pad. The fab then has to fill and
   cap it (IPC-4761 Type VII), and the order has to say so.
+- `inpad` is for a part whose pads are staggered or irregular, such as an LGA
+  module with offset rows. The other four are `bga_fanout.py`'s, and it does
+  not take such a part for a grid: it escapes nothing and still exits 0.
+  `inpad` puts a through via, at the Default class's size, in the centre of
+  each enclosed signal pad and draws no track, so the router chooses the way
+  out. It reads the part's pads in the footprint's own frame: the same on
+  either side of the board, at any rotation, on any outline and layer count.
+  Pads with no net, on a plane's net or on an impedance-controlled net get
+  none, nor does a pad where the via would come inside the Default clearance
+  of a neighbouring pad; those are listed in the report.
+- A via alone may not be enough. On one board with 0.4 mm pads 0.3 mm apart,
+  vias in the pads took the route from 8 open connections to 4 at 0.2 mm track
+  and 0.15 mm clearance, and 0.1 mm track and clearance without the vias left
+  5. Both together left none. Escape tracks drawn ahead of the router, from
+  the same pads, left 7 to 10.
+- A fan-out that escapes nothing does not fail the route. It is in the report
+  (`fanout`, with `escaped: 0` and the reason), in the run log, and in the
+  review as `FO-001`.
+- Vias placed by `inpad` on a board whose `fabrication.via_protection` is not
+  `filled_capped` are the review's `FO-002`.
+
+The report's `fanout` list has one row per part: `ref`, `escape`, `escaped`,
+`requested`, and where they apply `unescaped_nets`, `pads`, `left` (pads that
+got no via, with why) and `reason`.
 
 ### `routing.search`
 

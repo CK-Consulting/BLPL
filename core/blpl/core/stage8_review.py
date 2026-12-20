@@ -44,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import board_geometry, board_models, enclosure_handoff, impedance, project_manifest, schema
+from . import board_geometry, board_models, enclosure_handoff, impedance, krt_route, project_manifest, schema
 from .project_manifest import artifact_path
 
 _PIPELINE_ROOT = Path(__file__).resolve().parent.parent
@@ -918,7 +918,7 @@ def _render_markdown(report: dict) -> str:
         lines += ["## Design issues — fix the design markdown", ""]
         for d in report["design_issues"]:
             lines.append(f"- **[{d['severity'].upper()}] {d.get('rule_id','')}** — {d['summary']}")
-            if d.get("rule_id") in ("TE-001", "RT-001") and d.get("recommendation"):
+            if d.get("rule_id") in ("TE-001", "RT-001", "FO-001", "FO-002") and d.get("recommendation"):
                 lines.append(f"  - {d['recommendation']}")
         lines.append("")
 
@@ -1197,6 +1197,10 @@ def run(
     # from a stackup, a pair with no gap. The user's to fix in project.yaml.
     design_issues: list[dict] = list(geometry_design) + (
         impedance.review(hdm) if isinstance(hdm, dict) else [])
+    # A fan-out that ran and escaped nothing: the part the open connections
+    # will be at, which the routing report lists as a step that ran.
+    design_issues += krt_route.fanout_review(
+        autoroute, hdm.get("fabrication") if isinstance(hdm, dict) else None)
     expected_counts: dict[str, int] = {}
 
     for source in ("schematic", "pcb", "cross", "emc", "spice"):

@@ -1890,6 +1890,258 @@ def test_footprint_pads_reads_size_kind_and_skips_paste_apertures():
                                                      (0.0, 0.0, "GND", 0.5, 0.5, False)]}
 
 
+# --- escape: inpad, and a fan-out that escapes nothing ---
+
+def _staggered():
+    """A module like the MN54LM-C20A: a ring of pads, and inside it a block
+    on a different pitch, offset from the ring. Not a grid to bga_fanout.py."""
+    ring = [(f"R{i}", x, y, f"N{i}", 0.4, 0.4, True) for i, (x, y) in enumerate(
+        [(x, y) for x in (0, 0.7, 1.4, 2.1, 2.8) for y in (0, 2.8)]
+        + [(x, y) for x in (0, 2.8) for y in (0.7, 1.4, 2.1)])]
+    inner = [("J3", 1.05, 1.05, "SPI_SCK", 0.4, 0.4, True), ("J5", 1.75, 1.05, "", 0.4, 0.4, True),
+             ("G3", 1.05, 1.75, "GND", 0.4, 0.4, True), ("G5", 1.75, 1.75, "RF_ANT", 0.4, 0.4, True)]
+    return ring + inner
+
+
+def test_the_enclosed_pads_are_those_inside_the_outermost_row_and_column():
+    assert krt_route.enclosed_pads(_staggered()) == ["J3", "J5", "G3", "G5"]
+    # Pads all on the outline (a SOIC's two rows) have none; nor has no pads.
+    soic = [(str(i), x, y, "A", 0.4, 1.0, True) for i, (x, y) in enumerate((x, y) for x in range(4) for y in (0, 5))]
+    assert krt_route.enclosed_pads(soic) == [] and krt_route.enclosed_pads([]) == []
+    # A through-hole pad reaches every layer already.
+    assert "T" not in krt_route.enclosed_pads([*_staggered(), ("T", 1.4, 1.4, "A", 0.4, 0.4, False)])
+
+
+def test_a_via_goes_in_a_signal_pad_and_not_in_a_plane_controlled_or_unconnected_one():
+    pads = _staggered()
+    place, left = krt_route.in_pad_vias(pads, ["J3", "J5", "G3", "G5", "Z9"], via_mm=0.5, clearance_mm=0.1,
+                                        skip_nets={"GND", "RF_ANT"})
+    assert place == ["J3"]
+    why = {l["pad"]: l["reason"] for l in left}
+    assert why["J5"] == "not connected" and why["Z9"] == "no pad with this name"
+    assert "GND" in why["G3"] and "RF_ANT" in why["G5"]
+
+
+def test_a_via_that_would_not_clear_the_next_pad_is_left_out_and_said():
+    """A 0.5 mm via in a 0.4 mm pad is wider than the pad: J3's is 0.3 mm
+    from J5's copper, which clears 0.15 and not 0.35."""
+    pads = _staggered()
+    assert krt_route.in_pad_vias(pads, ["J3"], via_mm=0.5, clearance_mm=0.15)[0] == ["J3"]
+    place, left = krt_route.in_pad_vias(pads, ["J3"], via_mm=0.5, clearance_mm=0.35)
+    assert place == [] and left[0]["pad"] == "J3" and "0.250 mm from pad" in left[0]["reason"]
+    # The same net's own pad is not a neighbour to clear.
+    same = [(n, x, y, "SPI_SCK", w, h, smd) for n, x, y, _net, w, h, smd in pads]
+    assert krt_route.in_pad_vias(same, ["J3"], via_mm=0.5, clearance_mm=0.35)[0] == ["J3"]
+
+
+def test_two_vias_chosen_together_clear_each_other_and_not_only_the_pads():
+    """Two 0.3 mm pads 0.6 mm apart: each 0.5 mm via is 0.2 mm from the other
+    pad's copper and 0.1 mm from the other via (Codex, PR #157)."""
+    pads = [("1", 0.0, 0.0, "A", 0.3, 0.3, True), ("2", 0.6, 0.0, "B", 0.3, 0.3, True),
+            ("3", 1.2, 0.0, "B", 0.3, 0.3, True)]
+    place, left = krt_route.in_pad_vias(pads, ["1", "2", "3"], via_mm=0.5, clearance_mm=0.15)
+    # The first named keeps its via; 3 is on 2's net and clear of 1's via.
+    assert place == ["1", "3"]
+    assert [l["pad"] for l in left] == ["2"] and "0.100 mm from 1's via" in left[0]["reason"]
+
+
+def test_an_inpad_fanout_is_a_via_step_at_the_default_class_before_anything_routes(layered):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "GND" if (r, c) == (0, 0) else "SPI_SCK"),
+                                 "U2": (3, 3, lambda r, c: "GND")})
+    pro = board.with_suffix(".kicad_pro")
+    steps = krt_route.plan(board, pro, {"GND": ["In1.Cu"]},
+                           fanout=[{"ref": "U1", "escape": "inpad"}, {"ref": "U2", "escape": "inpad"}])
+    assert [s["script"] for s in steps[:3]] == [krt_route.IN_PAD, krt_route.IN_PAD, "route_planes.py"]
+    # The centre pad of the 3 x 3: the only one not on the outline.
+    assert steps[0]["args"] == ["U1", "5"] and (steps[0]["via_mm"], steps[0]["drill_mm"]) == (0.6, 0.3)
+    # U2's centre pad is on the plane's net: a step still, with nothing to
+    # place, so the report can say this part got no via.
+    assert steps[1]["args"] == ["U2"]
+    # Pads named by the project are taken as named, outline or not; the one
+    # on the plane is left out, and said.
+    named = krt_route.plan(board, pro, {"GND": ["In1.Cu"]},
+                           fanout=[{"ref": "U1", "escape": "inpad", "pads": ["1", "2", "5"]}])[0]
+    assert named["args"] == ["U1", "2", "5"] and [l["pad"] for l in named["left"]] == ["1"]
+
+
+def test_inpad_never_puts_a_via_on_an_impedance_controlled_net(layered):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "RF_ANT")})
+    step = krt_route.plan(board, board.with_suffix(".kicad_pro"), {}, class_layers={"RF_50R": ["F.Cu"]},
+                          fanout=[{"ref": "U1", "escape": "inpad", "pads": ["5"]}])[0]
+    assert step["args"] == ["U1"] and "impedance-controlled" in step["left"][0]["reason"]
+
+
+@pytest.mark.parametrize("fanout", [[{"ref": "U1", "pads": ["5"]}], [{"ref": "U1", "escape": "dogbone", "pads": ["5"]}],
+                                    [{"ref": "U1", "escape": "inpad", "pads": []}],
+                                    [{"ref": "U1", "escape": "inpad", "pads": "5"}],
+                                    [{"ref": "U1", "escape": "inpad", "pads": [5]}]])
+def test_pads_goes_with_inpad_only_and_is_a_list_of_names(fanout):
+    from blpl.core import schema
+
+    with pytest.raises(ValueError, match="routing.fanout"):
+        krt_route.check_fanout(fanout)
+    with pytest.raises(jsonschema.ValidationError):
+        schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]},
+                                           "routing": {"fanout": fanout}})
+
+
+def test_the_schema_and_the_check_take_an_inpad_fanout_with_or_without_pads():
+    from blpl.core import schema
+
+    fanout = [{"ref": "U1", "escape": "inpad"}, {"ref": "U2", "escape": "inpad", "pads": ["J3", "J5"]}]
+    assert krt_route.check_fanout(fanout) == fanout
+    schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]}, "routing": {"fanout": fanout}})
+
+
+def test_what_a_fanout_run_escaped_is_read_from_its_output():
+    out = ('Pitch: 0.70 x 0.70 mm\nJSON_SUMMARY: {"component": "U1", "requested": 7, "escaped": 6, "failed": 1, '
+           '"unescaped_nets": ["SPI_MISO_R"], "drc_grazes": {"total": 0}}\n')
+    assert krt_route.fanout_summary(out) == {"escaped": 6, "requested": 7, "unescaped_nets": ["SPI_MISO_R"]}
+    # Not a grid to it: a warning, no summary, and exit 0.
+    none = "Loading...\nWarning: U1 doesn't appear to be a BGA (no regular grid). No fanout generated.\n"
+    assert krt_route.fanout_summary(none) == {
+        "escaped": 0, "reason": "Warning: U1 doesn't appear to be a BGA (no regular grid). No fanout generated."}
+    assert krt_route.fanout_summary("")["escaped"] == 0 and krt_route.fanout_summary("JSON_SUMMARY: {oops}\n")["escaped"] == 0
+
+
+def _routing(monkeypatch, tmp_path, run, in_pad=None):
+    """route() with everything but the fan-out steps stubbed."""
+    monkeypatch.setattr(krt_route, "available", lambda: (True, ""))
+    monkeypatch.setattr(krt_route, "find_home", lambda: tmp_path)
+    monkeypatch.setattr(autoroute, "find_pcbnew_python", lambda: "/usr/bin/python3")
+    monkeypatch.setattr(autoroute, "plane_layers", lambda pcb: {})
+    ok = subprocess.CompletedProcess([], 0, "", "")
+    for name in ("_resave", "_snap_terminals", "_fill", "_trim_dangling"):
+        monkeypatch.setattr(krt_route, name, lambda *a: ok)
+    monkeypatch.setattr(krt_route, "_edge_band", lambda *a, **k: ok)
+    monkeypatch.setattr(krt_route, "_stitch", lambda *a, **k: ok)
+    monkeypatch.setattr(autoroute, "_measure_board", lambda py, pcb: {"unconnected": 0, "segments": 1})
+    monkeypatch.setattr(krt_route, "_run", run)
+    if in_pad is not None:
+        monkeypatch.setattr(krt_route, "_in_pad_vias", in_pad)
+
+
+def test_a_fanout_that_escapes_nothing_is_in_the_report_and_the_route_goes_on(layered, tmp_path, monkeypatch):
+    """bga_fanout.py exits 0 on a part it does not take for a grid. On the
+    ear tag that step was listed as run and nothing said it did nothing."""
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK"), "U2": (3, 3, lambda r, c: "SPI_SCK")})
+    ran = []
+
+    def run(cmd, timeout):
+        ran.append(Path(cmd[1]).name)
+        if Path(cmd[1]).name == "bga_fanout.py":
+            out = ("Warning: U1 doesn't appear to be a BGA. No fanout.\n" if "U1" in cmd else
+                   'JSON_SUMMARY: {"component": "U2", "requested": 9, "escaped": 9, "unescaped_nets": []}\n')
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    _routing(monkeypatch, tmp_path, run)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "underpad"}, {"ref": "U2"}])
+    assert result.ok and "route.py" in ran
+    assert result.extra["fanout"] == [
+        {"ref": "U1", "escape": "underpad", "escaped": 0, "reason": "Warning: U1 doesn't appear to be a BGA. No fanout."},
+        {"ref": "U2", "escape": "dogbone", "escaped": 9, "requested": 9}]
+    # Stage 8 makes the first a finding that names the way out, and not the second.
+    found = krt_route.fanout_review(result.extra)
+    assert [f["rule_id"] for f in found] == ["FO-001"] and found[0]["components"] == ["U1"]
+    assert "escape: inpad" in found[0]["recommendation"] and "doesn't appear to be a BGA" in found[0]["summary"]
+
+
+def test_an_inpad_fanout_places_its_vias_first_and_reports_them(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    calls = []
+
+    def in_pad(python, pcb, ref, names, *, via_mm, drill_mm):
+        calls.append(("vias", ref, names, via_mm, drill_mm))
+        return subprocess.CompletedProcess([], 0, f"{len(names)} 0\n", "")
+
+    def run(cmd, t):
+        calls.append(Path(cmd[1]).name)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    _routing(monkeypatch, tmp_path, run, in_pad)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "inpad"}])
+    assert result.ok and calls[0] == ("vias", "U1", ["5"], 0.6, 0.3) and "route.py" in calls[1:]
+    assert result.extra["fanout"] == [{"ref": "U1", "escape": "inpad", "escaped": 1, "requested": 1, "pads": ["5"]}]
+    assert result.extra["steps"][0] == "@in-pad-vias U1 5"
+    # Vias in pads on a board not ordered filled and capped is a finding;
+    # ordered so, there is none.
+    assert krt_route.fanout_review(result.extra, {"via_protection": "filled_capped"}) == []
+    # Routed again, the vias are there already: still escaped, still vias in
+    # pads, and no finding that the fan-out did nothing (Codex, PR #157).
+    monkeypatch.setattr(krt_route, "_in_pad_vias", lambda *a, **k: subprocess.CompletedProcess([], 0, "0 1\n", ""))
+    again = krt_route.route(board, work_dir=tmp_path / "w2", fanout=[{"ref": "U1", "escape": "inpad"}])
+    assert again.extra["fanout"][0]["escaped"] == 1
+    assert [f["rule_id"] for f in krt_route.fanout_review(again.extra, {})] == ["FO-002"]
+    for fab in (None, {}, {"via_protection": "tented"}):
+        found = krt_route.fanout_review(result.extra, fab)
+        assert [f["rule_id"] for f in found] == ["FO-002"] and "filled_capped" in found[0]["recommendation"]
+
+
+def test_an_inpad_fanout_with_no_pad_to_take_a_via_is_a_finding(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (2, 5, lambda r, c: "SPI_SCK")})  # two rows: all outline
+    ok = lambda *a, **k: subprocess.CompletedProcess([], 0, "0 0\n", "")
+    _routing(monkeypatch, tmp_path, ok, ok)
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "inpad"}])
+    assert result.ok and result.extra["fanout"][0]["escaped"] == 0
+    found = krt_route.fanout_review(result.extra)
+    assert len(found) == 1 and "no enclosed pad" in found[0]["summary"] and "inpad" not in found[0]["recommendation"]
+
+
+def test_a_failed_via_step_fails_the_route_and_takes_the_edge_band_off(layered, tmp_path, monkeypatch):
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "SPI_SCK")})
+    bands = []
+    _routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""),
+             lambda *a, **k: subprocess.CompletedProcess([], 1, "", "pcbnew fell over"))
+    monkeypatch.setattr(krt_route, "_edge_band",
+                        lambda py, pcb, depth, *, add, **k: bands.append(add) or subprocess.CompletedProcess([], 0, "", ""))
+    result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "inpad"}])
+    assert not result.ok and "vias in U1's pads" in result.reason and "pcbnew fell over" in result.reason
+    assert bands == [True, False]
+
+
+def test_the_vias_land_on_the_named_pads_of_a_part_on_either_side(tmp_path):
+    """Read from the placed footprint, so a part on the bottom, turned, gets
+    its vias where its pads are; and a second run adds none."""
+    pcbnew = pytest.importorskip("pcbnew")
+    mm = pcbnew.FromMM
+    board = pcbnew.BOARD()
+    board.SetCopperLayerCount(4)
+    nets = {}
+    for i, name in enumerate(("A", "B"), 1):
+        nets[name] = pcbnew.NETINFO_ITEM(board, name, i)
+        board.Add(nets[name])
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetReference("U1")
+    board.Add(fp)
+    for number, x, net in (("J3", 0.0, "A"), ("J5", 0.7, "B"), ("K1", 1.4, "A")):
+        pad = pcbnew.PAD(fp)
+        pad.SetNumber(number)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pad.SMDMask())
+        pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+        pad.SetPosition(pcbnew.VECTOR2I(mm(x), 0))
+        pad.SetNet(nets[net])
+        fp.Add(pad)
+    fp.SetPosition(pcbnew.VECTOR2I(mm(20), mm(20)))
+    fp.SetOrientationDegrees(90)
+    fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+    pcb = tmp_path / "b.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+
+    for _ in range(2):
+        proc = krt_route._in_pad_vias(sys.executable, pcb, "U1", ["J3", "J5"], via_mm=0.5, drill_mm=0.2)
+        assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "0 2"  # the second run: both pads have theirs
+    after = pcbnew.LoadBoard(str(pcb))
+    pads = {p.GetNumber(): p for p in after.FindFootprintByReference("U1").Pads()}
+    vias = [v for v in after.GetTracks() if v.Type() == pcbnew.PCB_VIA_T]
+    assert {(v.GetPosition().x, v.GetPosition().y): v.GetNetname() for v in vias} == {
+        (pads[n].GetPosition().x, pads[n].GetPosition().y): pads[n].GetNetname() for n in ("J3", "J5")}
+    assert all(pcbnew.ToMM(v.GetWidth(pcbnew.F_Cu)) == 0.5 and pcbnew.ToMM(v.GetDrillValue()) == 0.2
+               and v.IsOnLayer(pcbnew.F_Cu) and v.IsOnLayer(pcbnew.B_Cu) for v in vias)
+
+
 # --- the layer guard: a restricted class's copper checked on what shipped ---
 
 RF_ONLY_F = {"RF_50R": ["F.Cu"]}

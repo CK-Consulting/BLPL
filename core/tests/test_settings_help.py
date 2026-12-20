@@ -37,6 +37,7 @@ def test_a_definition_is_walked_once_under_its_own_name():
     assert not [p for p in paths if p.startswith(("routing.search.", "routing.retry[]."))]
     assert "net_classes.*.trace_width" in paths
     assert "routing.fanout[].escape" in paths
+    assert "routing.fanout[].pads" in paths
     # A branch of a oneOf is still the setting's own structure.
     assert "boundaries.copper_zones[].net" in paths
     assert len(paths) == len(set(paths))

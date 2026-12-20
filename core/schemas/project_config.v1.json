@@ -389,18 +389,26 @@
           "description": "kicad-routing-tools (KiCad Routing Tools, routed class by class at the project's own rules; the default when it is installed) or freerouting (the default otherwise)."
         },
         "fanout": {
-          "description": "Parts to fan out before anything is routed, with KiCad Routing Tools' bga_fanout.py: every signal pad of each gets a short escape and a via at the Default class's track, clearance and via, so the router starts from outside the part. Not set: every part whose reference starts with U and whose pads fill a grid (some pad inside the others: a BGA, an LGA module), each skipped and reported if the fan-out cannot handle it. An empty list: none. A list: exactly those, and a failure fails the route. No pad on an impedance-controlled net is ever fanned out. KiCad Routing Tools only.",
+          "description": "Parts to fan out before anything is routed, with KiCad Routing Tools' bga_fanout.py: every signal pad of each gets a short escape and a via at the Default class's track, clearance and via, so the router starts from outside the part. With escape inpad, a via in each enclosed pad and no escape track, for a part whose pads are not a regular grid. A fan-out that escapes nothing is named in the routing report and in the review. Not set: every part whose reference starts with U and whose pads fill a grid (some pad inside the others: a BGA, an LGA module), each skipped and reported if the fan-out cannot handle it. An empty list: none. A list: exactly those, and a failure fails the route. No pad on an impedance-controlled net is ever fanned out. KiCad Routing Tools only.",
           "type": "array",
           "items": {
             "type": "object",
             "required": ["ref"],
             "additionalProperties": false,
+            "if": {"required": ["pads"]},
+            "then": {"required": ["escape"], "properties": {"escape": {"const": "inpad"}}},
             "properties": {
               "ref": {"type": "string", "minLength": 1, "description": "The part's reference designator, e.g. U1."},
               "escape": {
-                "enum": ["dogbone", "channel", "underpad", "auto"],
+                "enum": ["dogbone", "channel", "underpad", "auto", "inpad"],
                 "default": "dogbone",
-                "description": "bga_fanout.py --escape-method. dogbone (the default) puts each via between pads; underpad and auto may put vias in pads, which the fab must fill and cap (IPC-4761 Type VII)."
+                "description": "dogbone, channel, underpad and auto are bga_fanout.py's --escape-method: dogbone (the default) puts each via between pads; underpad and auto may put vias in pads. inpad is BLPL's own: a through via at the Default class's size in the centre of each enclosed signal pad and no track, for a module whose pads are staggered, which bga_fanout.py does not take for a grid. A via in a pad has to be filled and capped by the fab (IPC-4761 Type VII)."
+              },
+              "pads": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "minLength": 1},
+                "description": "With escape inpad: the pads that get a via, by name, e.g. [J3, J5]. Left out: every surface pad that is not in the outermost row or column of the part's pads. A pad with no net, on a plane's net or on an impedance-controlled net never gets one."
               }
             }
           }
