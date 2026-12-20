@@ -1448,8 +1448,22 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
         print("autoroute: routing.search, routing.retry and routing.fanout are KiCad Routing Tools "
               f"settings; {router} does not take them")
         search = retry = fanout = None
+    # The fab whose limits the board is held to, with the copper weight that
+    # picks which of its tables applies.
+    fabrication = _project_yaml(args, proj).get("fabrication")
+    fabrication = fabrication if isinstance(fabrication, dict) else {}
+    fab = None
+    if fabrication.get("design_rules"):
+        copper = fabrication.get("copper_oz")
+        fab = {"rules": fabrication["design_rules"],
+               "copper_outer_oz": copper.get("outer") if isinstance(copper, dict) else None}
+        if router != "kicad-routing-tools":
+            print(f"autoroute: fabrication.design_rules is applied by KiCad Routing Tools; {router} "
+                  "routes without it and no rules file is written")
+            fab = None
     result = autoroute.run_for(pcb, report_path, passes=args.passes, work_dir=work, router=router,
-                               class_layers=class_layers, search=search, retry=retry, fanout=fanout)
+                               class_layers=class_layers, search=search, retry=retry, fanout=fanout,
+                               fab=fab)
     if not result.attempted:
         print(f"autoroute: skipped — {result.reason}")
         print(f"           wrote {report_path}")

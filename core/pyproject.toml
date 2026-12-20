@@ -47,3 +47,4 @@ python_files = ["test_*.py"]
 
 [tool.setuptools.package-data]
 "blpl.skills" = ["*/SKILL.md"]
+"blpl.core" = ["fab_rules_data/*/*", "fab_rules_data/*/*/*"]

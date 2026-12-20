@@ -564,6 +564,7 @@ def run_for(
     search: dict | None = None,
     retry: list[dict] | None = None,
     fanout: list[dict] | None = None,
+    fab: dict | None = None,
 ) -> RouteResult:
     """The pipeline step: snapshot, route, and always leave a report.
 
@@ -628,7 +629,7 @@ def run_for(
             from . import krt_route
 
             result = krt_route.route(pcb, work_dir=work, class_layers=class_layers,
-                                     search=search, retry=retry, fanout=fanout)
+                                     search=search, retry=retry, fanout=fanout, fab=fab)
         else:
             result = route(pcb, work_dir=work, passes=passes)
         result.snapshot = str(snapshot)
