@@ -85,6 +85,17 @@ def test_the_native_kicad_project_travels_with_the_package(project) -> None:
     assert (project / "out" / "kicad" / "libs" / "Device.pretty").is_dir()
 
 
+def test_the_boards_custom_rules_travel_with_the_native_project(project, monkeypatch) -> None:
+    """A part routed to its own clearance (routing.fanout) fails KiCad's
+    check without the .kicad_dru that says so."""
+    (project / "kicad" / "dev04.kicad_dru").write_text("(version 1)\n")
+    step = release.copy_native_project(project / "kicad", project / "out")
+    assert step.ok and "dev04.kicad_dru" in step.outputs
+    assert (project / "out" / "kicad" / "dev04.kicad_dru").read_text() == "(version 1)\n"
+    _manifest, zf = _circuithub(project, monkeypatch)
+    assert "dev04.kicad_dru" in zf.namelist()
+
+
 def test_the_pages_of_a_paged_schematic_travel_with_it(project) -> None:
     """Published flat beside the root (publish.py), because this copies the
     files of kicad/ and a page left behind is a sheet KiCad cannot open."""

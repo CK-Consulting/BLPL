@@ -572,6 +572,26 @@
       "help": "With the inpad escape, the pads that get a via, by name.",
       "hint": "Leave it out to take every pad that is not in the outermost row or column of the part. Name pads when fewer are enough: each via in a pad is one more for the fab to fill and cap."
     },
+    "routing.fanout[].clearance": {
+      "label": "Clearance at this part",
+      "help": "How close copper of another net may come to this part's pads, when that is closer than the Default class allows.",
+      "hint": "For a part whose pads are too close together for a track to pass between them at the class's clearance. Only this part gets the smaller gap; the rest of the board keeps the class's, and KiCad's check is told the same."
+    },
+    "routing.fanout[].track_width": {
+      "label": "Track width at this part",
+      "help": "The track width needed to pass between this part's pads, when that is narrower than the Default class's.",
+      "hint": "The Default class is routed this narrow and then widened back to its own width wherever there is room, so the narrow track stays only where nothing wider fits."
+    },
+    "routing.fanout[].via_dia": {
+      "label": "In-pad via diameter",
+      "help": "With the inpad escape, the diameter of the vias put in this part's pads, in place of the Default class's.",
+      "hint": "No wider than the pad. Set the drill with it."
+    },
+    "routing.fanout[].via_drill": {
+      "label": "In-pad via drill",
+      "help": "With the inpad escape, the drill of the vias put in this part's pads.",
+      "hint": "Check the fab's smallest filled via before going below 0.2 mm."
+    },
     "routing.search": {
       "label": "Search settings",
       "help": "Settings applied to every routing attempt. They steer the search only: never a size, a clearance or a layer.",

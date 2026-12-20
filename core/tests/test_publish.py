@@ -344,3 +344,16 @@ def test_a_root_naming_a_page_that_is_not_there_publishes_nothing_new(tmp_path):
         publish.publish(pipe, BASE, tmp_path / "kicad", "ear-tag")
     # Not a root pointing at a page that was never copied.
     assert not (tmp_path / "kicad" / "ear-tag.kicad_sch").exists()
+
+
+def test_the_boards_custom_rules_travel_with_it_and_go_when_it_has_none(tmp_path):
+    """A part routed to its own clearance fails KiCad's check without the
+    rules that say so, and KiCad reads them by the project's name."""
+    src, dest = tmp_path / "pipeline", tmp_path / "kicad"
+    _emit(src)
+    (src / f"{BASE}.kicad_dru").write_text("(version 1)\n")
+    out = publish.publish(src, BASE, dest, "tag")
+    assert out["dru"] == dest / "tag.kicad_dru" and out["dru"].read_text() == "(version 1)\n"
+    # The next board has none: last run's must not go on passing it.
+    (src / f"{BASE}.kicad_dru").unlink()
+    assert "dru" not in publish.publish(src, BASE, dest, "tag") and not (dest / "tag.kicad_dru").exists()

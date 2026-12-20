@@ -345,7 +345,10 @@ def export_circuithub(kicad_dir: Path | None, bom_json: Path, out_dir: Path, nam
         writer.writerow({**e, "Reference Designators": ",".join(sorted(e["refs"]))})
     archive = pkg / f"{name}-circuithub.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in found[".kicad_pro"] + found[".kicad_pcb"] + found[".kicad_sch"]:
+        # The custom rules too when the board has them: a part routed to its
+        # own clearance fails KiCad's check without the file that says so.
+        for path in (found[".kicad_pro"] + found[".kicad_pcb"] + found[".kicad_sch"]
+                     + sorted(p for p in src.iterdir() if p.is_file() and p.suffix == ".kicad_dru")):
             zf.write(path, path.name)
         zf.writestr(f"{name}-bom.csv", buf.getvalue())
 
@@ -711,7 +714,7 @@ def copy_native_project(kicad_dir: Path | None, out_dir: Path) -> Step:
     copied: list[str] = []
     if kicad_dir is not None and Path(kicad_dir).is_dir():
         for src in sorted(Path(kicad_dir).iterdir()):
-            if src.is_file() and (src.suffix in (".kicad_pcb", ".kicad_sch", ".kicad_pro", ".kicad_prl")
+            if src.is_file() and (src.suffix in (".kicad_pcb", ".kicad_sch", ".kicad_pro", ".kicad_prl", ".kicad_dru")
                                   or src.name in ("sym-lib-table", "fp-lib-table")):
                 native.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, native / src.name)

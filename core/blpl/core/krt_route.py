@@ -279,11 +279,13 @@ FANOUT = "bga_fanout.py"
 #: track (``_in_pad_vias``).
 IN_PAD = "@in-pad-vias"
 FANOUT_ESCAPES = ("dogbone", "channel", "underpad", "auto", "inpad")
+FANOUT_KEYS = ("ref", "escape", "pads", "clearance", "track_width", "via_dia", "via_drill")
 
 
 def check_fanout(fanout) -> list[dict] | None:
-    """routing.fanout, checked: a list of {ref, escape?, pads?} mappings, or
-    None when the project does not set it.
+    """routing.fanout, checked: a list of {ref, escape?, pads?, clearance?,
+    track_width?, via_dia?, via_drill?} mappings, or None when the project
+    does not set it.
 
     Stage 6a reads project.yaml without the schema, so a malformed entry
     reaches here as it was written. Refused before the board is touched, it
@@ -299,9 +301,10 @@ def check_fanout(fanout) -> list[dict] | None:
     for i, entry in enumerate(fanout):
         if not isinstance(entry, dict) or not isinstance(entry.get("ref"), str) or not entry["ref"]:
             raise ValueError(f"routing.fanout[{i}]: each entry needs a ref, e.g. {{ref: U1}}")
-        unknown = sorted(set(entry) - {"ref", "escape", "pads"})
+        unknown = sorted(set(entry) - set(FANOUT_KEYS))
         if unknown:
-            raise ValueError(f"routing.fanout[{i}]: unknown setting(s) {', '.join(unknown)}; known: ref, escape, pads")
+            raise ValueError(f"routing.fanout[{i}]: unknown setting(s) {', '.join(unknown)}; "
+                             f"known: {', '.join(FANOUT_KEYS)}")
         if entry.get("escape", "dogbone") not in FANOUT_ESCAPES:
             raise ValueError(f"routing.fanout[{i}]: escape {entry['escape']!r}; one of {', '.join(FANOUT_ESCAPES)}")
         if "pads" in entry:
@@ -311,7 +314,79 @@ def check_fanout(fanout) -> list[dict] | None:
             if entry.get("escape") != "inpad":
                 # bga_fanout.py chooses its own pads; said, not dropped.
                 raise ValueError(f"routing.fanout[{i}]: pads goes with escape: inpad only")
+        for key in ("clearance", "track_width", "via_dia", "via_drill"):
+            # bool is an int to Python, and `clearance: true` is not a size.
+            if key in entry and (isinstance(entry[key], bool) or not isinstance(entry[key], (int, float))
+                                 or entry[key] <= 0):
+                raise ValueError(f"routing.fanout[{i}]: {key} is a size in mm, e.g. 0.1")
+        if ("via_dia" in entry) != ("via_drill" in entry):
+            raise ValueError(f"routing.fanout[{i}]: via_dia and via_drill go together")
+        if "via_dia" in entry:
+            if entry.get("escape") != "inpad":
+                # Every other escape's via is the router's, at the class's size.
+                raise ValueError(f"routing.fanout[{i}]: via_dia and via_drill go with escape: inpad only")
+            if entry["via_drill"] >= entry["via_dia"]:
+                raise ValueError(f"routing.fanout[{i}]: via_drill {entry['via_drill']:g} leaves no copper "
+                                 f"round it in a {entry['via_dia']:g} mm via")
     return fanout
+
+
+def fine_parts(fanout, default_class: dict | None) -> list[dict]:
+    """The routing.fanout entries that let copper closer to a part than the
+    Default class does, each as {ref, clearance, delta, via?, drill?, sized?}.
+
+    ``delta`` is how much closer: the class clearance less the part's own.
+    An entry whose clearance is not below the class's asks for nothing the
+    class does not already give, and is not one of these. ``via`` and
+    ``drill`` are the size of the vias an ``inpad`` entry puts in the part's
+    pads, the entry's own (``sized``) or the class's.
+
+    On the MN54LM-C20A (verdacor-ear-tag-arad) the pads are 0.3 mm apart, so
+    a 0.1 mm track passes between two only with 0.1 mm either side. Lowering
+    the class to 0.1 routed the board and put every track on it at JLCPCB's
+    limit; 0.15 everywhere left 2 to 4 connections open whatever the
+    placement. With 0.1 allowed against that part's own pads alone, the
+    board routed at the first search order and 15 places on it, all at the
+    module, were under 0.15.
+    """
+    out = []
+    default = default_class or {}
+    class_clearance = default.get("clearance")
+    for entry in check_fanout(fanout) or []:
+        local = entry.get("clearance")
+        if local is None or not isinstance(class_clearance, (int, float)) or local >= class_clearance - 1e-9:
+            continue
+        part = {"ref": entry["ref"], "clearance": local, "delta": round(class_clearance - local, 6)}
+        if entry.get("escape") == "inpad":
+            part["via"] = entry.get("via_dia", default.get("via_diameter", 0.6))
+            part["drill"] = entry.get("via_drill", default.get("via_drill", 0.3))
+            if "via_dia" in entry:
+                part["sized"] = True
+        out.append(part)
+    return out
+
+
+def widened_nets(groups: dict[str, list[str]], classes: dict[str, dict],
+                 class_layers: dict[str, list[str]] | None, width: float) -> list[str]:
+    """The nets whose narrow track is brought back to ``width`` (the Default
+    class's) after a narrow route: the Default class, and every class that is
+    wider throughout, whose only narrow track is a tap necked down to the
+    routing width.
+
+    Never an impedance-controlled class, and never a class with a width of
+    its own below the Default's: an RF class at 0.15 mm beside a 0.2 mm
+    Default is 0.15 mm for its impedance, and widening it changes that
+    (Codex, PR #158).
+    """
+    out: set[str] = set()
+    for name, nets in groups.items():
+        if name != "Default":
+            if name in (class_layers or {}) or name not in classes:
+                continue
+            if min(_class_widths(classes[name])) < width - 1e-9:
+                continue
+        out.update(nets)
+    return sorted(out)
 
 _REF = re.compile(r'\(property "Reference" "([^"]+)"')
 
@@ -502,7 +577,7 @@ def plan(pcb: Path, pro: Path, planes: dict[str, list[str]],
     """
     extra = search_args(search)
     steps = _fanout_steps(pcb, pro, planes, copper_layers, refused, fanout, class_layers)
-    steps += _plan(pcb, pro, planes, copper_layers, refused, band, class_layers)
+    steps += _plan(pcb, pro, planes, copper_layers, refused, band, class_layers, fanout)
     for step in steps:
         if step["script"] in _SEARCH_SCRIPTS:
             step["args"] = [*step["args"], *extra]
@@ -564,9 +639,17 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
             continue
         if entry.get("escape") == "inpad":
             names = entry.get("pads") or enclosed_pads(named.get(ref, []))
+            # The entry's own via when it names one: the class's is the
+            # size for the whole board, and a via in a pad should not be
+            # wider than the pad. The part's own clearance when it is the
+            # closer one: these are the part's own pads and the vias under
+            # it, which is what that clearance is for, and choosing by the
+            # class's left out vias the part's rules allow (Codex, PR #158).
+            via_mm = entry.get("via_dia", default.get("via_diameter", 0.6))
             place, left = in_pad_vias(
-                named.get(ref, []), names, via_mm=default.get("via_diameter", 0.6),
-                clearance_mm=default.get("clearance", 0.2), skip_nets=controlled | set(planes))
+                named.get(ref, []), names, via_mm=via_mm,
+                clearance_mm=min(default.get("clearance", 0.2), entry.get("clearance", float("inf"))),
+                skip_nets=controlled | set(planes))
             if not entry.get("pads"):
                 # Chosen by position, so a pad with no net or on a plane is
                 # simply not one of them: only "no room" is worth saying.
@@ -574,8 +657,8 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
             # A step even with nothing to place: the report then says this
             # part got no via, where no step would say nothing at all.
             steps.append({"script": IN_PAD, "args": [ref, *place], "left": left,
-                          "via_mm": default.get("via_diameter", 0.6),
-                          "drill_mm": default.get("via_drill", 0.3)})
+                          "via_mm": via_mm,
+                          "drill_mm": entry.get("via_drill", default.get("via_drill", 0.3))})
             continue
         nets = sorted({p[2] for p in pads.get(ref, []) if p[2]})
         only: list[str] = []
@@ -599,9 +682,16 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
 
 def _plan(pcb: Path, pro: Path, planes: dict[str, list[str]],
           copper_layers: list[str] | None, refused: list[dict] | None,
-          band: bool | None, class_layers: dict[str, list[str]] | None) -> list[dict]:
+          band: bool | None, class_layers: dict[str, list[str]] | None,
+          fanout: list[dict] | None = None) -> list[dict]:
     groups, classes = nets_by_class(pcb, pro)
     default = classes.get("Default", {})
+    # A part reached only by narrower tracks than the class's: the class is
+    # laid at that width, and widened again after (narrow_width, _widen).
+    narrow = narrow_width(fanout, default.get("track_width"))
+    if narrow is not None:
+        default = {**default, "track_width": narrow}
+        classes = {**classes, "Default": default}
     copper_layers = copper_layers or board_copper(pcb)
 
     def rules(c: dict) -> list[str]:
@@ -1112,6 +1202,353 @@ def _via_band_areas(python: str, pcb: Path, rects: list | None) -> subprocess.Co
         geometry.unlink(missing_ok=True)
 
 
+#: Beside the board while a part's pads are drawn small: what they were.
+FINE_PADS_SUFFIX = ".fine-pads.json"
+
+
+def narrow_width(fanout, class_width: float | None) -> float | None:
+    """The width the Default class is routed at when a routing.fanout entry
+    asks for tracks narrower than the class's to reach its part: the
+    narrowest asked, or None when none is below the class's.
+
+    The router has one width per class, as it has one clearance, so the
+    whole class is laid at the narrow width and every segment that has the
+    room is brought back to the class's afterwards (_widen). On
+    verdacor-ear-tag-arad the board closed with Default at 0.1 mm and left 1
+    and 2 connections open at 0.15 and 0.2: between two of the module's pads
+    there is 0.3 mm, a 0.1 mm track and its two clearances.
+    """
+    asked = [e["track_width"] for e in check_fanout(fanout) or [] if "track_width" in e]
+    if not asked or not isinstance(class_width, (int, float)) or min(asked) >= class_width - 1e-9:
+        return None
+    return min(asked)
+
+
+def _widen(python: str, pcb: Path, nets: list[str], *, width_mm: float, clearances: dict[str, float],
+           clearance_mm: float, hole_mm: float, edge_mm: float) -> subprocess.CompletedProcess:
+    """Bring every track segment of ``nets`` narrower than ``width_mm`` up to
+    it, where the wider track still clears everything round it. Prints, as
+    JSON, [width, segments, length in mm] for each width they end at.
+
+    A segment stays as routed when at the full width it would come within
+    the clearance (the larger of the two nets' classes', as KiCad takes it)
+    of another net's track, via or pad, within the hole clearance of a hole,
+    within the edge clearance of the outline, or into an area tracks are
+    kept out of. So the narrow width is left exactly where a wider track
+    does not fit: between a fine part's pads and on the way out from them.
+    The width goes up 0.05 mm at a time, every segment tried at each step:
+    laid at 0.1 mm the router packs tracks 0.3 mm apart, where both can be
+    0.15 and only one could be 0.2 (on the Arad board 131 of 375 segments,
+    319 mm, stayed at 0.1 when each was tried at the full width alone). A
+    segment over 1 mm that is tight somewhere along it is halved, and
+    again, so what stays narrow is the tight stretch and not the whole run.
+    The shapes and the distances are pcbnew's own.
+    """
+    from . import autoroute
+
+    return autoroute._pcbnew(python, (
+        "import pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        f"nets = set({sorted(nets)!r})\n"
+        f"gaps = {dict(clearances)!r}\n"
+        f"W, GAP = pcbnew.FromMM({width_mm!r}), {clearance_mm!r}\n"
+        f"HOLE, EDGE = pcbnew.FromMM({hole_mm!r}), pcbnew.FromMM({edge_mm!r})\n"
+        "def box(shape_or_item, grow=0):\n"
+        "    r = shape_or_item.BBox() if hasattr(shape_or_item, 'BBox') else shape_or_item.GetBoundingBox()\n"
+        "    return (r.GetLeft() - grow, r.GetTop() - grow, r.GetRight() + grow, r.GetBottom() + grow)\n"
+        "def near(a, c):\n"
+        "    return a[0] <= c[2] and c[0] <= a[2] and a[1] <= c[3] and c[1] <= a[3]\n"
+        "copper = [l for l in b.GetEnabledLayers().CuStack()]\n"
+        "# Per layer: (shape, box, net) of everything a track there has to clear.\n"
+        "others = {l: [] for l in copper}\n"
+        "holes, edges, areas = [], [], []\n"
+        "mine = []\n"
+        "for t in b.GetTracks():\n"
+        "    if t.Type() == pcbnew.PCB_VIA_T:\n"
+        "        for l in copper:\n"
+        "            if t.IsOnLayer(l):\n"
+        "                s = t.GetEffectiveShape(l)\n"
+        "                others[l].append([s, box(s), t.GetNetname()])\n"
+        # Its hole too: a wider track can keep its clearance to a via's
+        # copper and lose the board's to its hole (Codex, PR #158).
+        "        s = pcbnew.SHAPE_CIRCLE(t.GetPosition(), t.GetDrillValue() // 2)\n"
+        "        holes.append([s, box(s), t.GetNetname()])\n"
+        "        continue\n"
+        "    l = t.GetLayer()\n"
+        "    if l not in others:\n"
+        "        continue\n"
+        "    s = t.GetEffectiveShape(l)\n"
+        "    entry = [s, box(s), t.GetNetname()]\n"
+        "    others[l].append(entry)\n"
+        "    if t.Type() == pcbnew.PCB_TRACE_T and t.GetNetname() in nets and t.GetWidth() < W:\n"
+        "        mine.append((t, l, entry))\n"
+        "for fp in b.GetFootprints():\n"
+        "    for pad in fp.Pads():\n"
+        "        for l in copper:\n"
+        "            if pad.IsOnLayer(l):\n"
+        "                s = pad.GetEffectiveShape(l)\n"
+        "                others[l].append([s, box(s), pad.GetNetname()])\n"
+        "        if pad.GetDrillSize().x > 0:\n"
+        "            s = pad.GetEffectiveHoleShape()\n"
+        "            holes.append([s, box(s), pad.GetNetname()])\n"
+        "for d in b.GetDrawings():\n"
+        "    if d.GetLayer() == pcbnew.Edge_Cuts and hasattr(d, 'GetEffectiveShape'):\n"
+        "        s = d.GetEffectiveShape(pcbnew.Edge_Cuts)\n"
+        "        edges.append([s, box(s)])\n"
+        "for z in b.Zones():\n"
+        "    if z.GetIsRuleArea() and z.GetDoNotAllowTracks():\n"
+        "        areas.append((z, box(z)))\n"
+        "STEP = pcbnew.FromMM(0.05)\n"
+        "def fits(t, l, entry, net, width):\n"
+        "    t.SetWidth(width)\n"
+        "    s = t.GetEffectiveShape(l)\n"
+        "    own = pcbnew.FromMM(gaps.get(net, GAP))\n"
+        "    reach = box(s, max(pcbnew.FromMM(max([GAP] + list(gaps.values()))), HOLE, EDGE))\n"
+        "    for o in others[l]:\n"
+        "        if o is entry or o[2] == net or not near(reach, o[1]):\n"
+        "            continue\n"
+        "        if s.Collide(o[0], max(own, pcbnew.FromMM(gaps.get(o[2], GAP)))):\n"
+        "            return None\n"
+        "    if any(near(reach, h[1]) and h[2] != net and s.Collide(h[0], HOLE) for h in holes):\n"
+        "        return None\n"
+        "    if any(near(reach, e[1]) and s.Collide(e[0], EDGE) for e in edges):\n"
+        "        return None\n"
+        "    if any(near(reach, a[1]) and a[0].IsOnLayer(l) and a[0].Outline().Collide(s, 0) for a in areas):\n"
+        "        return None\n"
+        "    return s\n"
+        "SPLIT = pcbnew.FromMM(1.0)\n"
+        "def lift(t, l, entry, net, level):\n"
+        "    # The pieces of this segment after trying ``level`` on it: itself,\n"
+        "    # wider; or itself as it was; or, tight somewhere along it, its two\n"
+        "    # halves each tried on their own, so that what stays narrow is the\n"
+        "    # tight stretch and not the whole run. Halves that gained nothing\n"
+        "    # are one segment again.\n"
+        "    was = t.GetWidth()\n"
+        "    if was >= level:\n"
+        "        return [(t, l, entry)]\n"
+        "    s = fits(t, l, entry, net, level)\n"
+        "    if s is not None:\n"
+        "        entry[0], entry[1] = s, box(s)\n"
+        "        return [(t, l, entry)]\n"
+        "    t.SetWidth(was)\n"
+        "    if t.GetLength() <= SPLIT:\n"
+        "        return [(t, l, entry)]\n"
+        "    a, z = t.GetStart(), t.GetEnd()\n"
+        "    ax, ay, zx, zy = a.x, a.y, z.x, z.y\n"
+        "    mid = pcbnew.VECTOR2I((ax + zx) // 2, (ay + zy) // 2)\n"
+        "    half = pcbnew.PCB_TRACK(b)\n"
+        "    b.Add(half)\n"
+        "    half.SetStart(mid); half.SetEnd(pcbnew.VECTOR2I(zx, zy)); half.SetWidth(was)\n"
+        "    half.SetLayer(l); half.SetNetCode(t.GetNetCode())\n"
+        "    t.SetEnd(mid)\n"
+        "    s = t.GetEffectiveShape(l)\n"
+        "    entry[0], entry[1] = s, box(s)\n"
+        "    s = half.GetEffectiveShape(l)\n"
+        "    other = [s, box(s), net]\n"
+        "    others[l].append(other)\n"
+        "    first, second = lift(t, l, entry, net, level), lift(half, l, other, net, level)\n"
+        "    if len(first) == 1 and len(second) == 1 and t.GetWidth() == was and half.GetWidth() == was:\n"
+        "        others[l].remove(other)\n"
+        "        b.Remove(half)\n"
+        "        t.SetEnd(pcbnew.VECTOR2I(zx, zy))\n"
+        "        s = t.GetEffectiveShape(l)\n"
+        "        entry[0], entry[1] = s, box(s)\n"
+        "        return [(t, l, entry)]\n"
+        "    return first + second\n"
+        "# A level at a time, every segment: laid at 0.1 mm the router packs\n"
+        "# tracks 0.3 mm apart, where both can be 0.15 and only one could be 0.2,\n"
+        "# and the first one tried would take it all.\n"
+        "level = min([t.GetWidth() for t, _l, _e in mine] or [W])\n"
+        "while level < W:\n"
+        "    level = min(level + STEP, W)\n"
+        "    mine = [piece for t, l, entry in mine for piece in lift(t, l, entry, t.GetNetname(), level)]\n"
+        "by_width = {}\n"
+        "for t, _l, _e in mine:\n"
+        "    mm = round(pcbnew.ToMM(t.GetWidth()), 4)\n"
+        "    n, length = by_width.get(mm, (0, 0.0))\n"
+        "    by_width[mm] = (n + 1, length + pcbnew.ToMM(t.GetLength()))\n"
+        f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+        "import json\n"
+        "print(json.dumps([[w, n, round(length, 2)] for w, (n, length) in sorted(by_width.items())]))\n"
+    ))
+
+
+def _part_pads(python: str, pcb: Path, parts: list[dict] | None, *, shrink: bool) -> subprocess.CompletedProcess:
+    """Draw the surface pads of each of ``parts`` (fine_parts) smaller by its
+    ``delta`` on every side, or put them back and give the vias in them
+    their real size.
+
+    The router has one clearance per net class and no notion of a part that
+    may be approached closer; a pad's own clearance only ever raises its
+    floor. So the allowance is made in the geometry: with the pad 0.05 mm
+    smaller all round, the class's 0.15 mm from what the router sees is
+    0.1 mm from the real pad. A via in such a pad is drawn smaller the same
+    way (see _route_steps), and both go back before anything measures the
+    board.
+
+    Exact along a pad's sides and round a corner at least ``delta`` in
+    radius (one of exactly that radius is drawn square for the route, which
+    is the same shape). Round a square corner the router's arc is too tight by
+    delta * (sqrt(2) - 1): 0.079 mm where 0.1 was asked, which is what a
+    diagonal track past pad K4 came to (0.091). Shrinking prints, per part,
+    the pads it shrank and how many of them have such a corner.
+
+    What the pads were, and the size the vias in them are to get, is kept
+    beside the board until they are put back, so a route that died half way
+    leaves a board the next one can mend from that file alone, whatever the
+    project says by then (``parts`` is not read to put them back).
+    """
+    from . import autoroute
+
+    side = str(Path(pcb).with_suffix(FINE_PADS_SUFFIX))
+    head = (
+        "import json, os, pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        f"parts = {[(p['ref'], p['delta'], p.get('via'), p.get('drill')) for p in parts or []]!r}\n"
+        f"side = {side!r}\n"
+        "L = pcbnew.F_Cu\n"
+        "def smd(ref):\n"
+        "    fp = b.FindFootprintByReference(ref)\n"
+        "    return [p for p in (fp.Pads() if fp else []) if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]\n"
+        "def key(ref, pad):\n"
+        "    at = pad.GetPosition()\n"
+        "    return f'{ref}|{pad.GetNumber()}|{at.x}|{at.y}'\n"
+    )
+    if shrink:
+        body = (
+            "saved, said = {}, {}\n"
+            "for ref, delta, _via, _drill in parts:\n"
+            "    d = pcbnew.FromMM(delta); n = sharp = 0\n"
+            "    for pad in smd(ref):\n"
+            "        size, shape = pad.GetSize(L), pad.GetShape(L)\n"
+            "        # Read out now: the size pcbnew hands back is the pad's own,\n"
+            "        # and changes under the name when the pad is resized.\n"
+            "        sx, sy = size.x, size.y\n"
+            "        if min(sx, sy) <= 2 * d:\n"
+            "            continue\n"
+            "        rounded = shape == pcbnew.PAD_SHAPE_ROUNDRECT\n"
+            "        radius = pad.GetRoundRectCornerRadius(L) if rounded else 0\n"
+            "        ratio = pad.GetRoundRectRadiusRatio(L) if rounded else 0\n"
+            "        saved[key(ref, pad)] = [sx, sy, int(shape), ratio]\n"
+            "        pad.SetSize(L, pcbnew.VECTOR2I(sx - 2 * d, sy - 2 * d))\n"
+            "        if rounded and radius > d:\n"
+            "            pad.SetRoundRectRadiusRatio(L, (radius - d) / min(sx - 2 * d, sy - 2 * d))\n"
+            "        elif rounded:\n"
+            "            pad.SetShape(L, pcbnew.PAD_SHAPE_RECT)\n"
+            "        sharp += shape not in (pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PAD_SHAPE_OVAL) and radius < d\n"
+            "        n += 1\n"
+            "    said[ref] = [n, sharp]\n"
+            "with open(side, 'w', encoding='utf-8') as f:\n"
+            "    json.dump({'pads': saved, 'vias': {ref: [via, drill] for ref, _d, via, drill in parts}}, f)\n"
+            f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+            "print(json.dumps(said))\n"
+        )
+    else:
+        body = (
+            "with open(side, encoding='utf-8') as f:\n"
+            "    kept = json.load(f)\n"
+            "saved = kept.get('pads') or {}\n"
+            "n = vias = 0\n"
+            "for ref, (via, drill) in (kept.get('vias') or {}).items():\n"
+            "    on = {}\n"
+            "    for pad in smd(ref):\n"
+            "        was = saved.get(key(ref, pad))\n"
+            "        at = pad.GetPosition(); on[(at.x, at.y)] = pad.GetNetCode()\n"
+            "        if was is None:\n"
+            "            continue\n"
+            "        pad.SetSize(L, pcbnew.VECTOR2I(was[0], was[1]))\n"
+            "        if was[2] == int(pcbnew.PAD_SHAPE_ROUNDRECT):\n"
+            "            pad.SetShape(L, pcbnew.PAD_SHAPE_ROUNDRECT)\n"
+            "            pad.SetRoundRectRadiusRatio(L, was[3])\n"
+            "        n += 1\n"
+            "    if via is None:\n"
+            "        continue\n"
+            "    for v in b.GetTracks():\n"
+            "        if v.Type() != pcbnew.PCB_VIA_T:\n"
+            "            continue\n"
+            "        at = v.GetPosition()\n"
+            "        if on.get((at.x, at.y)) == v.GetNetCode():\n"
+            "            v.SetWidth(pcbnew.FromMM(via)); v.SetDrill(pcbnew.FromMM(drill)); vias += 1\n"
+            f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+            "os.remove(side)\n"
+            "print(n, vias)\n"
+        )
+    return autoroute._pcbnew(python, head + body)
+
+
+RULES_MARK = "# Written by BLPL from routing.fanout in project.yaml; replaced by the next route."
+
+
+def part_rules_text(parts: list[dict], default_class: dict) -> str:
+    """The KiCad custom rules (a .kicad_dru beside the board) that say what
+    ``parts`` (fine_parts) were routed to, so KiCad's own check passes what
+    the project allowed and still fails the same gap anywhere else.
+
+    Per part: the clearance, between its pads and other nets' tracks and
+    vias, and between the vias under it and tracks; and for vias it names a
+    size for, that size. The hole clearance follows from the two: copper at
+    the part's clearance from a via is that plus the via's ring from its
+    hole, and the board-wide figure (0.25 mm) is more than both.
+    """
+    lines = ["(version 1)", RULES_MARK]
+    class_ring = (default_class.get("via_diameter", 0.6) - default_class.get("via_drill", 0.3)) / 2
+    for p in parts:
+        ref, gap = p["ref"], p["clearance"]
+        ring = min([class_ring] + ([(p["via"] - p["drill"]) / 2] if "via" in p else []))
+        sized = p.get("sized")
+        # A hair under the sum: copper exactly at the clearance must pass.
+        hole = max(gap + ring - 0.005, 0.0)
+        lines += [
+            "",
+            f'(rule "{ref} pads: clearance to tracks and vias"',
+            f'  (condition "A.Type == \'Pad\' && A.memberOfFootprint(\'{ref}\') && '
+            "(B.Type == 'Track' || B.Type == 'Via')\")",
+            f"  (constraint clearance (min {gap:g}mm))",
+            f"  (constraint hole_clearance (min {hole:g}mm)))",
+            "",
+            f'(rule "{ref} vias under the part: clearance to tracks and vias"',
+            f'  (condition "A.Type == \'Via\' && A.intersectsCourtyard(\'{ref}\') && '
+            "(B.Type == 'Track' || B.Type == 'Via')\")",
+            f"  (constraint clearance (min {gap:g}mm))",
+            f"  (constraint hole_clearance (min {hole:g}mm)))",
+        ]
+        if sized:
+            lines += [
+                "",
+                f'(rule "{ref} vias under the part: size"',
+                f'  (condition "A.Type == \'Via\' && A.intersectsCourtyard(\'{ref}\')")',
+                f"  (constraint via_diameter (min {p['via']:g}mm))",
+                f"  (constraint hole_size (min {p['drill']:g}mm))",
+                f"  (constraint annular_width (min {(p['via'] - p['drill']) / 2:g}mm)))",
+            ]
+    return "\n".join(lines) + "\n"
+
+
+def write_part_rules(pcb: Path, fanout) -> dict | None:
+    """Write (or remove) the board's .kicad_dru for its fine parts; what was
+    written, for the report, or None when the project has none.
+
+    Removed when the project no longer asks: left behind, last run's
+    allowance would go on passing this run's board. Only a file BLPL wrote
+    is ever replaced or removed; someone's own rules are left and named.
+    """
+    pcb = Path(pcb)
+    path = pcb.with_suffix(".kicad_dru")
+    ours = not path.is_file() or RULES_MARK in path.read_text(encoding="utf-8", errors="replace")
+    classes, _ = _classes(pcb.with_suffix(".kicad_pro"))
+    default = classes.get("Default", {})
+    parts = fine_parts(fanout, default)
+    if not parts:
+        if path.is_file() and ours:
+            path.unlink()
+        return None
+    if not ours:
+        return {"file": path.name, "written": False,
+                "reason": "the board has custom rules BLPL did not write; add the part's clearance to them by hand"}
+    path.write_text(part_rules_text(parts, default), encoding="utf-8")
+    return {"file": path.name, "written": True}
+
+
 def _in_pad_vias(python: str, pcb: Path, ref: str, names: list[str], *,
                  via_mm: float, drill_mm: float) -> subprocess.CompletedProcess:
     """A through via at the centre of each pad ``names`` of ``ref``, on the
@@ -1183,8 +1620,10 @@ def fanout_summary(stdout: str) -> dict:
 
 def fanout_review(report: dict, fabrication: dict | None = None) -> list[dict]:
     """Stage 8's findings from a routing report's fan-outs: one for each part
-    whose fan-out escaped nothing, and one for vias put in pads on a board
-    whose fabrication settings do not ask for them to be filled and capped.
+    whose fan-out escaped nothing, one for vias put in pads on a board whose
+    fabrication settings do not ask for them to be filled and capped, and
+    for a part with its own clearance, one when its pads' corners are too
+    sharp for it to hold and one when its rules could not be written.
 
     A part that escaped nothing is where the open connections will be, and
     the routing report alone lists its step among those that ran. An open
@@ -1203,6 +1642,27 @@ def fanout_review(report: dict, fabrication: dict | None = None) -> list[dict]:
             "recommendation": "Set fabrication.via_protection to filled_capped (IPC-4761 Type VII) and order the "
                               "board with filled and capped vias.",
             "components": refs, "nets": []})
+    for part in report.get("part_clearance") or []:
+        if not isinstance(part, dict) or not part.get("sharp_pads"):
+            continue
+        ref, gap = part.get("ref", "?"), part.get("clearance", 0)
+        delta = (part.get("class_clearance") or gap) - gap
+        out.append({
+            "source": "routing", "rule_id": "FO-003", "severity": "warning",
+            "summary": f"{part['sharp_pads']} of {ref}'s pads have corners sharper than {delta:g} mm, and "
+                       f"routing.fanout lets copper within {gap:g} mm of them: a track passing a corner "
+                       f"diagonally can come to {max(gap - delta * (2 ** 0.5 - 1), 0):.3f} mm.",
+            "recommendation": f"Give {ref}'s pads a corner radius of at least {delta:g} mm (roundrect) in its "
+                              "footprint; the clearance then holds all the way round.",
+            "components": [ref], "nets": []})
+    rules = report.get("rules_file")
+    if isinstance(rules, dict) and rules.get("written") is False:
+        out.append({
+            "source": "routing", "rule_id": "FO-004", "severity": "warning",
+            "summary": f"The board's custom rules ({rules.get('file')}) were not written for the parts with "
+                       f"their own clearance: {rules.get('reason')}. KiCad's check will fail what the project allowed.",
+            "recommendation": "Remove the hand-written rules file and route again, or add the part's rules to it.",
+            "components": [], "nets": []})
     for entry in report.get("fanout") or []:
         if not isinstance(entry, dict) or entry.get("escaped"):
             continue
@@ -1858,6 +2318,27 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
           class_layers: dict[str, list[str]] | None = None,
           search: dict | None = None, retry: list[dict] | None = None,
           fanout: list[dict] | None = None):
+    """``_route``, and the board's custom rules written for what it was
+    routed to: a part with its own clearance in routing.fanout gets a
+    .kicad_dru beside the board saying so, whichever attempt was kept and
+    even when none routed, so the next check reads the project's rules."""
+    result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
+                    search=search, retry=retry, fanout=fanout)
+    if not result.attempted:
+        return result
+    try:
+        written = write_part_rules(Path(pcb), fanout)
+    except (OSError, ValueError) as exc:
+        written = {"file": Path(pcb).with_suffix(".kicad_dru").name, "written": False, "reason": str(exc)}
+    if written:
+        result.extra["rules_file"] = written
+    return result
+
+
+def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
+           class_layers: dict[str, list[str]] | None = None,
+           search: dict | None = None, retry: list[dict] | None = None,
+           fanout: list[dict] | None = None):
     """Route ``pcb`` in place with KiCad Routing Tools; the board's own measure.
 
     ``search`` is routing.search, on every attempt. ``retry`` is
@@ -1900,6 +2381,15 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return autoroute.RouteResult(False, str(exc), pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     pcb = Path(pcb)
     work = Path(work_dir)
+    # A route that died with a fine part's pads drawn small: put back here,
+    # on the board itself, before it is copied for the attempts. The copies
+    # do not carry the file that says what the pads were, so each attempt
+    # would shrink them again and restore them to the wrong size (Codex,
+    # PR #158).
+    ok, _why = available()
+    mended = _restore_parts(pcb) if ok else ""
+    if mended:
+        return autoroute.RouteResult(False, mended, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     protects = (True, False) if _restricted_nets(pcb, class_layers) else (True,)
     runs = [(extra, protect) for extra in [{}, *(retry or [])] for protect in protects]
     if len(runs) == 1:
@@ -2114,11 +2604,49 @@ def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
 def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                  class_layers: dict[str, list[str]] | None = None,
                  search: dict | None = None, fanout: list[dict] | None = None):
+    """The route, and whatever it returns, with no part's pads left drawn
+    small: a route that stopped half way put them back here."""
     from . import autoroute
 
     ok, why = available()
     if not ok:
         return autoroute.RouteResult(False, why, attempted=False, pcb=str(pcb))
+    pcb = Path(pcb)
+    try:
+        result = _route_steps_fine(pcb, work_dir=work_dir, timeout=timeout,
+                                   class_layers=class_layers, search=search, fanout=fanout)
+    finally:
+        left = _restore_parts(pcb)
+    if left:
+        result.ok = False
+        result.reason = f"{result.reason}; and {left}" if result.reason else left
+    return result
+
+
+def _restore_parts(pcb: Path) -> str:
+    """Put the fine parts' pads back if they are still drawn small; what
+    went wrong, or nothing. The project file with it, as after every pcbnew
+    save here."""
+    from . import autoroute
+
+    pcb = Path(pcb)
+    if not pcb.with_suffix(FINE_PADS_SUFFIX).is_file():
+        return ""
+    pro = pcb.with_suffix(".kicad_pro")
+    kept = pro.read_bytes() if pro.is_file() else None
+    back = _part_pads(autoroute.find_pcbnew_python(), pcb, None, shrink=False)
+    if kept is not None:
+        pro.write_bytes(kept)
+    return "" if back.returncode == 0 else f"pcbnew could not put the fine parts' pads back: {autoroute._msg(back)}"
+
+
+def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
+                      class_layers: dict[str, list[str]] | None = None,
+                      search: dict | None = None, fanout: list[dict] | None = None):
+    """The route. It may return with a fine part's pads still drawn small;
+    the caller puts them back whatever happened here."""
+    from . import autoroute
+
     pcb = Path(pcb)
     pro = pcb.with_suffix(".kicad_pro")
     home = find_home()
@@ -2142,6 +2670,27 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return result
     rules = _board_rules(pro)
     classes, _ = _classes(pro)
+    # Parts that may be approached closer than the class allows: their pads
+    # drawn that much smaller until the tracks are down (_part_pads). First
+    # of all, so the fan-outs and the band see the board the router will.
+    fine = fine_parts(fanout, classes.get("Default", {}))
+    deltas = {p["ref"]: p["delta"] for p in fine}
+    if fine:
+        shrunk = _part_pads(python, pcb, fine, shrink=True)
+        restore_pro()
+        if shrunk.returncode != 0:
+            result.reason = f"pcbnew could not draw the fine parts' pads small: {autoroute._msg(shrunk)}"
+            return result
+        try:
+            said = json.loads(((shrunk.stdout or "").strip().splitlines() or ["{}"])[-1])
+        except ValueError:
+            said = {}
+        result.extra["part_clearance"] = [
+            {"ref": p["ref"], "clearance": p["clearance"],
+             "class_clearance": round(p["clearance"] + p["delta"], 6),
+             "pads": (said.get(p["ref"]) or [0, 0])[0],
+             **({"sharp_pads": said[p["ref"]][1]} if (said.get(p["ref"]) or [0, 0])[1] else {})}
+            for p in fine]
     edge = rules.get("min_copper_edge_clearance")
     band = isinstance(edge, (int, float)) and edge > 0
     if band:
@@ -2192,7 +2741,13 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
             continue
         if step["script"] == IN_PAD:
             ref, names = step["args"][0], step["args"][1:]
-            placed = _in_pad_vias(python, pcb, ref, names, via_mm=step["via_mm"], drill_mm=step["drill_mm"])
+            via_mm, drill_mm = step["via_mm"], step["drill_mm"]
+            # In a fine part the via is drawn small as its pad is, and gets
+            # its size back with it. Not when that would leave it no ring.
+            d = deltas.get(ref, 0.0)
+            if d and via_mm - 2 * d > drill_mm - d + 0.02:
+                via_mm, drill_mm = round(via_mm - 2 * d, 6), round(drill_mm - d, 6)
+            placed = _in_pad_vias(python, pcb, ref, names, via_mm=via_mm, drill_mm=drill_mm)
             restore_pro()
             if placed.returncode != 0:
                 left = unband()
@@ -2262,6 +2817,42 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     if unbanded.returncode != 0:
         result.reason = f"pcbnew could not remove the edge band: {autoroute._msg(unbanded)}"
         return result
+    # The tracks are down: the fine parts' pads and vias at their real size
+    # again, before a track end is joined to one, a zone filled round one or
+    # the board measured.
+    restored = _restore_parts(pcb)
+    if restored:
+        result.reason = restored
+        return result
+    # Laid narrow to reach a fine part: back to the Default class's width
+    # wherever that fits, before the stitching vias take the room.
+    default_width = classes.get("Default", {}).get("track_width")
+    narrow = narrow_width(fanout, default_width)
+    if narrow is not None:
+        groups, _ = nets_by_class(pcb, pro)
+        gaps = {n: classes[c]["clearance"] for c, ns in groups.items() for n in ns
+                if isinstance(classes.get(c, {}).get("clearance"), (int, float))}
+        edge_mm = edge if isinstance(edge, (int, float)) else 0.5
+        # Not the Default class alone: a power net's tap to a small pad is
+        # necked down to the width this route ran at, and on the Arad board
+        # that left 110 mm of 0.1 mm track on GND and the supply rails, away
+        # from the part the width was for (widened_nets).
+        widened = _widen(python, pcb, widened_nets(groups, classes, class_layers, default_width),
+                         width_mm=default_width, clearances=gaps,
+                         clearance_mm=max([classes.get("Default", {}).get("clearance") or 0.0,
+                                           rules.get("min_clearance") or 0.0]),
+                         hole_mm=rules.get("min_hole_clearance", 0.25), edge_mm=edge_mm)
+        restore_pro()
+        if widened.returncode != 0:
+            result.reason = f"pcbnew could not widen the narrow tracks: {autoroute._msg(widened)}"
+            return result
+        try:
+            rows = json.loads(((widened.stdout or "").strip().splitlines() or ["[]"])[-1])
+        except ValueError:
+            rows = []
+        result.extra["track_widths"] = {
+            "width": default_width, "routed_at": narrow,
+            "by_width": [{"width": w, "segments": n, "length_mm": length} for w, n, length in rows]}
     floor = max([v for v in (rules.get("min_clearance"), classes.get("Default", {}).get("clearance"))
                  if isinstance(v, (int, float))] or [0.0])
     snapped = _snap_terminals(python, pcb, floor)
