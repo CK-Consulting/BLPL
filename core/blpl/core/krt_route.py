@@ -1608,7 +1608,7 @@ def write_part_rules(pcb: Path, fanout, fab: dict | None = None) -> dict | None:
     return said
 
 
-def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subprocess.CompletedProcess:
+def _holed_pad_clearance(python: str, pcb: Path, mm: float | None, *, on: bool) -> subprocess.CompletedProcess:
     """Give every pad with a hole ``mm`` as its own clearance, or take it
     off again. Prints how many pads it changed.
 
@@ -1623,7 +1623,9 @@ def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subp
     alone: which they were is kept beside the board until then, so a pad
     whose library gives it this same figure keeps it, against zones and vias
     as well as tracks (Codex, PR #160). A route that died with the figure on
-    leaves the file, and the next one takes it off the same pads.
+    leaves the file, and the next one takes that figure off the same pads
+    before anything else, whatever fab the project names by then (``mm`` is
+    not read to take it off).
     """
     from . import autoroute
 
@@ -1632,7 +1634,7 @@ def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subp
         change = ("        if has is None:\n"
                   "            pad.SetLocalClearance(want); n += 1; mine.add(key)\n")
         after = ("with open(side, 'w', encoding='utf-8') as f:\n"
-                 "    json.dump(sorted(mine), f)\n")
+                 "    json.dump({'clearance': want, 'pads': sorted(mine)}, f)\n")
     else:
         change = ("        if key in mine and has == want:\n"
                   "            pad.SetLocalClearance(None); n += 1\n")
@@ -1647,11 +1649,15 @@ def _holed_pad_clearance(python: str, pcb: Path, mm: float, *, on: bool) -> subp
         "import json, os, pcbnew\n"
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
         f"side = {side!r}\n"
-        f"want = pcbnew.FromMM({mm!r}); n = 0\n"
+        f"want = pcbnew.FromMM({(mm or 0)!r}); n = 0\n"
         "mine = set()\n"
         "if os.path.isfile(side):\n"
         "    with open(side, encoding='utf-8') as f:\n"
-        "        mine = set(json.load(f))\n"
+        "        kept = json.load(f)\n"
+        "    mine = set(kept['pads'])\n"
+        # Off, the figure is the one the file says was put on: the project
+        # may name another fab by now, or none.
+        + ("" if on else "    want = kept['clearance']\n") +
         "for fp in b.GetFootprints():\n"
         "    for pad in fp.Pads():\n"
         "        if not pad.HasHole():\n"
@@ -2467,10 +2473,15 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
             f"pcbnew could not {'give' if on else 'take from'} the through-hole pads the fab's "
             f"clearance: {autoroute._msg(done)}")
 
-    if ok and pad_gap:
+    # A route that died with the fab's figure on the pads: off first, by
+    # the file it left, even when the project no longer names a fab. Gated
+    # on this run's fab, the figure stayed on the board for good once
+    # fabrication.design_rules was taken out (Codex, PR #160).
+    wrong = pads(False) if ok and pcb.with_suffix(FAB_PADS_SUFFIX).is_file() else ""
+    if ok and pad_gap and not wrong:
         wrong = pads(True)
-        if wrong:
-            return autoroute.RouteResult(False, wrong, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
+    if wrong:
+        return autoroute.RouteResult(False, wrong, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     try:
         result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
                         search=search, retry=retry, fanout=fanout)

@@ -266,6 +266,32 @@ def test_the_pads_with_holes_carry_the_fabs_clearance_while_the_board_is_routed(
     assert not result.ok and "take from the through-hole pads" in result.reason
 
 
+def test_a_figure_left_on_the_pads_by_a_route_that_died_comes_off_whatever_the_project_says_now(tmp_path, monkeypatch):
+    pcb = _board(tmp_path)
+    pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).write_text('{"clearance": 200000, "pads": ["J1|1|0|0"]}')
+    calls = []
+    monkeypatch.setattr(krt_route, "available", lambda: (True, ""))
+    monkeypatch.setattr(autoroute, "find_pcbnew_python", lambda: sys.executable)
+
+    def pads(python, board, mm, *, on):
+        calls.append(("pads", mm, on))
+        if not on:
+            Path(board).with_suffix(krt_route.FAB_PADS_SUFFIX).unlink(missing_ok=True)
+        return subprocess.CompletedProcess([], 0, "1\n", "")
+
+    monkeypatch.setattr(krt_route, "_holed_pad_clearance", pads)
+    monkeypatch.setattr(krt_route, "_route", lambda board, **kw: calls.append("route") or autoroute.RouteResult(
+        True, "", pcb=str(board), extra={}))
+    # The project names no fab any more.
+    assert krt_route.route(pcb, work_dir=tmp_path / "w").ok
+    assert calls == [("pads", None, False), "route"]
+    # And with one: off first, then on for this run, and off after it.
+    pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).write_text('{"clearance": 200000, "pads": []}')
+    calls.clear()
+    krt_route.route(pcb, work_dir=tmp_path / "w", fab=FAB)
+    assert calls == [("pads", 0.2, False), ("pads", 0.2, True), "route", ("pads", 0.2, False)]
+
+
 def test_a_fab_there_are_no_rules_for_stops_the_route_before_it_starts(tmp_path, monkeypatch):
     pcb = _board(tmp_path)
     monkeypatch.setattr(krt_route, "_route", lambda *a, **k: pytest.fail("routed"))
@@ -339,7 +365,8 @@ def test_a_track_is_not_widened_into_a_holed_pads_own_clearance_in_real_pcbnew(t
     assert on.returncode == 0, on.stderr
     assert own()[0] == {"1": 0.2, "2": None, "3": 0.3, "4": 0.2} and on.stdout.strip() == "1"
     # Which pads were given it is kept beside the board until it comes off.
-    assert json.loads(pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).read_text()) == ["J1|1|5000000|25770000"]
+    assert json.loads(pcb.with_suffix(krt_route.FAB_PADS_SUFFIX).read_text()) == {
+        "clearance": 200000, "pads": ["J1|1|5000000|25770000"]}
 
     proc = krt_route._widen(sys.executable, pcb, ["A"], width_mm=0.2, clearances={},
                             clearance_mm=0.15, hole_mm=0.25, edge_mm=0.5)
@@ -363,7 +390,8 @@ def test_a_track_is_not_widened_into_a_holed_pads_own_clearance_in_real_pcbnew(t
     assert krt_route._fill(sys.executable, pcb).returncode == 0
     assert pour_gap() == 0.2
 
-    off = krt_route._holed_pad_clearance(sys.executable, pcb, 0.2, on=False)
+    # Off by the figure the file kept, not the one asked for now.
+    off = krt_route._holed_pad_clearance(sys.executable, pcb, None, on=False)
     assert off.returncode == 0, off.stderr
     # Off pad 1 alone: pad 4 had 0.2 before the route and still has.
     assert own()[0] == {"1": None, "2": None, "3": 0.3, "4": 0.2} and off.stdout.strip() == "1"
