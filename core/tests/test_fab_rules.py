@@ -100,6 +100,16 @@ def test_a_class_a_condition_cannot_name_takes_the_rule_out_and_is_said():
     assert not any('odd' in line for line in low["lines"])
 
 
+def test_a_rule_file_with_an_escaped_quote_in_a_string_is_read_whole():
+    rules = fab_rules.parse('(version 1)\n# a comment (with a paren\n'
+                            '(rule "say \\"hi\\""\n  # another\n'
+                            '  (condition "A.Name == \\"x\\" && A.Type == \'Pad\'")\n'
+                            '  (constraint clearance (min 0.2mm)))\n')
+    assert rules == [('say "hi"', None, 'A.Name == "x" && A.Type == \'Pad\'', [("clearance", {"min": 0.2})])]
+    # And written back, it reads the same.
+    assert fab_rules.parse("\n".join(fab_rules.text(rules))) == rules
+
+
 def test_strings_are_written_by_the_s_expression_writer():
     from blpl.emitter import sexpr
 
@@ -120,6 +130,13 @@ def test_a_size_that_only_costs_more_is_a_warning():
     assert lines[at + 1] == "  (severity warning)"
     at = lines.index('(rule "JLCPCB: PTH Annular Ring"')
     assert "severity" not in lines[at + 1]
+    # And before every limit: KiCad applies the last rule that matches, and
+    # upstream's order let a 0.125 mm ring on a plated pad past the 0.15 limit.
+    names = [n for n, *_ in asked["rules"]]
+    costs = [i for i, n in enumerate(names) if "Avoid" in n or "extra cost" in n]
+    assert costs == [0, 1] and names.index("JLCPCB: PTH Annular Ring") > 1
+    upstream = [n for n, *_ in fab_rules.parse(fab_rules.source_text("jlcpcb", "4L-1oz"))]
+    assert upstream.index("JLCPCB: Avoid 4-Wire Kelvin Test") > upstream.index("JLCPCB: PTH Annular Ring")
 
 
 def test_jlcpcbs_own_guides_ask_more_than_its_table_in_two_places():

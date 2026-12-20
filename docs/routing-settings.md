@@ -394,7 +394,8 @@ asked for. Each rule is kept only where it asks for more than the board does:
   edge clearance, minimum track width) is left out;
 - a preferred value, such as the impedance presets, is left out: it is not
   a limit;
-- a size the fab makes at extra cost is a warning, not an error.
+- a size the fab makes at extra cost is a warning, not an error, and is
+  written before every limit, so a limit of the same kind always decides.
 - the silk-to-pad clearance is left out. The fab clips silk over a pad
   opening itself, and KiCad's own library footprints sit 0.14 mm from it where
   JLCPCB prints 0.15, so the rule fails a board for its stock parts. The text

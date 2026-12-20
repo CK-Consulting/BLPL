@@ -70,8 +70,17 @@ _JLCPCB_MORE = {
 LEFT_OUT = ("silk_clearance",)
 
 # Not limits: a size the fab makes and charges more for. A warning, so the
-# board that chose it still passes and the choice is still said.
+# board that chose it still passes and the choice is still said. Written
+# before every limit, because KiCad applies the last rule that matches:
+# upstream has "Avoid 4-Wire Kelvin Test" (a 0.125 mm ring) after "PTH
+# Annular Ring" (0.15 mm), and a pad with a 0.125 mm ring matched both and
+# passed (Codex, PR #160). First, a warning is only ever what is left when
+# no limit of the same kind speaks.
 _COST = ("extra cost", "Avoid ")
+
+
+def _is_cost(name: str) -> bool:
+    return any(mark in name for mark in _COST)
 
 
 def variant(layers: int, copper_outer_oz: float | None) -> str:
@@ -92,40 +101,6 @@ def source_text(fab: str, which: str) -> str:
     return (DATA / prefix / name).read_text(encoding="utf-8")
 
 
-def _forms(text: str) -> list[list]:
-    """The top-level forms of a .kicad_dru as nested lists of strings; a
-    quoted string keeps its quotes off and a marker on, as ('"', value)."""
-    out: list[list] = []
-    stack: list[list] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == "#":
-            i = text.find("\n", i)
-            i = n if i < 0 else i
-        elif c == "(":
-            stack.append([])
-            i += 1
-        elif c == ")":
-            done = stack.pop()
-            (stack[-1] if stack else out).append(done)
-            i += 1
-        elif c == '"':
-            j = text.index('"', i + 1)
-            stack[-1].append(('"', text[i + 1:j]))
-            i = j + 1
-        elif c.isspace():
-            i += 1
-        else:
-            j = i
-            while j < n and not text[j].isspace() and text[j] not in "()":
-                j += 1
-            if stack:
-                stack[-1].append(text[i:j])
-            i = j
-    return out
-
-
 def _mm(token) -> float | None:
     """'0.15mm' or '5mil' as mm."""
     m = re.fullmatch(r"(-?\d+(?:\.\d+)?)(mm|mil|in)?", token if isinstance(token, str) else "")
@@ -138,25 +113,32 @@ def parse(text: str) -> list[tuple]:
     """A rule file as [(name, layer, condition, [(constraint, values)])].
 
     ``values`` is {'min': mm, 'max': mm, 'opt': mm} for a sized constraint
-    and {'assert': expression} for an assertion.
+    and {'assert': expression} for an assertion. A quoted layer is
+    ('"', name), a bare one (inner, outer) the word.
+
+    Read by the s-expression parser the KiCad files are, once the comment
+    lines, which are not s-expressions, are out (Codex, PR #160).
     """
+    from ..emitter import sexpr
+
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     rules = []
-    for form in _forms(text):
-        if not form or form[0] != "rule":
+    for form in sexpr.parse_all(body):
+        if not isinstance(form, list) or sexpr.head(form) != "rule" or len(form) < 2:
             continue
-        name = form[1][1] if isinstance(form[1], tuple) else str(form[1])
+        name = sexpr.unquote(form[1]) if isinstance(form[1], str) else ""
         layer = condition = None
         constraints = []
         for part in form[2:]:
-            if not isinstance(part, list) or not part:
-                continue
-            if part[0] == "layer":
-                layer = part[1]
-            elif part[0] == "condition":
-                condition = part[1][1]
-            elif part[0] == "constraint":
+            tag = sexpr.head(part) if isinstance(part, list) else None
+            if tag == "layer" and len(part) > 1 and isinstance(part[1], str):
+                layer = ('"', sexpr.unquote(part[1])) if part[1].startswith('"') else part[1]
+            elif tag == "condition" and len(part) > 1 and isinstance(part[1], str):
+                condition = sexpr.unquote(part[1])
+            elif tag == "constraint" and len(part) > 1:
                 if part[1] == "assertion":
-                    constraints.append(("assertion", {"assert": part[2][1]}))
+                    if len(part) > 2 and isinstance(part[2], str):
+                        constraints.append(("assertion", {"assert": sexpr.unquote(part[2])}))
                     continue
                 values = {}
                 for v in part[2:]:
@@ -231,7 +213,7 @@ def text(rules: list[tuple]) -> list[str]:
     lines: list[str] = []
     for name, layer, condition, constraints in rules:
         lines += ["", f"(rule {quote(name)}"]
-        if any(mark in name for mark in _COST):
+        if _is_cost(name):
             lines.append("  (severity warning)")
         if layer:
             lines.append(f"  (layer {layer if isinstance(layer, str) else quote(layer[1])})")
@@ -260,6 +242,7 @@ def for_board(fab: str, *, layers: int, copper_outer_oz: float | None,
         rules += _JLCPCB_MORE["*"] + _JLCPCB_MORE.get(which, [])
     left: list[dict] = []
     rules = floors(rules, classes, board_rules, left)
+    rules = [r for r in rules if _is_cost(r[0])] + [r for r in rules if not _is_cost(r[0])]
     return {"fab": fab, "variant": which, "rules": rules, "lines": text(rules), "left_out": left}
 
 
