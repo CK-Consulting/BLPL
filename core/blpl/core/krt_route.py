@@ -641,13 +641,15 @@ def _fanout_steps(pcb: Path, pro: Path, planes: dict[str, list[str]],
             names = entry.get("pads") or enclosed_pads(named.get(ref, []))
             # The entry's own via when it names one: the class's is the
             # size for the whole board, and a via in a pad should not be
-            # wider than the pad. The clearance stays the class's even for
-            # a part with its own: its pads are drawn that much smaller
-            # while it routes (_part_pads), so the same sum comes out.
+            # wider than the pad. The part's own clearance when it is the
+            # closer one: these are the part's own pads and the vias under
+            # it, which is what that clearance is for, and choosing by the
+            # class's left out vias the part's rules allow (Codex, PR #158).
             via_mm = entry.get("via_dia", default.get("via_diameter", 0.6))
             place, left = in_pad_vias(
                 named.get(ref, []), names, via_mm=via_mm,
-                clearance_mm=default.get("clearance", 0.2), skip_nets=controlled | set(planes))
+                clearance_mm=min(default.get("clearance", 0.2), entry.get("clearance", float("inf"))),
+                skip_nets=controlled | set(planes))
             if not entry.get("pads"):
                 # Chosen by position, so a pad with no net or on a plane is
                 # simply not one of them: only "no room" is worth saying.
@@ -1267,6 +1269,10 @@ def _widen(python: str, pcb: Path, nets: list[str], *, width_mm: float, clearanc
         "            if t.IsOnLayer(l):\n"
         "                s = t.GetEffectiveShape(l)\n"
         "                others[l].append([s, box(s), t.GetNetname()])\n"
+        # Its hole too: a wider track can keep its clearance to a via's
+        # copper and lose the board's to its hole (Codex, PR #158).
+        "        s = pcbnew.SHAPE_CIRCLE(t.GetPosition(), t.GetDrillValue() // 2)\n"
+        "        holes.append([s, box(s), t.GetNetname()])\n"
         "        continue\n"
         "    l = t.GetLayer()\n"
         "    if l not in others:\n"

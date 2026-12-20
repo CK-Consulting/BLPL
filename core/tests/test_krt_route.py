@@ -1945,6 +1945,19 @@ def test_two_vias_chosen_together_clear_each_other_and_not_only_the_pads():
     assert [l["pad"] for l in left] == ["2"] and "0.100 mm from 1's via" in left[0]["reason"]
 
 
+def test_a_parts_own_clearance_is_what_its_vias_are_chosen_by(layered):
+    """A via 0.05 mm inside the class clearance of the next pad is one the
+    part's own clearance allows (Codex, PR #158)."""
+    board = _with_pads(layered, {"U1": (3, 3, lambda r, c: f"N{r}{c}")})
+    pro = board.with_suffix(".kicad_pro")
+    gap = krt_route.nets_by_class(board, pro)[1]["Default"]["clearance"]
+    via = round(2 * (0.8 - (gap - 0.05)), 3)   # pads 1 mm apart, 0.4 mm across
+    entry = {"ref": "U1", "escape": "inpad", "via_dia": via, "via_drill": 0.2}
+    args = lambda e: [s for s in krt_route.plan(board, pro, {}, fanout=[e]) if s["script"] == krt_route.IN_PAD][0]["args"]
+    assert args(entry) == ["U1"]
+    assert args({**entry, "clearance": round(gap - 0.1, 3)}) == ["U1", "5"]
+
+
 def test_an_inpad_fanout_is_a_via_step_at_the_default_class_before_anything_routes(layered):
     board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "GND" if (r, c) == (0, 0) else "SPI_SCK"),
                                  "U2": (3, 3, lambda r, c: "GND")})
@@ -2838,6 +2851,13 @@ def test_tracks_are_widened_where_there_is_room_and_nowhere_else_in_real_pcbnew(
     track("C", 0, 5.3, 10, 5.3)
     track("D", 0, 10, 16, 10)               # long, and tight only beside the pad at x = 1
     track("P", 0, 15, 10, 15)               # not one of the nets asked for
+    track("A", 0, 20, 10, 20)               # 0.48 mm from a via's centre: clears its copper at 0.2, not its hole
+    via = pcbnew.PCB_VIA(board)
+    board.Add(via)
+    via.SetPosition(pcbnew.VECTOR2I(mm(5), mm(20.48)))
+    via.SetWidth(pcbnew.F_Cu, mm(0.4))
+    via.SetDrill(mm(0.3))
+    via.SetNet(nets["P"])
     fp = pcbnew.FOOTPRINT(board)
     fp.SetReference("R1")
     board.Add(fp)
@@ -2858,6 +2878,11 @@ def test_tracks_are_widened_where_there_is_room_and_nowhere_else_in_real_pcbnew(
     after = pcbnew.LoadBoard(str(pcb))
     by_net: dict[str, list] = {}
     for t in after.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T:
+            continue
+        if round(pcbnew.ToMM(t.GetStart().y), 2) == 20:
+            by_net.setdefault("hole", []).append((pcbnew.ToMM(t.GetStart().x), pcbnew.ToMM(t.GetEnd().x), pcbnew.ToMM(t.GetWidth())))
+            continue
         by_net.setdefault(t.GetNetname(), []).append(
             (round(pcbnew.ToMM(t.GetStart().x), 3), round(pcbnew.ToMM(t.GetEnd().x), 3), pcbnew.ToMM(t.GetWidth())))
     assert by_net["A"] == [(0, 10, 0.2)] and by_net["P"] == [(0, 10, 0.1)]
@@ -2867,5 +2892,10 @@ def test_tracks_are_widened_where_there_is_room_and_nowhere_else_in_real_pcbnew(
     assert d[0][0] == 0 and d[-1][1] == 16 and all(a[1] == b[0] for a, b in zip(d, d[1:]))
     narrow = [seg for seg in d if seg[2] < 0.2]
     assert narrow and all(seg[1] <= 2 for seg in narrow) and all(seg[2] == 0.2 for seg in d if seg[0] >= 2)
+    # Beside the via: 0.18 mm from its copper at 0.2 mm wide, which the class
+    # allows, and 0.23 mm from its hole, which the board does not.
+    beside = [seg for seg in by_net["hole"] if seg[0] <= 5 <= seg[1]]
+    assert beside and all(seg[2] < 0.2 for seg in beside) and any(seg[2] == 0.2 for seg in by_net["hole"])
     rows = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert sum(r[1] for r in rows) == len(d) + 3 and round(sum(r[2] for r in rows), 2) == 46.0
+    assert sum(r[1] for r in rows) == len(d) + 3 + len(by_net["hole"])
+    assert round(sum(r[2] for r in rows), 2) == 56.0
