@@ -749,7 +749,11 @@ def run_gate(pipeline_dir: Path, out_dir: Path, board: str | None = None) -> dic
         return {"ok": False, "skipped": True, "reason": "kicad-happy is not available"}
 
     # Where Stage 8 writes it: review/, or review.<board>/ on a multi-board project.
-    review = Path(pipeline_dir) / ("review" if board is None else f"review.{board}")
+    # Absolute, because the gate script is run from its own folder: with
+    # `--project-dir .` these were relative, the script looked for them beside
+    # itself, and a board that had been analyzed was reported as unexamined.
+    pipeline_dir, out_dir = Path(pipeline_dir).resolve(), Path(out_dir).resolve()
+    review = pipeline_dir / ("review" if board is None else f"review.{board}")
     sch = review / "schematic.json"
     pcb = review / "pcb.json"
     missing = [p.name for p in (sch, pcb) if not p.is_file()]

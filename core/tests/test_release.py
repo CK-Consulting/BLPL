@@ -342,6 +342,39 @@ def test_the_gate_reads_stage8s_output_for_the_board_asked_about(tmp_path, monke
     assert "no analyzer output" not in str(gate.get("reason", ""))
 
 
+def test_the_gate_finds_its_files_when_the_project_was_named_by_a_relative_path(tmp_path, monkeypatch) -> None:
+    """`--project-dir .` made every path the gate was handed relative, and the
+    gate script runs from its own folder, so it looked for the analyzer output
+    beside itself, found none, and the release said the gate was skipped."""
+    from blpl.agent import kicad_happy
+
+    scripts = tmp_path / "kh" / "skills" / "kicad" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "fab_release_gate.py").write_text(
+        "import argparse, json\n"
+        "p = argparse.ArgumentParser()\n"
+        "for a in ('--schematic', '--pcb', '--output'):\n"
+        "    p.add_argument(a)\n"
+        "a = p.parse_args()\n"
+        "json.load(open(a.schematic)); json.load(open(a.pcb))\n"
+        "json.dump({'status': 'pass'}, open(a.output, 'w'))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(kicad_happy, "find_kicad_happy", lambda: tmp_path / "kh")
+    proj = tmp_path / "proj"
+    (proj / ".pipeline" / "review").mkdir(parents=True)
+    (proj / "out").mkdir()
+    for name in ("schematic.json", "pcb.json"):
+        (proj / ".pipeline" / "review" / name).write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(proj)
+
+    gate = release.run_gate(Path(".pipeline"), Path("out"))
+
+    assert gate == {"status": "pass", "ok": True, "skipped": False}
+    assert (proj / "out" / "fab_gate.json").is_file()
+    assert not (scripts / "out").exists()
+
+
 def test_the_manifest_records_what_was_left_for_fitting_by_hand(project, monkeypatch) -> None:
     """So that regenerating the assembly files from this package (blpl
     bom-assembly) leaves out the same parts (Codex, PR #82)."""
