@@ -386,8 +386,10 @@ def in_pad_vias(pads: list[tuple[str, float, float, str, float, float, bool]], n
     net, one whose net is in ``skip_nets`` (a plane's, which the plane step
     connects; an impedance-controlled one, which takes no via), or one where
     the via's copper would come closer than ``clearance_mm`` to another
-    net's pad: a 0.5 mm via in a 0.4 mm pad is wider than the pad, and what
-    it has to clear is the neighbour.
+    net's pad or to a via already chosen here: a 0.5 mm via in a 0.4 mm pad
+    is wider than the pad, and what it has to clear is the neighbour. Two
+    0.3 mm pads 0.6 mm apart each clear the other's copper with such a via
+    and not the other's via (Codex, PR #157); the pad named first keeps its.
     """
     import math
 
@@ -395,6 +397,7 @@ def in_pad_vias(pads: list[tuple[str, float, float, str, float, float, bool]], n
     for p in pads:
         by_name.setdefault(p[0], []).append(p)
     place: list[str] = []
+    chosen: list[tuple[str, float, float, str]] = []
     left: list[dict] = []
     for name in names:
         for p in by_name.get(name) or [None]:
@@ -416,11 +419,18 @@ def in_pad_vias(pads: list[tuple[str, float, float, str, float, float, bool]], n
                     gap = math.hypot(max(abs(q[1] - x) - q[4] / 2, 0), max(abs(q[2] - y) - q[5] / 2, 0)) - via_mm / 2
                     if gap < clearance_mm - 1e-6 and (near is None or gap < near[1]):
                         near = (q[0], gap)
+                for other, ox, oy, onet in chosen:
+                    gap = math.hypot(ox - x, oy - y) - via_mm
+                    if onet != net and gap < clearance_mm - 1e-6 and (near is None or gap < near[1]):
+                        near = (f"{other}'s via", gap)
                 if near:
+                    what = near[0] if near[0].endswith("via") else f"pad {near[0]}"
                     left.append({"pad": name, "reason": f"a {via_mm:g} mm via would be {max(near[1], 0):.3f} mm "
-                                                        f"from pad {near[0]}; the clearance is {clearance_mm:g}"})
-                elif name not in place:
-                    place.append(name)
+                                                        f"from {what}; the clearance is {clearance_mm:g}"})
+                else:
+                    chosen.append((name, x, y, net))
+                    if name not in place:
+                        place.append(name)
     return place, left
 
 
@@ -1105,11 +1115,14 @@ def _via_band_areas(python: str, pcb: Path, rects: list | None) -> subprocess.Co
 def _in_pad_vias(python: str, pcb: Path, ref: str, names: list[str], *,
                  via_mm: float, drill_mm: float) -> subprocess.CompletedProcess:
     """A through via at the centre of each pad ``names`` of ``ref``, on the
-    pad's net. Prints how many it placed.
+    pad's net. Prints how many it placed, then how many of the pads had
+    their net's via on them already.
 
     Through, whichever side the part is on: the via is the pad's way to
     every other layer, and the router picks the one it leaves on. A pad
-    that already has a via on it keeps that one."""
+    that already has a via on it keeps that one, and counts: routed again,
+    a board is no less fanned out, and its vias are still in pads for the
+    fab to fill (Codex, PR #157)."""
     from . import autoroute
 
     return autoroute._pcbnew(python, (
@@ -1117,19 +1130,23 @@ def _in_pad_vias(python: str, pcb: Path, ref: str, names: list[str], *,
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
         f"fp = b.FindFootprintByReference({ref!r})\n"
         f"names = set({list(names)!r})\n"
-        "have = {(v.GetPosition().x, v.GetPosition().y) for v in b.GetTracks() if v.Type() == pcbnew.PCB_VIA_T}\n"
-        "n = 0\n"
+        "have = {(v.GetPosition().x, v.GetPosition().y): v.GetNetCode()\n"
+        "        for v in b.GetTracks() if v.Type() == pcbnew.PCB_VIA_T}\n"
+        "n = kept = 0\n"
         "for pad in (fp.Pads() if fp else []):\n"
         "    at = pad.GetPosition()\n"
-        "    if pad.GetNumber() not in names or (at.x, at.y) in have:\n"
+        "    if pad.GetNumber() not in names:\n"
+        "        continue\n"
+        "    if (at.x, at.y) in have:\n"
+        "        kept += have[(at.x, at.y)] == pad.GetNetCode()\n"
         "        continue\n"
         "    v = pcbnew.PCB_VIA(b)\n"
         "    b.Add(v)\n"
         f"    v.SetPosition(at); v.SetWidth(pcbnew.FromMM({via_mm!r})); v.SetDrill(pcbnew.FromMM({drill_mm!r}))\n"
         "    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu); v.SetNetCode(pad.GetNetCode())\n"
-        "    have.add((at.x, at.y)); n += 1\n"
+        "    have[(at.x, at.y)] = pad.GetNetCode(); n += 1\n"
         f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
-        "print(n)\n"
+        "print(n, kept)\n"
     ))
 
 
@@ -2187,14 +2204,15 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                     if unbanded.returncode != 0:
                         result.reason += f"; and pcbnew could not remove the edge band: {autoroute._msg(unbanded)}"
                 return result
-            count = ((placed.stdout or "").strip().splitlines() or ["0"])[-1]
-            count = int(count) if count.isdigit() else 0
+            # Placed now, and there already: both are vias in this part's pads.
+            counts = ((placed.stdout or "").strip().splitlines() or ["0"])[-1].split()
+            count = sum(int(c) for c in counts if c.isdigit())
             result.extra.setdefault("fanout", []).append({
                 "ref": ref, "escape": "inpad", "escaped": count, "requested": len(names),
                 **({"pads": names} if names else {}),
                 **({"left": step["left"]} if step.get("left") else {}),
                 **({} if names else {"reason": "no enclosed pad of this part takes a via"})})
-            log.append(f"$ vias in {ref}'s pads {', '.join(names) or '(none)'}: {count} placed")
+            log.append(f"$ vias in {ref}'s pads {', '.join(names) or '(none)'}: {' '.join(counts)} (placed, there already)")
             continue
         script = str(home / "py_router" / step["script"])
         target = ([str(pcb), str(pcb)] if step["script"] == "route_planes.py"

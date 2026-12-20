@@ -1934,6 +1934,17 @@ def test_a_via_that_would_not_clear_the_next_pad_is_left_out_and_said():
     assert krt_route.in_pad_vias(same, ["J3"], via_mm=0.5, clearance_mm=0.35)[0] == ["J3"]
 
 
+def test_two_vias_chosen_together_clear_each_other_and_not_only_the_pads():
+    """Two 0.3 mm pads 0.6 mm apart: each 0.5 mm via is 0.2 mm from the other
+    pad's copper and 0.1 mm from the other via (Codex, PR #157)."""
+    pads = [("1", 0.0, 0.0, "A", 0.3, 0.3, True), ("2", 0.6, 0.0, "B", 0.3, 0.3, True),
+            ("3", 1.2, 0.0, "B", 0.3, 0.3, True)]
+    place, left = krt_route.in_pad_vias(pads, ["1", "2", "3"], via_mm=0.5, clearance_mm=0.15)
+    # The first named keeps its via; 3 is on 2's net and clear of 1's via.
+    assert place == ["1", "3"]
+    assert [l["pad"] for l in left] == ["2"] and "0.100 mm from 1's via" in left[0]["reason"]
+
+
 def test_an_inpad_fanout_is_a_via_step_at_the_default_class_before_anything_routes(layered):
     board = _with_pads(layered, {"U1": (3, 3, lambda r, c: "GND" if (r, c) == (0, 0) else "SPI_SCK"),
                                  "U2": (3, 3, lambda r, c: "GND")})
@@ -2042,7 +2053,7 @@ def test_an_inpad_fanout_places_its_vias_first_and_reports_them(layered, tmp_pat
 
     def in_pad(python, pcb, ref, names, *, via_mm, drill_mm):
         calls.append(("vias", ref, names, via_mm, drill_mm))
-        return subprocess.CompletedProcess([], 0, f"{len(names)}\n", "")
+        return subprocess.CompletedProcess([], 0, f"{len(names)} 0\n", "")
 
     def run(cmd, t):
         calls.append(Path(cmd[1]).name)
@@ -2056,6 +2067,12 @@ def test_an_inpad_fanout_places_its_vias_first_and_reports_them(layered, tmp_pat
     # Vias in pads on a board not ordered filled and capped is a finding;
     # ordered so, there is none.
     assert krt_route.fanout_review(result.extra, {"via_protection": "filled_capped"}) == []
+    # Routed again, the vias are there already: still escaped, still vias in
+    # pads, and no finding that the fan-out did nothing (Codex, PR #157).
+    monkeypatch.setattr(krt_route, "_in_pad_vias", lambda *a, **k: subprocess.CompletedProcess([], 0, "0 1\n", ""))
+    again = krt_route.route(board, work_dir=tmp_path / "w2", fanout=[{"ref": "U1", "escape": "inpad"}])
+    assert again.extra["fanout"][0]["escaped"] == 1
+    assert [f["rule_id"] for f in krt_route.fanout_review(again.extra, {})] == ["FO-002"]
     for fab in (None, {}, {"via_protection": "tented"}):
         found = krt_route.fanout_review(result.extra, fab)
         assert [f["rule_id"] for f in found] == ["FO-002"] and "filled_capped" in found[0]["recommendation"]
@@ -2063,7 +2080,7 @@ def test_an_inpad_fanout_places_its_vias_first_and_reports_them(layered, tmp_pat
 
 def test_an_inpad_fanout_with_no_pad_to_take_a_via_is_a_finding(layered, tmp_path, monkeypatch):
     board = _with_pads(layered, {"U1": (2, 5, lambda r, c: "SPI_SCK")})  # two rows: all outline
-    ok = lambda *a, **k: subprocess.CompletedProcess([], 0, "0\n", "")
+    ok = lambda *a, **k: subprocess.CompletedProcess([], 0, "0 0\n", "")
     _routing(monkeypatch, tmp_path, ok, ok)
     result = krt_route.route(board, work_dir=tmp_path / "w", fanout=[{"ref": "U1", "escape": "inpad"}])
     assert result.ok and result.extra["fanout"][0]["escaped"] == 0
@@ -2115,7 +2132,7 @@ def test_the_vias_land_on_the_named_pads_of_a_part_on_either_side(tmp_path):
     for _ in range(2):
         proc = krt_route._in_pad_vias(sys.executable, pcb, "U1", ["J3", "J5"], via_mm=0.5, drill_mm=0.2)
         assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip().splitlines()[-1] == "0"  # the second run: both pads have theirs
+    assert proc.stdout.strip().splitlines()[-1] == "0 2"  # the second run: both pads have theirs
     after = pcbnew.LoadBoard(str(pcb))
     pads = {p.GetNumber(): p for p in after.FindFootprintByReference("U1").Pads()}
     vias = [v for v in after.GetTracks() if v.Type() == pcbnew.PCB_VIA_T]
