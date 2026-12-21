@@ -47,7 +47,7 @@ ALLOWED_SUFFIXES = {
     # references
     ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
     # KiCad projects and libraries
-    ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_prl", ".kicad_wks",
+    ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_prl", ".kicad_wks", ".kicad_dru",
     ".kicad_sym", ".kicad_mod", ".net", ".lib",
     # fab outputs someone may want to keep with the design
     ".gbr", ".drl", ".pos", ".step", ".stp", ".wrl",

@@ -5621,7 +5621,7 @@ _INLINE_BINARY = {
 # shows the characters instead of interpreting them.
 _INLINE_TEXT = {
     ".md", ".markdown", ".txt", ".yaml", ".yml", ".json", ".csv", ".mmd", ".mermaid",
-    ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_sym", ".kicad_mod", ".net", ".log",
+    ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_sym", ".kicad_mod", ".kicad_dru", ".net", ".log",
 }
 
 

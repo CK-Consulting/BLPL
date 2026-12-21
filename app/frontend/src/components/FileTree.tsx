@@ -996,7 +996,9 @@ export function destinationFor(node: TreeNode): "text" | "kicad" | "pdf" | "brow
   if (/\.(kicad_pcb|kicad_sch)$/.test(name)) return "kicad";
   if (name.endsWith(".pdf")) return "pdf";
   if (/\.(mmd|mermaid)$/.test(name)) return "text";
-  if (/\.(md|markdown|ya?ml|toml|json|txt|csv|log|ini|cfg|net|nanorc|tb)$/.test(name)) return "text";
+  // KiCad's custom rules are short and written to be read: which fab limit and
+  // which part's rule is in force on the board. No renderer; they are the text.
+  if (/\.(md|markdown|ya?ml|toml|json|txt|csv|log|ini|cfg|net|nanorc|tb|kicad_dru)$/.test(name)) return "text";
   // No extension and small enough to be a note rather than a blob: README,
   // LICENSE, Makefile. Guessing wrong here costs a wasted tab, not data.
   if (!name.includes(".") && (node.bytes ?? 0) < 512 * 1024) return "text";

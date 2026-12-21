@@ -786,6 +786,8 @@ export type Fabrication = {
   gold_fingers?: false | { bevel_deg?: number };
   via_protection?: string;
   castellated?: boolean;
+  /** The fab whose published limits routing holds the board to. */
+  design_rules?: string;
 };
 
 export type BoardConfig = {

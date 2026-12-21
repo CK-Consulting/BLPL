@@ -1639,6 +1639,18 @@ def test_a_recorded_binding_survives_a_nested_file(tmp_path) -> None:
     assert got.path.parent.name == "rf-switches"
 
 
+def test_the_custom_rules_file_is_served_as_text_and_can_be_imported() -> None:
+    """A routed board has a .kicad_dru beside it. It was served as an opaque
+    download, and an imported KiCad project lost it: the board then loaded
+    without the rules it was routed to."""
+    pytest.importorskip("fastapi")
+    from app import importer
+    from app.main import _blob_disposition
+
+    assert _blob_disposition(Path("kicad/core.kicad_dru")) == ("text/plain; charset=utf-8", True)
+    assert ".kicad_dru" in importer.ALLOWED_SUFFIXES
+
+
 def test_vis_is_design_work_not_other() -> None:
     """A project's architecture drawing is usually the first thing made and the
     thing most returned to. Filed under "other" it sits behind a fold with the

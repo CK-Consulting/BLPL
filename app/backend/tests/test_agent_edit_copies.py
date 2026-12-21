@@ -47,6 +47,16 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_the_custom_rules_are_copied_with_the_board(project):
+    """KiCad reads the .kicad_dru named after the project. A copy made without
+    one is checked without the fab's and the parts' rules, so it reports fewer
+    violations than the board it was copied from."""
+    rules = '(version 1)\n(rule "fab" (constraint clearance (min 0.2mm)))\n'
+    (project / "kicad/b.kicad_dru").write_text(rules)
+    run(edit_copies._make_edit_copies(_ctx(project), {}))
+    assert (project / "kicad/b_edit.kicad_dru").read_text() == rules
+
+
 def test_copies_are_made_beside_the_originals_and_never_overwritten_unasked(project):
     ctx = _ctx(project)
     out = run(edit_copies._make_edit_copies(ctx, {}))

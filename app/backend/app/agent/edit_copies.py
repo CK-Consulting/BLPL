@@ -33,7 +33,10 @@ from ..sandbox import toolrun
 from .toolspec import ToolContext, ToolDenied, ToolSpec
 
 #: What an edit copy can be. The project file is JSON, the others s-expressions.
-COPYABLE = (".kicad_pcb", ".kicad_sch", ".kicad_pro")
+#: The custom rules go with the board: KiCad reads the .kicad_dru named after
+#: the project, so a copy without one is checked without the fab's and the
+#: parts' rules and reports fewer violations than the original would.
+COPYABLE = (".kicad_pcb", ".kicad_sch", ".kicad_pro", ".kicad_dru")
 #: Files a copy needs beside it to resolve its libraries.
 _SIDECARS = ("sym-lib-table", "fp-lib-table")
 EDIT_SUFFIX = "_edit"
