@@ -817,6 +817,26 @@ describe("fabrication, as fields", () => {
     });
   });
 
+  it("offers the fab whose limits the board is held to", async () => {
+    // fabrication.design_rules could only be set by editing project.yaml by
+    // hand, and the form dropped nothing but showed nothing either.
+    const config = await saved(() => {
+      fireEvent.change(screen.getByLabelText("Fab design rules"), { target: { value: "jlcpcb" } });
+    });
+    expect(config.fabrication).toEqual({ design_rules: "jlcpcb" });
+  });
+
+  it("shows the fab already chosen, and choosing none removes the key", async () => {
+    const config = await saved(
+      () => {
+        expect((screen.getByLabelText("Fab design rules") as HTMLSelectElement).value).toBe("pcbway");
+        fireEvent.change(screen.getByLabelText("Fab design rules"), { target: { value: "" } });
+      },
+      { config: { ...CONFIG.config, fabrication: { design_rules: "pcbway" } } },
+    );
+    expect(config).not.toHaveProperty("fabrication");
+  });
+
   it("keeps no apart from not specified", async () => {
     const config = await saved(() => {
       fireEvent.change(screen.getByLabelText("Gold fingers"), { target: { value: "no" } });

@@ -28,6 +28,14 @@ const VIA_PROTECTION: [string, string][] = [
   ["filled_capped", "Filled and capped (Type VII)"],
 ];
 
+// Unlike the rest of this form, this one changes the board: routing writes the
+// fab's published limits into the board's KiCad custom rules (.kicad_dru).
+const DESIGN_RULES: [string, string][] = [
+  ["jlcpcb", "JLCPCB"],
+  ["pcbway", "PCBWay"],
+  ["generic", "Generic (stricter of the two)"],
+];
+
 /** A value from the file that the list does not offer is shown, not lost. */
 const withCurrent = <T,>(list: T[], current: T | undefined): T[] =>
   current === undefined || list.includes(current) ? list : [...list, current];
@@ -69,7 +77,8 @@ export function FabricationFields({
       <p className="muted small">
         Printed in <code>board-specs.md</code> at the root of every release package, for the quote
         forms that read none of it from KiCad files. Anything not specified is listed there as left to
-        the fab's standard.
+        the fab's standard. <em>Fab design rules</em> is the one field here that changes the board: the
+        next routing run holds it to that fab's limits.
       </p>
       <div className="field-row">
         <label>
@@ -204,6 +213,24 @@ export function FabricationFields({
             <option value="">not specified</option>
             <option value="no">no</option>
             <option value="yes">yes</option>
+          </select>
+        </label>
+        <label>
+          <span>Fab design rules</span>
+          <select
+            value={fab.design_rules ?? ""}
+            onChange={(e) => set("design_rules", e.target.value || undefined)}
+            title="Hold the board to this fab's published limits: routing writes them into the board's KiCad custom rules (.kicad_dru) wherever they ask for more than the board's own net classes, and keeps tracks the fab's distance from through-hole pads. The table follows the layer count and outer copper weight. KiCad Routing Tools only; takes effect at the next routing run."
+          >
+            <option value="">not specified (none)</option>
+            {withCurrent(
+              DESIGN_RULES.map(([v]) => v),
+              fab.design_rules,
+            ).map((v) => (
+              <option key={v} value={v}>
+                {DESIGN_RULES.find(([k]) => k === v)?.[1] ?? v}
+              </option>
+            ))}
           </select>
         </label>
       </div>

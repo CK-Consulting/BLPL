@@ -152,6 +152,13 @@ describe("where a click lands", () => {
     expect(destinationFor(node("a.step"))).toBe("browser");
   });
 
+  it("shows the board's custom rules as text", () => {
+    // The .kicad_dru beside a routed board says which fab limits and which
+    // parts' rules are in force. It was offered as a download, so the one
+    // KiCad file written to be read was the one the app could not show.
+    expect(destinationFor(node("core.kicad_dru"))).toBe("text");
+  });
+
   it("sends a PDF to the pane that says whether it may open, never straight to the browser", () => {
     // Straight to the browser was window.open on the raw file: a PDF nobody
     // had inspected rendered, or downloaded, with no word about which or why.
