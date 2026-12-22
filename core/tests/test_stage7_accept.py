@@ -347,3 +347,16 @@ def test_the_schema_takes_the_record_of_an_acceptance():
     schema.validate("project_config", {**base, "review": {"accept": [entry]}})
     with pytest.raises(Exception):
         schema.validate("project_config", {**base, "review": {"accept": [{**entry, "accepted_on": "yesterday"}]}})
+
+
+def test_the_documented_example_is_a_file_the_schema_takes():
+    # YAML reads a bare 2026-12-22 as a date, and the schema wants text: the
+    # example in accept.py is quoted so that copying it gives a valid file.
+    import re
+    import yaml
+    from blpl.core import accept, schema
+
+    block = accept.__doc__.split("what was weighed::")[1].split("The date is quoted")[0]
+    review = yaml.safe_load(re.sub(r"(?m)^    ", "", block))["review"]
+    assert all(isinstance(e["accepted_on"], str) for e in review["accept"])
+    schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]}, "review": review})

@@ -48,14 +48,17 @@ the checker calls an error, what was weighed::
         - rule: drc:silk_edge_clearance
           reason: The NFC label is clipped by the edge beside its pads; it stays legible.
           accepted_by: sam@example.com
-          accepted_on: 2026-12-22
+          accepted_on: "2026-12-22"
         - rule: drc:clearance
           parts: [C3]
           nets: [GND, VDD_3V3]
           reason: Fab confirmed 0.09 mm on this pad pair.
           accepted_by: sam@example.com
-          accepted_on: 2026-12-22
+          accepted_on: "2026-12-22"
           assessment: Why it is there, and the risk of leaving it against fixing it.
+
+The date is quoted: YAML reads a bare 2026-12-22 as a date, not text, and the
+schema that checks this file wants text.
 
 All three travel with the finding into every report's accepted list
 (``accepted_by``, ``accepted_on``, ``assessment``). The app writes them when a

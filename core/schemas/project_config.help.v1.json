@@ -684,7 +684,7 @@
     "review.accept[].accepted_on": {
       "label": "Accepted on",
       "help": "The date the finding was accepted.",
-      "hint": "YYYY-MM-DD."
+      "hint": "YYYY-MM-DD, in quotes when written by hand: YAML reads a bare date as a date, not text."
     },
     "review.accept[].assessment": {
       "label": "Assessment",
