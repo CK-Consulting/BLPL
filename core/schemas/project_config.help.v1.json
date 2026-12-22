@@ -501,8 +501,23 @@
     },
     "silkscreen.labels": {
       "label": "Labels",
-      "help": "Text a person must read on the finished board, by part: shown where that part's reference would be.",
+      "help": "Text a person must read on the finished board, by part: shown where that part's reference would be, or where the label's own offset puts it.",
       "hint": "Polarity on a battery contact, the name of a connector. Up to 16 characters each."
+    },
+    "silkscreen.labels.*.text": {
+      "label": "Text",
+      "help": "The label's text, up to 16 characters."
+    },
+    "silkscreen.labels.*.offset": {
+      "label": "Offset",
+      "help": "Where the text's centre goes, measured from the part's position: x to the right, y down, whichever way the part is turned.",
+      "hint": "Use it when the label is clipped by the board edge or printed over a neighbour's pads. Left empty, the label sits where the part's reference would be.",
+      "unit": "mm"
+    },
+    "silkscreen.labels.*.rotation": {
+      "label": "Rotation",
+      "help": "The text's angle. Left empty, it takes the angle the part's reference would have.",
+      "unit": "degrees"
     },
     "silkscreen.label_size": {
       "label": "Label height",
