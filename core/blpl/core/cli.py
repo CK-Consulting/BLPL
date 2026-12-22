@@ -1073,12 +1073,16 @@ def _cmd_stage7(args: argparse.Namespace) -> int:
         board=board,
         project_config=_project_yaml(args, proj),
     )
-    status = "PASS" if report["ok"] else "FAIL"
+    status = {"warning": "PASS with warnings"}.get(report.get("state"), "PASS") if report["ok"] else "FAIL"
 
     def _label(r: dict) -> str:
         if r.get("skipped"):
             return "skipped"
         accepted = r.get("accepted_count") or 0
+        if r["ok"] and r.get("state") == "warning":
+            n = r.get("warning_count") or 0
+            waived = f", {accepted} accepted" if accepted else ""
+            return f"warning ({n} warning{'' if n == 1 else 's'}{waived})"
         if r["ok"]:
             return f"ok ({accepted} accepted)" if accepted else "ok"
         count = r.get("violation_count")

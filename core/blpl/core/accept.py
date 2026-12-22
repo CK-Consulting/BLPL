@@ -39,6 +39,29 @@ An ERC finding's parts are the symbols its items name, less the ``#FLG`` and
 so ``parts`` never needs them). It has no nets. A DRC finding's parts are the
 footprints its items name and its nets the nets on its copper items. DRC
 unconnected items and schematic-parity findings are never waivable.
+
+An entry may also say who accepted the finding and when, and, for a finding
+the checker calls an error, what was weighed::
+
+    review:
+      accept:
+        - rule: drc:silk_edge_clearance
+          reason: The NFC label is clipped by the edge beside its pads; it stays legible.
+          accepted_by: sam@example.com
+          accepted_on: 2026-12-22
+        - rule: drc:clearance
+          parts: [C3]
+          nets: [GND, VDD_3V3]
+          reason: Fab confirmed 0.09 mm on this pad pair.
+          accepted_by: sam@example.com
+          accepted_on: 2026-12-22
+          assessment: Why it is there, and the risk of leaving it against fixing it.
+
+All three travel with the finding into every report's accepted list
+(``accepted_by``, ``accepted_on``, ``assessment``). The app writes them when a
+person accepts a finding there, and asks for the assessment before it accepts
+an error. Nothing here requires them: an entry written by hand with a rule and
+a reason works as it always has, and the reviewed commit is its record.
 """
 
 from __future__ import annotations
@@ -58,12 +81,18 @@ def entries(config: dict | None) -> list[dict]:
             "parts": set(e.get("parts") or []) or None,
             "nets": set(e.get("nets") or []) or None,
             "reason": str(e["reason"]),
+            # Who, when, and what was weighed: carried, never required.
+            **{k: str(e[k]) for k in _RECORD if e.get(k)},
         })
     return out
 
 
-def reason_for(rule: str, parts: Iterable[str], nets: Iterable[str], accepted: list[dict]) -> str | None:
-    """The reason an entry gives for this finding, or None when none covers it."""
+#: What an entry may record beside its reason, copied onto each finding it accepts.
+_RECORD = ("accepted_by", "accepted_on", "assessment")
+
+
+def entry_for(rule: str, parts: Iterable[str], nets: Iterable[str], accepted: list[dict]) -> dict | None:
+    """The first entry that covers this finding, or None when none does."""
     parts, nets = set(parts or ()), set(nets or ())
     for e in accepted:
         if not fnmatch.fnmatchcase(rule or "", e["rule"]):
@@ -72,8 +101,14 @@ def reason_for(rule: str, parts: Iterable[str], nets: Iterable[str], accepted: l
             continue
         if e["nets"] is not None and (not nets or not nets <= e["nets"]):
             continue
-        return e["reason"]
+        return e
     return None
+
+
+def reason_for(rule: str, parts: Iterable[str], nets: Iterable[str], accepted: list[dict]) -> str | None:
+    """The reason an entry gives for this finding, or None when none covers it."""
+    e = entry_for(rule, parts, nets, accepted)
+    return e["reason"] if e else None
 
 
 def split(findings: list[dict], accepted: list[dict], *, rule_key: str = "rule_id",
@@ -85,9 +120,9 @@ def split(findings: list[dict], accepted: list[dict], *, rule_key: str = "rule_i
     for f in findings:
         parts = f.get(parts_key)
         parts = [parts] if isinstance(parts, str) else (parts or [])
-        why = reason_for(str(f.get(rule_key) or ""), parts, f.get(nets_key) or [], accepted)
-        if why is None:
+        e = entry_for(str(f.get(rule_key) or ""), parts, f.get(nets_key) or [], accepted)
+        if e is None:
             open_.append(f)
         else:
-            waived.append({**f, "accepted_reason": why})
+            waived.append({**f, "accepted_reason": e["reason"], **{k: e[k] for k in _RECORD if k in e}})
     return open_, waived

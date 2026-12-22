@@ -206,3 +206,144 @@ def test_a_failed_run_is_not_turned_into_a_pass(tmp_path, monkeypatch):
     report = s7.run(proj, sch_path=proj / "x.kicad_sch", project_config={"review": {"accept": BOTH}})
     assert out.exists()
     assert report["erc"]["ok"] is False
+
+
+# DRC has a state between pass and fail. kicad-cli exits 5 for a warning as for
+# an error, and that exit code was the verdict: the pouch-cell ear tag routed
+# with no connection open and its run still failed, on a silk label clipped at
+# the board edge and a via that joined nothing.
+
+_SILK = {
+    "description": "Silkscreen clipped by board edge",
+    "items": [{"description": "Segment on Edge.Cuts"},
+              {"description": "PCB text 'NFC' on F.Silkscreen"}],
+    "severity": "warning", "type": "silk_edge_clearance",
+}
+_VIA = {
+    "description": "Via is not connected or connected on only one layer",
+    "items": [{"description": "Via [GND] on F.Cu - B.Cu"}],
+    "severity": "warning", "type": "via_dangling",
+}
+_CLEARANCE = {
+    "description": "Clearance violation",
+    "items": [{"description": "Pad 1 [GND] of C3 on F.Cu"},
+              {"description": "Track [VDD_3V3] on F.Cu, length 1.0 mm"}],
+    "severity": "error", "type": "clearance",
+}
+
+
+def _drc(*violations, unconnected=()):
+    return {"violations": list(violations), "unconnected_items": list(unconnected), "schematic_parity": []}
+
+
+def test_drc_with_only_warnings_is_a_warning_and_does_not_fail(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    fake_cli["drc"] = _drc(_SILK, _VIA)
+    report = _run(_project(tmp_path), None)
+
+    drc = report["drc"]
+    assert (drc["state"], drc["ok"]) == ("warning", True)
+    assert (drc["warning_count"], drc["error_count"]) == (2, 0)
+    assert drc["violation_count"] == 2, "every finding is still counted"
+    assert (report["state"], report["ok"]) == ("warning", True)
+
+
+def test_one_drc_error_among_the_warnings_still_fails(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    fake_cli["drc"] = _drc(_SILK, _CLEARANCE)
+    report = _run(_project(tmp_path), None)
+
+    drc = report["drc"]
+    assert (drc["state"], drc["ok"]) == ("fail", False)
+    assert (drc["warning_count"], drc["error_count"]) == (1, 1)
+    assert (report["state"], report["ok"]) == ("fail", False)
+
+
+def test_a_severity_that_cannot_be_read_counts_as_an_error(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    for severity in (None, "", "exclusion", "Error"):
+        odd = {**_SILK}
+        if severity is None:
+            del odd["severity"]
+        else:
+            odd["severity"] = severity
+        fake_cli["drc"] = _drc(odd)
+        drc = _run(_project(tmp_path / str(severity)), None)["drc"]
+        assert (drc["state"], drc["ok"], drc["error_count"]) == ("fail", False, 1), severity
+
+
+def test_an_open_connection_fails_drc_whatever_else_is_a_warning(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    fake_cli["drc"] = _drc(_SILK, unconnected=[{
+        "description": "Missing connection between items",
+        "items": [{"description": "Pad A2 [VDD_3V3] of U5 on F.Cu"}],
+        "severity": "error", "type": "unconnected_items"}])
+    drc = _run(_project(tmp_path), None)["drc"]
+    assert (drc["state"], drc["ok"]) == ("fail", False)
+    assert (drc["warning_count"], drc["error_count"]) == (1, 1)
+
+
+def test_accepting_the_warnings_makes_drc_pass_and_accepting_the_error_leaves_a_warning(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    fake_cli["drc"] = _drc(_SILK, _VIA)
+    report = _run(_project(tmp_path / "a"), [
+        {"rule": "drc:silk_edge_clearance", "reason": "Clipped beside its pads; still legible."},
+        {"rule": "drc:via_dangling", "nets": ["GND"], "reason": "Left by the router; joins nothing."}])
+    assert (report["drc"]["state"], report["drc"]["accepted_count"]) == ("pass", 2)
+    assert (report["state"], report["ok"]) == ("pass", True)
+
+    fake_cli["drc"] = _drc(_SILK, _CLEARANCE)
+    drc = _run(_project(tmp_path / "b"), [
+        {"rule": "drc:clearance", "parts": ["C3"], "reason": "Fab confirmed the tighter clearance."}])["drc"]
+    assert (drc["state"], drc["ok"]) == ("warning", True)
+    assert (drc["warning_count"], drc["error_count"], drc["accepted_count"]) == (1, 0, 1)
+
+
+def test_an_erc_warning_still_fails(tmp_path, fake_cli):
+    # Unchanged on purpose: only DRC has the middle state.
+    fake_cli["erc"] = EAR_TAG_ERC
+    report = _run(_project(tmp_path), None)
+    assert (report["erc"]["state"], report["erc"]["ok"]) == ("fail", False)
+    assert report["erc"]["warning_count"] == 2
+    assert report["state"] == "fail"
+
+
+def test_a_drc_run_that_went_wrong_is_not_a_warning(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+
+    def run_drc(_p, output_json):
+        output_json.write_text(json.dumps(_drc(_SILK)))
+        return {"ok": False, "skipped": False, "exit_code": 3, "violation_count": 1}
+
+    monkeypatch.setattr(s7, "_run_drc", run_drc)
+    drc = s7.run(proj, pcb_path=proj / "x.kicad_pcb")["drc"]
+    assert (drc["state"], drc["ok"]) == ("fail", False)
+
+
+def test_who_accepted_a_finding_and_when_travel_with_it(tmp_path, fake_cli):
+    fake_cli["erc"] = {"sheets": []}
+    fake_cli["drc"] = _drc(_SILK, _CLEARANCE)
+    drc = _run(_project(tmp_path), [
+        {"rule": "drc:silk_edge_clearance", "reason": "Clipped beside its pads; still legible.",
+         "accepted_by": "sam@example.com", "accepted_on": "2026-12-22"},
+        {"rule": "drc:clearance", "parts": ["C3"], "reason": "Fab confirmed the tighter clearance.",
+         "accepted_by": "sam@example.com", "accepted_on": "2026-12-22",
+         "assessment": "0.09 mm against a 0.1 mm rule on one pad pair; the fab builds to 0.09."}])["drc"]
+
+    by_type = {a["type"]: a for a in drc["accepted"]}
+    silk, clearance = by_type["silk_edge_clearance"], by_type["clearance"]
+    assert (silk["accepted_by"], silk["accepted_on"]) == ("sam@example.com", "2026-12-22")
+    assert "assessment" not in silk
+    assert clearance["assessment"].startswith("0.09 mm")
+    assert clearance["severity"] == "error", "the record says an error was accepted"
+
+
+def test_the_schema_takes_the_record_of_an_acceptance():
+    from blpl.core import schema
+
+    base = {"project": {"name": "p", "dimensions": [10, 10]}}
+    entry = {"rule": "drc:clearance", "reason": "Fab confirmed the tighter clearance.",
+             "accepted_by": "sam@example.com", "accepted_on": "2026-12-22", "assessment": "Weighed."}
+    schema.validate("project_config", {**base, "review": {"accept": [entry]}})
+    with pytest.raises(Exception):
+        schema.validate("project_config", {**base, "review": {"accept": [{**entry, "accepted_on": "yesterday"}]}})
