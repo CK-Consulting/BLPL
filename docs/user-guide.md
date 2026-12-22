@@ -796,6 +796,16 @@ Eighteen checks, `DOC-000` to `DOC-017`. Errors mean data will be lost or misrea
 
 ERC on the schematic, DRC on the board, KLC on any symbol BLPL generated, and library coverage. On an unrouted board, expect unrouted-net DRC entries. They are not a pipeline bug.
 
+DRC has three verdicts:
+
+| Verdict | Meaning | The run |
+|---|---|---|
+| pass | Nothing left: no violations, or every one accepted. | Passes. |
+| warning | Only findings KiCad rates a warning are left (a silk label clipped at the edge, a via that joins nothing). The board works and can be made. | Passes, and says so: `PASS with warnings`. |
+| fail | An error is left, or an open connection, or the board and schematic disagree. | Fails. |
+
+A warning is still listed and still counted. Fix it, or accept it in `review.accept` with a reason, who accepted it and when (`accepted_by`, and `accepted_on` as a quoted `"YYYY-MM-DD"`); an accepted error also carries an `assessment` of why it is there and what leaving it risks. Open connections and schematic mismatches cannot be accepted. ERC has no middle verdict: a schematic warning fails until it is fixed or accepted.
+
 ### Stage 8: is it a good board, and did BLPL emit what you asked for?
 
 Read `review.md`, or the Reports tab. Every finding carries a provenance:

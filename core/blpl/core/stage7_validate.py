@@ -312,8 +312,19 @@ def _findings(violations: list[dict], kind: str) -> list[dict]:
     return out
 
 
+def _is_warning(violation: dict) -> bool:
+    """Whether kicad-cli rated this violation a warning.
+
+    Anything else counts as an error, a severity this code has never seen
+    included: a rating that cannot be read must not be the reason a check
+    stops failing.
+    """
+    return str(violation.get("severity") or "").strip().lower() == "warning"
+
+
 def _apply_accept(result: dict, report_path: Path, kind: str, entries: list[dict]) -> None:
-    """Move the violations ``entries`` accept into ``result["accepted"]``.
+    """Move the violations ``entries`` accept into ``result["accepted"]``, and
+    give the check its verdict: ``state`` is ``pass``, ``warning`` or ``fail``.
 
     ``violation_count`` stays what kicad-cli found and ``accepted_count`` says
     how many of those are waived, so the record still shows every finding.
@@ -323,9 +334,25 @@ def _apply_accept(result: dict, report_path: Path, kind: str, entries: list[dict
     open connection is a board that does not work, and a parity finding is a
     board that does not match its schematic; neither is a design choice, and a
     waiver that hid one would ship it. They keep failing the check.
+
+    DRC with nothing but warnings left is ``warning``, and no longer fails.
+    kicad-cli exits 5 for a warning as for an error, and Stage 7 took the exit
+    code as the verdict, so a board routed complete failed its run on a silk
+    label clipped at the edge and a via that joined nothing. KiCad rates those
+    below an error for a reason: the board works and can be made. They are
+    still counted (``warning_count``), still listed, and still there to accept
+    or fix; the run just stops calling a buildable board a failure. ERC is not
+    changed: a schematic warning still fails until it is fixed or accepted.
     """
+    if result.get("skipped"):
+        return
+    # Exit 5 is kicad-cli's "violations found" (--exit-code-violations). Any
+    # other non-zero code means the run itself went wrong, and a report that
+    # happens to be on disk does not turn that into a pass.
+    ran = result.get("exit_code") in (0, 5)
+    result["state"] = "pass" if result.get("ok") else "fail"
     entries = [e for e in entries if e["rule"].startswith(_RULE_PREFIXES)]
-    if not entries or result.get("skipped") or not report_path.exists():
+    if not report_path.exists():
         return
     try:
         data = json.loads(report_path.read_text(encoding="utf-8"))
@@ -343,15 +370,23 @@ def _apply_accept(result: dict, report_path: Path, kind: str, entries: list[dict
     from . import accept
 
     open_, waived = accept.split(_findings(violations, kind), entries)
-    if not waived:
+    if waived:
+        result["accepted"] = waived
+        result["accepted_count"] = len(waived)
+    warnings = sum(1 for v in open_ if _is_warning(v))
+    result["warning_count"] = warnings
+    result["error_count"] = len(open_) - warnings + unwaivable
+    if not ran:
         return
-    result["accepted"] = waived
-    result["accepted_count"] = len(waived)
-    # Exit 5 is kicad-cli's "violations found" (--exit-code-violations). Any
-    # other non-zero code means the run itself went wrong, and a report that
-    # happens to be on disk does not turn that into a pass.
-    if not open_ and not unwaivable and result.get("exit_code") in (0, 5):
-        result["ok"] = True
+    if result["error_count"]:
+        state = "fail"
+    elif warnings:
+        # Only DRC has a state between the two; see the docstring.
+        state = "warning" if kind == "drc" else "fail"
+    else:
+        state = "pass"
+    result["state"] = state
+    result["ok"] = state != "fail"
 
 
 def _coverage_summary(coverage_path: Path) -> dict:
@@ -367,6 +402,53 @@ def _coverage_summary(coverage_path: Path) -> dict:
         "needs_variant": s.get("needs_variant", 0),
         "miss": s.get("miss", 0),
     }
+
+
+def _overall(klc: dict, erc: dict, drc: dict, cov: dict) -> dict:
+    """The report's own verdict. ``ok`` is "did not fail"; ``state`` (pass,
+    warning or fail) says whether anything is left to look at."""
+    ok = bool(klc.get("ok") and erc.get("ok") and drc.get("ok") and cov.get("ok"))
+    return {"ok": ok,
+            "state": "fail" if not ok else "warning" if drc.get("state") == "warning" else "pass"}
+
+
+def reapply_accept(project_dir: Path, *, board: str | None = None,
+                   project_config: dict | None = None) -> dict | None:
+    """Give the validation report on disk the verdict ``review.accept`` now
+    implies, without running the checks again. None when there is no report.
+
+    Accepting a finding changes project.yaml, and the report kept saying what
+    it said before until Stage 7 next ran: the person who had just accepted a
+    warning still saw it open. The violations have not changed, only which of
+    them are accepted, so the ERC and DRC reports already on disk are read
+    again and the two verdicts recomputed exactly as ``run`` computes them.
+    A check that was skipped, or whose run failed, stays as it was.
+    """
+    from . import accept
+    from .project_manifest import artifact_path
+
+    path = artifact_path(Path(project_dir), "validation_report", board=board)
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(report, dict):
+        return None
+    entries = accept.entries(project_config)
+    for kind in ("erc", "drc"):
+        result = report.get(kind)
+        if not isinstance(result, dict) or result.get("skipped"):
+            continue
+        # What the last pass accepted is not what this one does.
+        result.pop("accepted", None)
+        result.pop("accepted_count", None)
+        # ``ok`` as kicad-cli left it, before any acceptance moved it.
+        result["ok"] = result.get("exit_code") == 0
+        _apply_accept(result, artifact_path(Path(project_dir), f"{kind}_report", board=board), kind, entries)
+    report.update(_overall(*(report.get(k) or {"ok": True}
+                             for k in ("klc_symbols", "erc", "drc", "coverage"))))
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
 
 
 def run(
@@ -460,9 +542,8 @@ def run(
         except (OSError, ValueError) as exc:
             drc_result["open_connections"] = {"error": str(exc)}
 
-    overall_ok = klc_result["ok"] and erc_result["ok"] and drc_result["ok"] and cov_result["ok"]
     report = {
-        "ok": overall_ok,
+        **_overall(klc_result, erc_result, drc_result, cov_result),
         "klc_symbols": klc_result,
         "klc_project_symbols": klc_project,
         "erc": erc_result,
