@@ -1348,7 +1348,7 @@ def test_a_stub_chain_that_needs_a_second_round_comes_off(tmp_path):
     assert "(segment" not in pcb.read_text()
 
 
-def _one_plane_board(tmp_path, ground_loop: bool):
+def _one_plane_board(tmp_path, ground_loop: bool, h: float = 0.85):
     """GND a plane on In1.Cu alone, VDD on In2.Cu, a SIG via at (20, 15); with
     ``ground_loop``, a square of GND track on F.Cu round it, 0.85 mm out, so
     every spot the stitching tries lands partway along one of its sides."""
@@ -1382,7 +1382,6 @@ def _one_plane_board(tmp_path, ground_loop: bool):
     v.SetDrill(mm(0.3))
     v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
     if ground_loop:
-        h = 0.85
         corners = [(20 - h, 15 - h), (20 + h, 15 - h), (20 + h, 15 + h), (20 - h, 15 + h)]
         for a, b in zip(corners, corners[1:] + corners[:1]):
             t = pcbnew.PCB_TRACK(board)
@@ -1441,6 +1440,32 @@ def test_a_stitching_via_partway_along_a_ground_track_is_kept(tmp_path):
     assert proc.stdout.strip().splitlines()[-1] == "1 0"
     after = pcbnew.LoadBoard(str(pcb))
     assert sorted(t.GetNetname() for t in after.GetTracks() if t.Type() == pcbnew.PCB_VIA_T) == ["GND", "SIG"]
+
+
+@pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
+    [sys.executable, "-c", "import pcbnew"], capture_output=True).returncode != 0,
+    reason="needs KiCad's pcbnew")
+def test_a_ground_track_that_only_touches_the_via_does_not_keep_it(tmp_path):
+    """Copper that meets at an edge is not a connection as KiCad counts one.
+    On the pouch-cell ear tag a stitching via (0.5 mm) sat 0.375 mm from the
+    centreline of a 0.25 mm ground track on In2.Cu: the two edges touching,
+    nothing overlapping. The check's hit test includes the edge, so the track
+    counted as the via's second layer and the via stayed; DRC called it
+    dangling, and it was the one warning left on a board routed complete."""
+    import pcbnew
+
+    # The via lands 0.8 mm from the signal via. The loop's side at 1.3 mm puts
+    # its edge (half width 0.2) exactly on the via's (radius 0.3). A hair
+    # closer and the copper overlaps, which KiCad does count.
+    pcb = _one_plane_board(tmp_path, ground_loop=True, h=1.3)
+    proc = krt_route._stitch(sys.executable, pcb, via_mm=0.6, drill_mm=0.3, clearance_mm=0.2,
+                             edge_mm=0.5, hole_mm=0.25, hole_to_hole_mm=0.25)
+    assert proc.returncode == 0, proc.stderr
+    after = pcbnew.LoadBoard(str(pcb))
+    conn = after.GetConnectivity()
+    vias = [t for t in after.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
+    assert not [v.GetNetname() for v in vias if conn.TestTrackEndpointDangling(v, False) and v.GetNetname() == "GND"]
+    assert proc.stdout.strip().splitlines()[-1] == "0 1"
 
 
 def test_search_settings_go_on_every_track_call_and_never_the_planes(board):

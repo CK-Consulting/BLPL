@@ -2228,8 +2228,15 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
         "        if p.GetNetCode() == code and p.HitTest(at):\n"
         "            layers.update(l for l in p.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l) and v.IsOnLayer(l))\n"
         "    return plane and len(layers) >= 2\n"
+        # And not dangling by the test DRC itself applies. anchors' hit test
+        # includes the edge, and copper that only meets at an edge connects
+        # nothing as KiCad counts it. On the pouch-cell ear tag a 0.25 mm
+        # ground track on In2.Cu ran 0.375 mm from a 0.5 mm stitching via,
+        # edge on edge: it counted as the second layer, the via stayed, and
+        # DRC called it dangling on a board routed complete. anchors stays for
+        # what it alone says: that one of the layers is the plane.
         "def filled(v):\n"
-        "    return joined(v) and anchors(v)\n"
+        "    return joined(v) and anchors(v) and not conn.TestTrackEndpointDangling(v, False)\n"
         "orphans = [group for group in added if not filled(group[0])]\n"
         "for group in orphans:\n"
         "    for item in group:\n"
