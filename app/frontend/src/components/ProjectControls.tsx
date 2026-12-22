@@ -308,6 +308,11 @@ export function ProjectSync({
 
 type AdoptableFolder = { name: string; remote: string; branch: string; problem: string | null };
 
+// The server says the same after adopting (main._ADOPT_NO_REMOTE).
+const ADOPT_NO_REMOTE_NOTE =
+  "This folder has no remote. It will be adopted, but automatic pushing will not be enabled " +
+  "until a remote is added in the project's settings. Pushing is manual until then.";
+
 /**
  * "+ Project" as a labelled button, with its dialog.
  *
@@ -365,6 +370,7 @@ export function NewProject({
   const [picked, setPicked] = useState<File[]>([]);
   const [skipped, setSkipped] = useState<ImportResult["skipped"]>([]);
   const [cloneWarning, setCloneWarning] = useState<string | null>(null);
+  const [adoptWarning, setAdoptWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The library declaration, common to all three tabs: how a project arrives
@@ -487,7 +493,7 @@ export function NewProject({
           return;
         }
       } else if (mode === "adopt") {
-        await postJSON("/api/projects/adopt", {
+        const result = await postJSON<{ warning?: string }>("/api/projects/adopt", {
           name,
           push_policy: pushPolicy,
           git_name: identity.name.trim(),
@@ -495,6 +501,13 @@ export function NewProject({
           save_as_default: saveDefault,
           ...policy.value,
         });
+        if (result?.warning) {
+          // Adopted, but not as asked: a folder with no remote cannot push
+          // automatically. Kept open so that is read, as a clone's warning is.
+          setAdoptWarning(result.warning);
+          onCreated(name);
+          return;
+        }
       } else if (mode === "import") {
         const form = new FormData();
         form.append("name", name);
@@ -544,6 +557,12 @@ export function NewProject({
   // identity to commit with.
   const choicesReady = !!pushPolicy && !!identity.name.trim() && !!identity.email.trim();
   const initReady = !!remote.trim() && choicesReady && (!wantsToken || !!token.trim());
+  // A folder with no remote can be adopted with automatic pushing chosen; it
+  // gets manual pushing, and the dialog says so before the button is pressed.
+  const adoptingWithoutRemote =
+    mode === "adopt" &&
+    pushPolicy === "auto" &&
+    adoptable.some((f) => f.name === name && !f.problem && !f.remote);
 
   return (
     <Modal onClose={() => setOpen(false)} busy={busy}>
@@ -779,6 +798,19 @@ export function NewProject({
                   onChange={setPushPolicy}
                   warning={defaults?.manual_push_warning || MANUAL_PUSH_WARNING}
                 />
+                {/* Said before the button is pressed, not as a refusal after
+                    it: the folder is adopted either way. */}
+                {adoptWarning ? (
+                  <div className="gate-error" role="status">
+                    Adopted. {adoptWarning}
+                  </div>
+                ) : (
+                  adoptingWithoutRemote && (
+                    <p className="muted" role="note">
+                      {ADOPT_NO_REMOTE_NOTE}
+                    </p>
+                  )
+                )}
               </>
             )}
             {mode === "import" && (
@@ -842,7 +874,7 @@ export function NewProject({
                 !name ||
                 (mode === "init" && !initReady) ||
                 (mode === "clone" && (!remote || !choicesReady || !!cloneWarning)) ||
-                (mode === "adopt" && !choicesReady) ||
+                (mode === "adopt" && (!choicesReady || !!adoptWarning)) ||
                 // No files picked, or the import already ran and we're showing its skip report.
                 (mode === "import" && (picked.length === 0 || skipped.length > 0))
               }

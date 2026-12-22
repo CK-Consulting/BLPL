@@ -88,6 +88,27 @@ def test_a_folder_on_disk_is_listed_and_becomes_a_project_where_it_is(boss):
     assert boss.get("/api/projects/adoptable").json()["folders"] == []
 
 
+def test_a_folder_with_no_remote_is_adopted_when_automatic_pushing_was_chosen(boss):
+    # It was a 400 ("has no remote, so pushing cannot be automatic"), which
+    # stopped the adoption over a choice that could not apply yet.
+    d = _folder("local", remote=False)
+    r = boss.post("/api/projects/adopt", json=_body("local", push_policy="auto"))
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["remote"] == "" and out["push_policy"] == "manual"
+    assert "automatic pushing is not enabled until a remote is added" in out["warning"]
+    st = boss.get("/api/projects/local/git/status").json()
+    # Manual, not auto: an auto project with nowhere to push records a failed
+    # push on every save.
+    assert st["push_policy"] == "manual" and st["has_remote"] is False
+    saved = boss.put("/api/projects/local/files/design.md", json={"content": "# kept\n"})
+    assert saved.status_code == 200, saved.text
+    assert _git(d, "log", "-1", "--format=%an") == "Ad Opter"
+    # Chosen manual from the start, or with a remote, there is nothing to say.
+    _folder("quiet", remote=False)
+    assert boss.post("/api/projects/adopt", json=_body("quiet")).json()["warning"] == ""
+
+
 def test_only_the_super_admin_is_offered_it_or_may_do_it(unlocked):
     import app.main as main
 
@@ -160,14 +181,6 @@ def test_the_choices_clone_asks_for_are_asked_here_too(boss, override, why):
     r = boss.post("/api/projects/adopt", json=_body("byhand", **override))
     assert r.status_code == 400 and why in r.json()["detail"].lower()
     assert boss.get("/api/projects").json() == []
-
-
-def test_a_folder_with_no_remote_is_adopted_but_cannot_push_automatically(boss):
-    _folder("local", remote=False)
-    r = boss.post("/api/projects/adopt", json=_body("local", push_policy="auto"))
-    assert r.status_code == 400 and "no remote" in r.json()["detail"]
-    assert boss.post("/api/projects/adopt", json=_body("local")).status_code == 200
-    assert boss.get("/api/projects/local/git/status").json()["has_remote"] is False
 
 
 def test_automatic_pushing_is_checked_against_the_remote_first(boss):

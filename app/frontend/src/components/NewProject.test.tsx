@@ -13,7 +13,7 @@ function json(body: unknown, status = 200) {
 
 /** The server as the dialog sees it, recording every request. */
 function server(
-  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string>; adoptable?: unknown } = {},
+  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string>; adoptable?: unknown; adopt?: unknown } = {},
 ) {
   const calls: { method: string; url: string; body: any }[] = [];
   vi.stubGlobal(
@@ -43,6 +43,7 @@ function server(
         return json(over.check ?? { status: "ok", ok: true, empty: true, message: "Connected.", detail: "", credential: null });
       }
       if (url.includes("/api/projects/adoptable")) return json(over.adoptable ?? { allowed: false, folders: [] });
+      if (url.includes("/api/projects/adopt") && over.adopt) return json(over.adopt);
       if (url.includes("/api/projects/clone") && over.clone) return json(over.clone);
       if (url.includes("/api/projects/init")) {
         const [status, body] = over.init ?? [200, { ok: true, id: "p" }];
@@ -375,6 +376,51 @@ describe("a folder already on the server", () => {
       name: "byhand", push_policy: "manual", git_name: "Ada Lovelace", git_email: "ada@example.com",
     });
     expect(sent.body.remote).toBeUndefined();
+  });
+});
+
+describe("adopting a folder that has no remote", () => {
+  const FOLDERS = {
+    allowed: true,
+    folders: [
+      { name: "byhand", remote: "https://github.com/o/byhand.git", branch: "main", problem: null },
+      { name: "local", remote: "", branch: "main", problem: null },
+    ],
+  };
+  const NOTE = /automatic pushing will not be enabled until a remote is added/;
+
+  it("says before adopting that automatic pushing waits for a remote, and keeps the server's note after", async () => {
+    // Choosing automatic pushing for such a folder was a 400 that stopped the
+    // adoption. It is adopted now, and both ends say what was done instead.
+    const user = userEvent.setup();
+    const calls = server({
+      adoptable: FOLDERS,
+      adopt: { ok: true, id: "local", remote: "", branch: "main", push_policy: "manual",
+               warning: "This folder has no remote. It is adopted, but automatic pushing is not enabled." },
+    });
+    const created = vi.fn();
+    render(<NewProject onCreated={created} onClose={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Folder on server" }));
+
+    // A folder with a remote, or manual pushing, has nothing to be told.
+    await user.click(screen.getByRole("radio", { name: /byhand/ }));
+    await user.click(screen.getByLabelText("Push automatically after every commit"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: /local/ }));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await user.click(screen.getByLabelText("I'll push manually"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await user.click(screen.getByLabelText("Push automatically after every commit"));
+
+    const adopt = screen.getByRole("button", { name: "Adopt" });
+    expect(adopt).toBeEnabled();
+    await user.click(adopt);
+    await waitFor(() => expect(created).toHaveBeenCalledWith("local"));
+    const sent = calls.find((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")!;
+    expect(sent.body).toMatchObject({ name: "local", push_policy: "auto" });
+    // Still open, with what the server said, and not to be pressed twice.
+    expect(screen.getByRole("status")).toHaveTextContent(/Adopted\. This folder has no remote/);
+    expect(screen.getByRole("button", { name: "Adopt" })).toBeDisabled();
   });
 });
 
