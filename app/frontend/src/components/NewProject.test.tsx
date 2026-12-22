@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NewProject, ProjectSync, PushPolicyPanel } from "./ProjectControls";
@@ -399,7 +400,14 @@ describe("adopting a folder that has no remote", () => {
                warning: "This folder has no remote. It is adopted, but automatic pushing is not enabled." },
     });
     const created = vi.fn();
-    render(<NewProject onCreated={created} onClose={() => {}} />);
+    // The navbar's parent: it closes the dialog as soon as it hears of a project.
+    function Parent() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <NewProject onCreated={(id) => { created(id); setOpen(false); }} onClose={() => setOpen(false)} />
+      ) : null;
+    }
+    render(<Parent />);
     await user.click(await screen.findByRole("button", { name: "Folder on server" }));
 
     // A folder with a remote, or manual pushing, has nothing to be told.
@@ -415,12 +423,18 @@ describe("adopting a folder that has no remote", () => {
     const adopt = screen.getByRole("button", { name: "Adopt" });
     expect(adopt).toBeEnabled();
     await user.click(adopt);
-    await waitFor(() => expect(created).toHaveBeenCalledWith("local"));
+    // Still open, with what the server said; the parent has not been told yet,
+    // because being told is what makes it close the dialog.
+    expect(await screen.findByRole("status")).toHaveTextContent(/Adopted\. This folder has no remote/);
     const sent = calls.find((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")!;
     expect(sent.body).toMatchObject({ name: "local", push_policy: "auto" });
-    // Still open, with what the server said, and not to be pressed twice.
-    expect(screen.getByRole("status")).toHaveTextContent(/Adopted\. This folder has no remote/);
-    expect(screen.getByRole("button", { name: "Adopt" })).toBeDisabled();
+    expect(created).not.toHaveBeenCalled();
+    // Nothing left to adopt: the button closes the dialog and hands over the project.
+    expect(screen.queryByRole("button", { name: "Adopt" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(created).toHaveBeenCalledWith("local");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(calls.filter((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")).toHaveLength(1);
   });
 });
 

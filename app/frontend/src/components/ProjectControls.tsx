@@ -357,8 +357,16 @@ export function NewProject({
   onCreated: (id: string) => void;
   onClose: () => void;
 }) {
+  // An adoption whose note is still on screen. The parent is told about the
+  // project only when the dialog closes: the navbar's parent closes the dialog
+  // as soon as it hears of one, which took the note away unread (Codex, #162).
+  const adopted = useRef<string | null>(null);
   const setOpen = (v: boolean) => {
-    if (!v) onClose();
+    if (v) return;
+    const id = adopted.current;
+    adopted.current = null;
+    if (id) onCreated(id);
+    onClose();
   };
   const [mode, setMode] = useState<"init" | "clone" | "import" | "adopt">("init");
   // Folders in the server's projects folder that are not projects. Only the
@@ -503,9 +511,10 @@ export function NewProject({
         });
         if (result?.warning) {
           // Adopted, but not as asked: a folder with no remote cannot push
-          // automatically. Kept open so that is read, as a clone's warning is.
+          // automatically. Kept open so that is read; closing it, by Done or
+          // any other way, is what tells the parent (see setOpen).
+          adopted.current = name;
           setAdoptWarning(result.warning);
-          onCreated(name);
           return;
         }
       } else if (mode === "import") {
@@ -859,7 +868,7 @@ export function NewProject({
               </div>
             )}
             <button
-              onClick={create}
+              onClick={adoptWarning ? () => setOpen(false) : create}
               title={
                 mode === "clone"
                   ? "Clone the repository into a new project on this server"
@@ -874,12 +883,12 @@ export function NewProject({
                 !name ||
                 (mode === "init" && !initReady) ||
                 (mode === "clone" && (!remote || !choicesReady || !!cloneWarning)) ||
-                (mode === "adopt" && (!choicesReady || !!adoptWarning)) ||
+                (mode === "adopt" && !adoptWarning && !choicesReady) ||
                 // No files picked, or the import already ran and we're showing its skip report.
                 (mode === "import" && (picked.length === 0 || skipped.length > 0))
               }
             >
-              {busy ? "…" : mode === "clone" ? "Clone" : mode === "import" ? "Import" : mode === "adopt" ? "Adopt" : "Create"}
+              {busy ? "…" : adoptWarning ? "Done" : mode === "clone" ? "Clone" : mode === "import" ? "Import" : mode === "adopt" ? "Adopt" : "Create"}
             </button>
           </div>
         </>
