@@ -104,7 +104,7 @@ Beyond those:
 | `test_points.include`, `.exclude`, `.include_diff_pairs` | `project.yaml` | none | | No |
 | `test_points.include_controlled_impedance` | `project.yaml` | false | | Yes |
 | `assembly.dnp`, `.footprint_only`, `.hand_fit` | `project.yaml` | none | How each part is built; changes the BOM and placement files. | No |
-| `silkscreen.labels` | `project.yaml` | none | | No |
+| `silkscreen.labels` | `project.yaml` | none | Text by part; `{text, offset, rotation}` to place it away from where the reference would be. | No |
 | `review.accept` | `project.yaml` | none | Findings that are true and intended, each with a reason. Used by Stages 5, 7 and 8. | No |
 | Gap between courtyards | fixed | 0.5 mm | The placer takes it as a parameter; Stage 5 never passes one. | No |
 | Size of a footprint with no geometry | fixed | 5 x 5 mm | | No |

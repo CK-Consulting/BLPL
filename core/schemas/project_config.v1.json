@@ -358,8 +358,22 @@
         },
         "labels": {
           "type": "object",
-          "description": "Silk text a person must read on the finished board, by part: shown where that part's reference would be. Example: {BT_POS: '+', J_RF_GNSS: GNSS}.",
-          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 16 }
+          "description": "Silk text a person must read on the finished board, by part. A string is shown where that part's reference would be: {BT_POS: '+', J_RF_GNSS: GNSS}. A mapping says where instead: {J_NFC: {text: NFC, offset: [0, 2.5]}} puts it 2.5 mm below the part.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "minLength": 1, "maxLength": 16 },
+              {
+                "type": "object",
+                "required": ["text"],
+                "additionalProperties": false,
+                "properties": {
+                  "text": { "type": "string", "minLength": 1, "maxLength": 16 },
+                  "offset": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" }, "description": "Where the text's centre goes, [dx, dy] in mm from the part's position, in the board's directions (x right, y down) whichever way the part is turned. Left out: where the part's reference would be." },
+                  "rotation": { "type": "number", "description": "The text's angle in degrees. Left out: the angle the reference would have." }
+                }
+              }
+            ]
+          }
         },
         "label_size": {
           "type": "number", "minimum": 0.8, "maximum": 3,
