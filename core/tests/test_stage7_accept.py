@@ -360,3 +360,53 @@ def test_the_documented_example_is_a_file_the_schema_takes():
     review = yaml.safe_load(re.sub(r"(?m)^    ", "", block))["review"]
     assert all(isinstance(e["accepted_on"], str) for e in review["accept"])
     schema.validate("project_config", {"project": {"name": "p", "dimensions": [10, 10]}, "review": review})
+
+
+def test_accepting_after_the_run_moves_the_verdict_without_running_the_checks_again(tmp_path, fake_cli):
+    # The app accepts a finding by writing project.yaml. The report on disk
+    # went on saying "open" until Stage 7 next ran.
+    fake_cli["erc"] = EAR_TAG_ERC
+    fake_cli["drc"] = _drc(_SILK, _CLEARANCE)
+    proj = _project(tmp_path)
+    before = _run(proj, None)
+    assert (before["erc"]["state"], before["drc"]["state"], before["state"]) == ("fail", "fail", "fail")
+
+    def never(*_a, **_k):
+        raise AssertionError("the checks must not run again")
+
+    import pytest as _pytest
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(s7, "_run_erc", never)
+    mp.setattr(s7, "_run_drc", never)
+    try:
+        after = s7.reapply_accept(proj, project_config={"review": {"accept": BOTH + [
+            {"rule": "drc:clearance", "parts": ["C3"], "reason": "Fab confirmed the tighter clearance.",
+             "accepted_by": "sam@example.com", "accepted_on": "2026-12-22"}]}})
+        assert (after["erc"]["state"], after["erc"]["accepted_count"]) == ("pass", 2)
+        assert (after["drc"]["state"], after["drc"]["warning_count"], after["drc"]["accepted_count"]) == ("warning", 1, 1)
+        assert after["drc"]["accepted"][0]["accepted_by"] == "sam@example.com"
+        assert (after["state"], after["ok"]) == ("warning", True)
+        on_disk = json.loads((proj / ".pipeline" / "validation_report.json").read_text())
+        assert on_disk == after
+
+        # Taking the entries away again puts the verdict back.
+        back = s7.reapply_accept(proj, project_config=None)
+        assert (back["erc"]["state"], back["drc"]["state"], back["state"]) == ("fail", "fail", "fail")
+        assert "accepted" not in back["drc"] and "accepted_count" not in back["drc"]
+    finally:
+        mp.undo()
+
+
+def test_reapplying_never_turns_a_failed_run_into_a_pass_and_needs_a_report(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    assert s7.reapply_accept(proj) is None
+
+    def run_drc(_p, output_json):
+        output_json.write_text(json.dumps(_drc(_SILK)))
+        return {"ok": False, "skipped": False, "exit_code": 3, "violation_count": 1}
+
+    monkeypatch.setattr(s7, "_run_drc", run_drc)
+    s7.run(proj, pcb_path=proj / "x.kicad_pcb")
+    after = s7.reapply_accept(proj, project_config={"review": {"accept": [
+        {"rule": "drc:*", "reason": "Trying to waive everything."}]}})
+    assert (after["drc"]["state"], after["drc"]["ok"], after["ok"]) == ("fail", False, False)

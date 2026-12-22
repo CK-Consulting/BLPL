@@ -404,6 +404,53 @@ def _coverage_summary(coverage_path: Path) -> dict:
     }
 
 
+def _overall(klc: dict, erc: dict, drc: dict, cov: dict) -> dict:
+    """The report's own verdict. ``ok`` is "did not fail"; ``state`` (pass,
+    warning or fail) says whether anything is left to look at."""
+    ok = bool(klc.get("ok") and erc.get("ok") and drc.get("ok") and cov.get("ok"))
+    return {"ok": ok,
+            "state": "fail" if not ok else "warning" if drc.get("state") == "warning" else "pass"}
+
+
+def reapply_accept(project_dir: Path, *, board: str | None = None,
+                   project_config: dict | None = None) -> dict | None:
+    """Give the validation report on disk the verdict ``review.accept`` now
+    implies, without running the checks again. None when there is no report.
+
+    Accepting a finding changes project.yaml, and the report kept saying what
+    it said before until Stage 7 next ran: the person who had just accepted a
+    warning still saw it open. The violations have not changed, only which of
+    them are accepted, so the ERC and DRC reports already on disk are read
+    again and the two verdicts recomputed exactly as ``run`` computes them.
+    A check that was skipped, or whose run failed, stays as it was.
+    """
+    from . import accept
+    from .project_manifest import artifact_path
+
+    path = artifact_path(Path(project_dir), "validation_report", board=board)
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(report, dict):
+        return None
+    entries = accept.entries(project_config)
+    for kind in ("erc", "drc"):
+        result = report.get(kind)
+        if not isinstance(result, dict) or result.get("skipped"):
+            continue
+        # What the last pass accepted is not what this one does.
+        result.pop("accepted", None)
+        result.pop("accepted_count", None)
+        # ``ok`` as kicad-cli left it, before any acceptance moved it.
+        result["ok"] = result.get("exit_code") == 0
+        _apply_accept(result, artifact_path(Path(project_dir), f"{kind}_report", board=board), kind, entries)
+    report.update(_overall(*(report.get(k) or {"ok": True}
+                             for k in ("klc_symbols", "erc", "drc", "coverage"))))
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
 def run(
     project_dir: Path,
     *,
@@ -495,12 +542,8 @@ def run(
         except (OSError, ValueError) as exc:
             drc_result["open_connections"] = {"error": str(exc)}
 
-    overall_ok = klc_result["ok"] and erc_result["ok"] and drc_result["ok"] and cov_result["ok"]
     report = {
-        "ok": overall_ok,
-        # pass, warning or fail. ``ok`` is "did not fail"; this says whether
-        # anything is left to look at.
-        "state": "fail" if not overall_ok else "warning" if drc_result.get("state") == "warning" else "pass",
+        **_overall(klc_result, erc_result, drc_result, cov_result),
         "klc_symbols": klc_result,
         "klc_project_symbols": klc_project,
         "erc": erc_result,
