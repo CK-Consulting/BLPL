@@ -75,6 +75,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import (
+    acceptance,
     activity,
     adminconfig,
     adminrepo,
@@ -5066,6 +5067,181 @@ def post_lifecycle(
 
     path.write_text(mod.render_table(list(rows.values())), encoding="utf-8")
     return {"ok": True, "mpn": body.mpn, "row": row}
+
+
+# ---------------------------------------------------------------------------
+# Accepting an ERC or DRC finding
+# ---------------------------------------------------------------------------
+
+class FindingRef(BaseModel):
+    """One violation, named by what it says (see acceptance.find)."""
+
+    check: str
+    type: str
+    items: list[str] = []
+
+
+class FindingAccept(FindingRef):
+    reason: str
+    confirmations: list[str] = []
+    assessment: str | None = None
+    #: The model that wrote the assessment, as /assess returned it; empty when
+    #: the person wrote it themselves.
+    assessed_by: str | None = None
+
+
+def _acceptance_error(exc: "acceptance.AcceptanceError") -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
+
+
+def _accepting_as(session: Session, user: User, project: Project) -> str:
+    """The name that goes on an acceptance: the one this person commits to the
+    project under, so the record and the history say the same thing, and their
+    account's address where they have set no identity."""
+    identity = gitidentity.resolve(session, user, project)
+    if identity is not None:
+        return f"{identity.name} <{identity.email}>"
+    return user.email
+
+
+@app.post("/api/projects/{project_id}/acceptance/preview")
+def preview_acceptance(
+    project_id: str,
+    body: FindingRef,
+    board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key),
+) -> dict:
+    """What accepting this finding would write, what it would cover, and what
+    it asks of the person: nothing is changed."""
+    proj = _project_dir(session, user, project_id)
+    board = _resolve_board(proj, board)
+    try:
+        out = acceptance.preview(proj, board, body.check, body.type, body.items)
+    except acceptance.AcceptanceError as exc:
+        raise _acceptance_error(exc)
+    out["accepted_by"] = _accepting_as(session, user, _project_or_404(session, user, project_id))
+    return out
+
+
+@app.post("/api/projects/{project_id}/acceptance/assess")
+async def assess_acceptance(
+    project_id: str,
+    body: FindingRef,
+    board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key),
+) -> dict:
+    """A model's account of one error: why it is there, what leaving it risks,
+    what fixing it would take.
+
+    Asked of the chat route's endpoints in order, since that is the model this
+    person already trusts with the project. ``available: false`` with the
+    reason when none answers: the dialog then asks the person to write the
+    assessment themselves, which is a higher bar, not a way round this one.
+    """
+    from blpl.core.llm_chat import Done, Msg, TextBlock, TextDelta, build_chat_adapter
+
+    proj = _project_dir(session, user, project_id)
+    board = _resolve_board(proj, board)
+    try:
+        finding = acceptance.find(proj, board, body.check, body.type, body.items)
+        same = acceptance.same_type_count(proj, board, body.check, body.type)
+    except acceptance.AcceptanceError as exc:
+        raise _acceptance_error(exc)
+    project = _project_or_404(session, user, project_id)
+    prompt = acceptance.assess_prompt(finding, body.check, same, base64.b16encode(os.urandom(6)).decode())
+    why = "no model is set up for chat in this project"
+    for endpoint in _chat_chain(session, user, master_key, project_row_id=project.id):
+        try:
+            out: list[str] = []
+            adapter = build_chat_adapter(endpoint)
+            async for event in adapter.stream_chat(
+                    [Msg(role="user", content=[TextBlock(prompt)])], max_tokens=1200):
+                if isinstance(event, TextDelta):
+                    out.append(event.text)
+                elif isinstance(event, Done):
+                    break
+            text = "".join(out).strip()
+            if len(text) >= acceptance.ASSESSMENT_MIN:
+                return {"available": True, "assessment": text, "assessed_by": endpoint.model}
+            why = f"{endpoint.model} returned nothing usable"
+        except Exception as exc:  # the next endpoint, then the person
+            why = chat_mod.explain(exc)
+    return {"available": False, "reason": why}
+
+
+@app.post("/api/projects/{project_id}/acceptance")
+def accept_finding(
+    project_id: str,
+    body: FindingAccept,
+    board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key),
+) -> dict:
+    """Accept one ERC or DRC finding: add it to the board's review.accept with
+    the reason, who and when, and give the validation report its new verdict.
+
+    The entry is written through the same checks and the same comment-keeping
+    render as the board settings form, so a file this refuses to write is one
+    Stage 5 would refuse to read. The verdict is recomputed from the reports
+    already on disk (stage7_validate.reapply_accept): the person who has just
+    accepted a warning should not have to run the checks again to see it go.
+    """
+    from blpl.core import stage7_validate
+
+    proj = _project_dir(session, user, project_id)
+    board = _resolve_board(proj, board)
+    project = _project_or_404(session, user, project_id)
+    who = _accepting_as(session, user, project)
+    try:
+        finding = acceptance.find(proj, board, body.check, body.type, body.items)
+        entry = acceptance.build_entry(
+            finding, reason=body.reason, who=who,
+            today=datetime.now(timezone.utc).date().isoformat(),
+            confirmations=body.confirmations, assessment=body.assessment,
+            assessed_by=(body.assessed_by or "").strip() or None)
+    except acceptance.AcceptanceError as exc:
+        raise _acceptance_error(exc)
+
+    try:
+        man = project_manifest.discover(proj, project_id=project_id)
+        path = project_manifest.board_dir(proj, man, board or man.boards[0].name) / "project.yaml"
+    except (project_manifest.ManifestError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    try:
+        config = (yaml.safe_load(current) if current else None) or {}
+    except yaml.YAMLError as exc:
+        raise HTTPException(status_code=422, detail=f"project.yaml is not valid YAML: {exc}")
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=422, detail="project.yaml is not a mapping")
+    updated = acceptance.with_entry(config, entry)
+    errors = board_config.errors(updated)
+    if errors:
+        # Almost always the file's own trouble, not the entry's: said, so the
+        # person is not told their reason was wrong.
+        raise HTTPException(status_code=422, detail={
+            "errors": errors,
+            "message": "project.yaml does not validate, so nothing was written"})
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(board_config.render(updated, onto=current), encoding="utf-8")
+    os.replace(tmp, path)
+    workspaces.touch(project_id, user.id)
+
+    report = None
+    try:
+        report = stage7_validate.reapply_accept(proj, board=board, project_config=updated)
+    except Exception:  # the entry is written; the next run brings the verdict
+        logger.exception("acceptance: could not recompute the validation verdict")
+    activity.record(session, project, user, activity.SETTINGS,
+                    f"accepted {entry['rule']}"
+                    + (f" on {', '.join(entry['parts'])}" if entry.get("parts") else "")
+                    + (" (rated an error)" if acceptance.is_error(finding) else ""))
+    return {"ok": True, "entry": entry, "validation": report}
 
 
 @app.get("/api/projects/{project_id}/blob")
