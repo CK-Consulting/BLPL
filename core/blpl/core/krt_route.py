@@ -1900,8 +1900,10 @@ def _snap_terminals(python: str, pcb: Path, clearance_mm: float = 0.0) -> subpro
     ))
 
 
-#: The longest dangling track removed after routing. Longer, it is a partial
-#: route worth keeping for whoever finishes the board by hand.
+#: The longest dangling track removed from a board that still has connections
+#: open. Longer, it is a partial route worth keeping for whoever finishes the
+#: board by hand. On a board with none open there is nothing left to finish,
+#: and dangling copper of any length goes (see _trim_dangling).
 _STUB_MAX_MM = 1.0
 
 
@@ -1920,6 +1922,16 @@ def _trim_dangling(python: str, pcb: Path) -> subprocess.CompletedProcess:
     and before the fill it looks dangling too. Removed until none is left
     (taking one can leave the next dangling), then the zones refilled around
     the copper that remains. The returned stdout's last line is how many.
+
+    The length limit is for a board somebody still has to finish: there a
+    longer dangling track is the start of a route. Once no connection is open
+    it is only copper that carries nothing, so on such a board every dangling
+    track goes whatever its length, and every dangling via with it (one
+    joined on a single layer, or on none). The pouch-cell ear tag routed
+    complete and still failed DRC's count on a 1.3 mm GND track and a GND via
+    left from an attempt the router abandoned. Taking a dangling end off
+    cannot open a connection, and that is checked all the same: if the board
+    was complete before and is not after, the file is put back as it was.
 
     pcbnew only finds them. Removing a track through KiCad 10's binding
     leaves the process unable to walk the board again, or to load another
@@ -1943,25 +1955,45 @@ def _trim_dangling(python: str, pcb: Path) -> subprocess.CompletedProcess:
         "    pcbnew.ZONE_FILLER(b).Fill(zones)\n"
         "b.BuildConnectivity()\n"
         "conn = b.GetConnectivity()\n"
-        "stubs = [t.m_Uuid.AsString() for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T\n"
-        "         and t.GetLength() <= limit and conn.TestTrackEndpointDangling(t, False)]\n"
+        "open_ = int(conn.GetUnconnectedCount(True))\n"
+        "TRACK, ARC, VIA = pcbnew.PCB_TRACE_T, pcbnew.PCB_ARC_T, pcbnew.PCB_VIA_T\n"
+        "def stub(t):\n"
+        "    kind = t.Type()\n"
+        "    if open_:\n"
+        "        if kind != TRACK or t.GetLength() > limit:\n"
+        "            return False\n"
+        "    elif kind not in (TRACK, ARC, VIA):\n"
+        "        return False\n"
+        "    return conn.TestTrackEndpointDangling(t, False)\n"
+        "stubs = [t.m_Uuid.AsString() for t in b.GetTracks() if stub(t)]\n"
         "if not stubs:\n"
         # Nothing left: the board is saved filled around what remains.
         f"    pcbnew.SaveBoard({str(pcb)!r}, b)\n"
-        "print('STUBS ' + json.dumps(stubs))\n"
+        "print('STUBS ' + json.dumps({'open': open_, 'stubs': stubs}))\n"
     )
     removed = 0
-    for _ in range(_STUB_ROUNDS):
+    # The board as it came in, kept while it is complete: what goes back if
+    # removing dangling copper ever leaves a connection open.
+    complete: str | None = None
+    for round_ in range(_STUB_ROUNDS):
         proc = autoroute._pcbnew(python, find)
         line = next((l for l in reversed((proc.stdout or "").splitlines()) if l.startswith("STUBS ")), None)
         if proc.returncode != 0 or line is None:
             return proc
-        stubs = set(json.loads(line[len("STUBS "):]))
+        found = json.loads(line[len("STUBS "):])
+        if complete is not None and found["open"]:
+            pcb.write_text(complete, encoding="utf-8")
+            removed = 0
+            break
+        stubs = set(found["stubs"])
         if not stubs:
             break
-        board = sexpr.parse(pcb.read_text(encoding="utf-8"))
+        text = pcb.read_text(encoding="utf-8")
+        if round_ == 0 and not found["open"]:
+            complete = text
+        board = sexpr.parse(text)
         kept = [n for n in board if not (
-            isinstance(n, list) and sexpr.head(n) == "segment"
+            isinstance(n, list) and sexpr.head(n) in ("segment", "arc", "via")
             and sexpr.unquote(str((sexpr.find(n, "uuid") or [None, ""])[1])) in stubs)]
         gone = len(board) - len(kept)
         if gone == 0:
