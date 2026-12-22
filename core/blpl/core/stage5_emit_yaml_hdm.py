@@ -240,10 +240,20 @@ def _apply_silkscreen(hdm: dict, components_out: dict, project_config: dict) -> 
     silk = project_config.get("silkscreen") or {}
     if not silk:
         return
-    for ref, text in (silk.get("labels") or {}).items():
+    for ref, label in (silk.get("labels") or {}).items():
         if ref not in components_out:
             raise InvalidProjectConfigError(f"silkscreen.labels names {ref}, which is not a part on this board")
-        components_out[ref]["silk_label"] = str(text)
+        # A bare string is the text, where the part's reference would be. The
+        # mapping form says where instead: that spot is clipped at a board
+        # edge or lands on a neighbour's pads as often as not (silk.py).
+        if isinstance(label, dict):
+            components_out[ref]["silk_label"] = str(label["text"])
+            if label.get("offset") is not None:
+                components_out[ref]["silk_label_offset"] = [float(v) for v in label["offset"]]
+            if label.get("rotation") is not None:
+                components_out[ref]["silk_label_rotation"] = float(label["rotation"])
+        else:
+            components_out[ref]["silk_label"] = str(label)
     hdm["silkscreen"] = {k: v for k, v in silk.items() if k != "labels"}
 
 

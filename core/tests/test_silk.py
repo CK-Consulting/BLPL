@@ -204,3 +204,48 @@ def test_labels_are_board_text_so_parts_sharing_a_footprint_keep_their_own():
     assert sexpr.find(texts["GNSS"], "at")[3] == "90"
     assert sexpr.unquote(sexpr.find(texts["B"], "layer")[1]) == "B.SilkS"
     assert sexpr.find(sexpr.find(texts["B"], "effects"), "justify")[1:] == ["mirror"]
+
+
+def test_a_label_can_be_put_away_from_where_the_reference_would_be():
+    """Where the reference would be is not always where a label fits: the ear
+    tag's NFC label was clipped by the board edge beside its pads, and LRLF was
+    printed across a resistor. An offset is from the part's position in board
+    directions, so it does not turn with the part."""
+    from pathlib import Path
+
+    from blpl.core import stage5_emit_yaml_hdm as s5
+    from blpl.emitter import pcb
+
+    fp = "Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical"
+    components = {
+        "J_A": {"value": "U.FL", "footprint": fp, "placement": {"x": 10, "y": 10, "rot": 0, "side": "top"}},
+        "J_B": {"value": "U.FL", "footprint": fp, "placement": {"x": 30, "y": 10, "rot": 90, "side": "top"}},
+        "J_C": {"value": "U.FL", "footprint": fp, "placement": {"x": 50, "y": 10, "rot": 90, "side": "top"}}}
+    hdm = {"project": {"dimensions": [60, 40]}, "nets": {}, "components": components}
+    s5._apply_silkscreen(hdm, components, {"silkscreen": {"label_size": 0.8, "labels": {
+        "J_A": "A",
+        "J_B": {"text": "B", "offset": [0, 2.5]},
+        "J_C": {"text": "C", "offset": [-3, 0], "rotation": 0}}}})
+    root = Path(__file__).resolve().parent.parent / "kicad-footprints"
+    board = sexpr.parse(pcb.emit(hdm, footprints_root=root))
+    texts = {sexpr.unquote(t[1]): sexpr.find(t, "at") for t in sexpr.find_all(board, "gr_text")}
+    at = {k: [float(v) for v in a[1:3]] for k, a in texts.items()}
+    # The board origin is (12.5, 12.5). A bare string is where the reference
+    # would be, (0, -3.2) from the part; an offset is from the part, unturned.
+    assert at["A"] == pytest.approx([22.5, 19.3])
+    assert at["B"] == pytest.approx([42.5, 25.0])
+    assert at["C"] == pytest.approx([59.5, 22.5])
+    # B keeps the angle its turned part gives it; C's rotation says 0.
+    assert texts["B"][3] == "90"
+    assert len(texts["C"]) == 3
+
+
+def test_the_schema_takes_a_label_with_a_position_and_refuses_one_without_text():
+    from blpl.core import schema
+
+    base = {"project": {"name": "p", "dimensions": [10, 10]}}
+    schema.validate("project_config", {**base, "silkscreen": {"labels": {
+        "J_NFC": {"text": "NFC", "offset": [0, 2.5], "rotation": 90}, "BT_POS": "+"}}})
+    for bad in ({"offset": [0, 2.5]}, {"text": "NFC", "offset": [0]}, {"text": "NFC", "at": [1, 2]}):
+        with pytest.raises(Exception):
+            schema.validate("project_config", {**base, "silkscreen": {"labels": {"J_NFC": bad}}})

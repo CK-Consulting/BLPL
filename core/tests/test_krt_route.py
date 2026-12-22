@@ -753,8 +753,8 @@ def test_a_track_ending_in_a_chamfered_corner_is_joined_to_its_pad(tmp_path):
     reason="needs KiCad's pcbnew")
 def test_short_dangling_stubs_come_off_and_a_connection_stays(tmp_path):
     """KRT leaves 0.02 to 0.26 mm stubs ending in nothing, each a DRC warning.
-    A short one goes, a longer partial route stays, and a track between two
-    pads is untouched."""
+    On a board with a connection still open (pad 3 here), a short one goes, a
+    longer partial route stays, and a track between two pads is untouched."""
     import pcbnew
 
     board = pcbnew.BOARD()
@@ -762,7 +762,7 @@ def test_short_dangling_stubs_come_off_and_a_connection_stays(tmp_path):
     fp = pcbnew.FOOTPRINT(board)
     board.Add(fp)
     mm = pcbnew.FromMM
-    for number, x in (("1", 10.0), ("2", 20.0)):
+    for number, x in (("1", 10.0), ("2", 20.0), ("3", 30.0)):
         pad = pcbnew.PAD(fp)
         pad.SetNumber(number)
         pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
@@ -792,6 +792,73 @@ def test_short_dangling_stubs_come_off_and_a_connection_stays(tmp_path):
     assert proc.stdout.strip().splitlines()[-1] == "1"
     lengths = sorted(round(pcbnew.ToMM(t.GetLength()), 2) for t in pcbnew.LoadBoard(str(pcb)).GetTracks())
     assert lengths == [1.2, 10.0]
+
+
+@pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
+    [sys.executable, "-c", "import pcbnew"], capture_output=True).returncode != 0,
+    reason="needs KiCad's pcbnew")
+def test_on_a_board_with_nothing_open_every_dangling_track_and_via_comes_off(tmp_path):
+    """The length limit keeps a partial route for whoever finishes the board.
+    With no connection open there is nothing to finish: the pouch-cell ear tag
+    routed complete and DRC still counted a 1.3 mm GND track and a GND via
+    that joined nothing. Both go; the track between the pads, and a via that
+    joins two layers, stay."""
+    import pcbnew
+
+    board = pcbnew.BOARD()
+    board.Add(pcbnew.NETINFO_ITEM(board, "SIG"))
+    fp = pcbnew.FOOTPRINT(board)
+    board.Add(fp)
+    mm = pcbnew.FromMM
+    for number, x in (("1", 10.0), ("2", 20.0)):
+        pad = pcbnew.PAD(fp)
+        pad.SetNumber(number)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pad.SMDMask())
+        pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(mm(1.0), mm(1.0)))
+        pad.SetPosition(pcbnew.VECTOR2I(mm(x), mm(10.0)))
+        fp.Add(pad)
+        pad.SetNet(board.FindNet("SIG"))
+
+    def track(a, b, layer=pcbnew.F_Cu):
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(pcbnew.VECTOR2I(mm(a[0]), mm(a[1])))
+        t.SetEnd(pcbnew.VECTOR2I(mm(b[0]), mm(b[1])))
+        t.SetWidth(mm(0.2))
+        t.SetLayer(layer)
+        board.Add(t)
+        t.SetNet(board.FindNet("SIG"))
+
+    def via(x, y):
+        v = pcbnew.PCB_VIA(board)
+        v.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+        v.SetWidth(pcbnew.F_Cu, mm(0.6))
+        v.SetDrill(mm(0.3))
+        board.Add(v)
+        v.SetNet(board.FindNet("SIG"))
+
+    # Pad 1 to pad 2 by way of the back: two vias that each join two layers.
+    track((10.0, 10.0), (12.0, 10.0))
+    via(12.0, 10.0)
+    track((12.0, 10.0), (18.0, 10.0), pcbnew.B_Cu)
+    via(18.0, 10.0)
+    track((18.0, 10.0), (20.0, 10.0))
+    track((10.0, 10.0), (10.0, 13.0))   # 3 mm off pad 1, ends in nothing
+    track((20.0, 10.0), (20.0, 12.0))   # 2 mm off pad 2 to a via that joins nothing else
+    via(20.0, 12.0)
+    pcb = tmp_path / "b.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+
+    proc = krt_route._trim_dangling(sys.executable, pcb)
+    assert proc.returncode == 0, proc.stderr
+    after = pcbnew.LoadBoard(str(pcb))
+    after.BuildConnectivity()
+    assert after.GetConnectivity().GetUnconnectedCount(True) == 0
+    tracks = [t for t in after.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T]
+    vias = [t for t in after.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
+    assert sorted(round(pcbnew.ToMM(t.GetLength()), 2) for t in tracks) == [2.0, 2.0, 6.0]
+    assert sorted(round(pcbnew.ToMM(v.GetPosition().x), 1) for v in vias) == [12.0, 18.0]
+    assert proc.stdout.strip().splitlines()[-1] == "3"
 
 
 @pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
