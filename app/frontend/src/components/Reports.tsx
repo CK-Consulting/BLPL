@@ -128,6 +128,7 @@ export function Reports({
         projectId={projectId}
         board={board}
         onOpenFile={onOpenFile}
+        onValidation={setValidation}
       />
       {review !== null && review !== "missing" && !review.skipped && (
         <RoutingCard

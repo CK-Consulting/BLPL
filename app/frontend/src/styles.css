@@ -793,6 +793,9 @@ header .logo-lockup { font-size: 13px; }
 .context-menu button.danger { color: var(--danger); background: none; }
 .context-menu button.danger:hover, .context-menu button.danger:focus-visible { background: var(--danger-soft); }
 .dialog-field { display: flex; flex-direction: column; gap: .35rem; font-size: 13px; }
+.accept-finding textarea { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .55rem; font: inherit; resize: vertical; }
+.accept-finding .check-line { font-size: 13px; line-height: 1.4; }
+.assessment { white-space: pre-wrap; font-size: 13px; line-height: 1.5; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-height: 16rem; overflow: auto; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 button.primary { background: var(--accent-dim); border-color: var(--accent-bright); color: var(--accent-ink); }
 /* A folder differs from a file by a caret four pixels wide, so it says so in

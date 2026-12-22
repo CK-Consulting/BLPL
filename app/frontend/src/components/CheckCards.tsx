@@ -3,6 +3,7 @@ import { ruleHelp } from "./ruleHelp";
 import { encodePath, getJSON } from "../api";
 import { boardArtifact } from "../board";
 import { HelpHeading } from "./Help";
+import { AcceptFindingDialog, type FindingRef } from "./AcceptFinding";
 
 // The Stage 7 checks and the simulation, each as a card that opens.
 //
@@ -21,10 +22,20 @@ type Waiver = {
   rule_id?: string;
   components?: string[];
   accepted_reason?: string;
+  /** Who accepted it and when, where the entry says. */
+  accepted_by?: string;
+  accepted_on?: string;
+  /** For an accepted error: why it is there and what leaving it risks. */
+  assessment?: string;
+  severity?: Sev;
 };
 
 export type Check = {
   ok: boolean;
+  /** pass, warning or fail, where the report has it: an older one only has `ok`. */
+  state?: "pass" | "warning" | "fail";
+  warning_count?: number;
+  error_count?: number;
   skipped: boolean;
   reason?: string;
   note?: string;
@@ -52,6 +63,7 @@ export type Check = {
 
 export type Validation = {
   ok: boolean;
+  state?: "pass" | "warning" | "fail";
   klc_symbols?: Check;
   /** The project's own symbols. Reported, never part of the verdict. */
   klc_project_symbols?: Check;
@@ -136,10 +148,13 @@ type Ctx = {
   board: string | null;
   /** Open a project file in the central panel; absent where nothing can. */
   onOpenFile?: (path: string) => void;
+  /** Take the validation report after a finding was accepted. Without it the
+   *  cards are read-only and offer no accepting. */
+  onValidation?: (validation: Validation) => void;
 };
 
-type State = "ok" | "fail" | "skip";
-const STATE_WORD: Record<State, string> = { ok: "pass", fail: "fail", skip: "skipped" };
+type State = "ok" | "warn" | "fail" | "skip";
+const STATE_WORD: Record<State, string> = { ok: "pass", warn: "warning", fail: "fail", skip: "skipped" };
 
 function CheckCard({
   label,
@@ -255,8 +270,29 @@ export function TypeHelp({ type }: { type: string | undefined }) {
   );
 }
 
-/** kicad-cli items grouped by their type, the way they are triaged. */
-function ItemGroups({ items, unit }: { items: KicadItem[]; unit: string }) {
+/** A violation as the acceptance endpoints name it: by what it says. */
+function refOf(check: "erc" | "drc", it: KicadItem): FindingRef {
+  return { check, type: it.type, items: (it.items ?? []).map((p) => p.description) };
+}
+
+function sameFinding(a: FindingRef, w: Waiver & { items?: { description: string }[] }): boolean {
+  const said = (w.items ?? []).map((p) => p.description);
+  return w.type === a.type && said.length === a.items.length && said.every((d, i) => d === a.items[i]);
+}
+
+/** kicad-cli items grouped by their type, the way they are triaged.
+ *  With `accept`, each one can be accepted: only the violations get it, never
+ *  an open connection or a schematic mismatch, which nothing may waive. */
+function ItemGroups({
+  items,
+  unit,
+  accept,
+}: {
+  items: KicadItem[];
+  unit: string;
+  accept?: { check: "erc" | "drc"; ctx: Ctx };
+}) {
+  const [accepting, setAccepting] = useState<FindingRef | null>(null);
   if (items.length === 0) return null;
   const groups = new Map<string, KicadItem[]>();
   for (const it of items) (groups.get(it.type) ?? groups.set(it.type, []).get(it.type)!).push(it);
@@ -286,13 +322,42 @@ function ItemGroups({ items, unit }: { items: KicadItem[]; unit: string }) {
                   </div>
                 ))}
                 {(it.items ?? []).length === 0 && <div>{it.description}</div>}
+                {accept?.ctx.onValidation && (
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => setAccepting(refOf(accept.check, it))}
+                    title={
+                      (it.severity ?? "error") === "warning"
+                        ? "Accept this warning as intended: your name, the date and your reason go in project.yaml"
+                        : "Accept this error as it is: needs an assessment, your reason and your confirmation"
+                    }
+                  >
+                    {(it.severity ?? "error") === "warning" ? "Accept…" : "Accept this error…"}
+                  </button>
+                )}
               </li>
             ))}
           </ul>
         </details>
       ))}
+      {accepting && accept && (
+        <AcceptFindingDialog<Validation>
+          projectId={accept.ctx.projectId}
+          board={accept.ctx.board}
+          finding={accepting}
+          onAccepted={(v) => v && accept.ctx.onValidation?.(v)}
+          onClose={() => setAccepting(null)}
+        />
+      )}
     </div>
   );
+}
+
+/** The violations nobody has accepted: the ones still to fix or accept. */
+function stillOpen(items: KicadItem[], check: "erc" | "drc", accepted?: Waiver[]): KicadItem[] {
+  if (!accepted || accepted.length === 0) return items;
+  return items.filter((it) => !accepted.some((w) => sameFinding(refOf(check, it), w)));
 }
 
 function Waivers({ waivers }: { waivers?: Waiver[] }) {
@@ -315,6 +380,19 @@ function Waivers({ waivers }: { waivers?: Waiver[] }) {
             <div>{w.description}</div>
             <TypeHelp type={w.type} />
             <div className="rec">Accepted because: {w.accepted_reason || "no reason recorded"}</div>
+            {(w.accepted_by || w.accepted_on) && (
+              <div className="muted small">
+                Accepted{w.accepted_by ? ` by ${w.accepted_by}` : ""}
+                {w.accepted_on ? ` on ${w.accepted_on}` : ""}
+                {w.severity === "error" ? " — KiCad rates this an error" : ""}
+              </div>
+            )}
+            {w.assessment && (
+              <details className="check-group">
+                <summary>Assessment</summary>
+                <div className="assessment">{w.assessment}</div>
+              </details>
+            )}
           </li>
         ))}
       </ul>
@@ -435,7 +513,7 @@ function ErcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
         </p>
       )}
       {all.length === 0 && <p>No violations.</p>}
-      <ItemGroups items={all} unit="(sheet position)" />
+      <ItemGroups items={stillOpen(all, "erc", c.accepted)} unit="(sheet position)" accept={{ check: "erc", ctx }} />
       <Waivers waivers={c.accepted} />
       <FileLink ctx={ctx} name="erc_report.json" />
     </>
@@ -455,6 +533,7 @@ function DrcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
       </>
     );
   const violations = report.violations ?? [];
+  const toSettle = stillOpen(violations, "drc", c.accepted);
   const parity = report.schematic_parity ?? [];
   const unconnected = report.unconnected_items ?? [];
   const openItems = open && open !== "missing" ? open.items ?? [] : [];
@@ -467,8 +546,18 @@ function DrcDetail({ c, ctx }: { c: Check; ctx: Ctx }) {
         </p>
       )}
       {violations.length + parity.length + unconnected.length === 0 && <p>No violations.</p>}
-      {violations.length > 0 && <h4>Rule violations ({violations.length})</h4>}
-      <ItemGroups items={violations} unit="mm" />
+      {toSettle.length > 0 && (
+        <h4>
+          Rule violations ({toSettle.length})
+          {c.state && (
+            <span className="muted small">
+              {" "}
+              — {c.error_count ? `${c.error_count} rated an error, which fails the check` : "warnings only, which do not fail the check"}
+            </span>
+          )}
+        </h4>
+      )}
+      <ItemGroups items={toSettle} unit="mm" accept={{ check: "drc", ctx }} />
       {parity.length > 0 && (
         <>
           <h4>Board and schematic disagree ({parity.length})</h4>
@@ -580,7 +669,12 @@ function CoverageDetail({ c, ctx }: { c: NonNullable<Validation["coverage"]>; ct
 
 function countLabel(c: Check): string {
   const parts: string[] = [];
-  if (c.violation_count) parts.push(`${c.violation_count} violations`);
+  if (c.state && c.warning_count != null) {
+    // What is left, by what it does to the verdict; the accepted ones follow.
+    const errors = (c.error_count ?? 0) - (c.unconnected_count ?? 0) - (c.schematic_parity_count ?? 0);
+    if (errors > 0) parts.push(`${errors} error${errors === 1 ? "" : "s"}`);
+    if (c.warning_count) parts.push(`${c.warning_count} warning${c.warning_count === 1 ? "" : "s"}`);
+  } else if (c.violation_count) parts.push(`${c.violation_count} violations`);
   if (c.accepted_count) parts.push(`${c.accepted_count} accepted`);
   if (c.unconnected_count) parts.push(`${c.unconnected_count} unconnected`);
   if (c.schematic_parity_count) parts.push(`${c.schematic_parity_count} schematic mismatches`);
@@ -603,7 +697,11 @@ function klcSummary(c: Check, project?: Check): string {
 }
 
 function stateOf(c: Check): State {
-  return c.skipped ? "skip" : c.ok ? "ok" : "fail";
+  if (c.skipped) return "skip";
+  // A warning is a pass with something left to look at: its own colour and
+  // word, so that neither "pass" nor "fail" has to stand in for it.
+  if (c.state === "warning" && c.ok) return "warn";
+  return c.ok ? "ok" : "fail";
 }
 
 export function ValidationCards({

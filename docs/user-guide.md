@@ -806,6 +806,13 @@ DRC has three verdicts:
 
 A warning is still listed and still counted. Fix it, or accept it in `review.accept` with a reason, who accepted it and when (`accepted_by`, and `accepted_on` as a quoted `"YYYY-MM-DD"`); an accepted error also carries an `assessment` of why it is there and what leaving it risks. Open connections and schematic mismatches cannot be accepted. ERC has no middle verdict: a schematic warning fails until it is fixed or accepted.
 
+**Accepting a finding in the app.** On the Reports tab, open the ERC or DRC card: each violation still open has an **Accept…** link. It writes the `review.accept` entry for you, with the rule, the parts and nets the violation names, your reason, your name and the date, and the card's verdict updates at once, without another run. The dialog says what the entry will cover before you confirm: a finding that names no part and no net (a clipped silk label) is accepted for the whole board.
+
+- **A warning** needs a reason of at least 20 characters.
+- **An error** needs more: a reason of at least 40 characters, an assessment of why it is there and what leaving it risks against fixing it, and three confirmations. The assessment is written by the model on your chat route, from the finding alone; where no model is set up you write it yourself (80 characters at least), and the record says who wrote it.
+
+An accepted finding stays on the card under "accepted", with who accepted it and when. To withdraw one, remove its entry under Review in the board settings. Open connections and schematic mismatches have no Accept link.
+
 ### Stage 8: is it a good board, and did BLPL emit what you asked for?
 
 Read `review.md`, or the Reports tab. Every finding carries a provenance:

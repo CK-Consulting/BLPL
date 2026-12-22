@@ -43,6 +43,8 @@ ROUTES: dict[tuple[str, str], str] = {
     # How the browser may be handed a file already in the project. The verdict
     # is the server's own, about bytes it read itself.
     ("POST", "/blob/inspect"): READ,
+    # What accepting a finding would write. Nothing is changed.
+    ("POST", "/acceptance/preview"): READ,
     # The caller's own, for this project: nobody else's are touched.
     ("PUT", "/git/identity"): READ,
     ("PUT", "/git/credential"): READ,
@@ -67,6 +69,10 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/git/push"): WRITE,
     ("PUT", "/boards/{board}/config"): WRITE,
     ("POST", "/lifecycle"): WRITE,
+    # Accepting a finding writes project.yaml. The assessment is asked for
+    # only on the way to accepting one, with the caller's own model.
+    ("POST", "/acceptance"): WRITE,
+    ("POST", "/acceptance/assess"): WRITE,
     ("PUT", "/files/{name:path}"): WRITE,
     ("DELETE", "/files/{name:path}"): WRITE,
     ("POST", "/files/move"): WRITE,
