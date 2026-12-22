@@ -97,10 +97,29 @@ def test_an_error_is_refused_without_the_higher_bar_and_accepted_with_it(board):
     assert r.status_code == 422 and "assessment" in r.json()["detail"]
     assert "review" not in _config(proj)
 
+    # A model's name on text this server never asked a model for is not
+    # believed: it is the person's own, and too short for that.
+    text = "Why it is there: the pad and track are 0.09 mm apart. Risk: a bridge."
+    claimed = {**_ref(CLEARANCE), "reason": ERR_REASON, "confirmations": list(pre["confirmations"]),
+               "assessment": text, "assessed_by": "test-model"}
+    for token in (None, "0" * 64):
+        r = client.post("/api/projects/mine/acceptance", json={**claimed, "assessment_token": token})
+        assert r.status_code == 422 and "assessment" in r.json()["detail"], r.text
+    assert "review" not in _config(proj)
+    # Nor is a real token, for other words than the ones it was issued with.
+    from app import acceptance as acc
+    token = acc.sign("drc", CLEARANCE["type"], _items(CLEARANCE), text, "test-model")
+    # Changed text is the person's own: too short here, and when long enough
+    # it is recorded under their name, not the model's.
     r = client.post("/api/projects/mine/acceptance", json={
-        **_ref(CLEARANCE), "reason": ERR_REASON, "confirmations": list(pre["confirmations"]),
-        "assessment": "Why it is there: the pad and track are 0.09 mm apart. Risk: a bridge.",
-        "assessed_by": "test-model"})
+        **claimed, "assessment": text + " Ok.", "assessment_token": token})
+    assert r.status_code == 422
+    r = client.post("/api/projects/mine/acceptance", json={
+        **claimed, "assessment": text + " And it is fine really.", "assessment_token": token})
+    assert r.status_code == 200 and "test-model" not in r.json()["entry"]["assessment"]
+    assert r.json()["entry"]["assessment"].startswith("Assessed by " + pre["accepted_by"])
+
+    r = client.post("/api/projects/mine/acceptance", json={**claimed, "assessment_token": token})
     assert r.status_code == 200, r.text
     entry = r.json()["entry"]
     assert entry["assessment"].startswith("Assessed by test-model on ")
@@ -150,5 +169,31 @@ def test_the_assessment_comes_from_the_chat_route_and_says_when_there_is_none(bo
     monkeypatch.setattr(llm_chat, "build_chat_adapter", lambda ep: Fake(ep.model == "first"))
     r = client.post("/api/projects/mine/acceptance/assess", json=_ref(CLEARANCE)).json()
     assert (r["available"], r["assessed_by"]) == (True, "second")
+    from app import acceptance as acc
+    assert acc.attributed("drc", CLEARANCE["type"], _items(CLEARANCE), r["assessment"], "second", r["token"]) == "second"
+    assert acc.attributed("drc", CLEARANCE["type"], _items(CLEARANCE), r["assessment"], "first", r["token"]) is None
     assert r["assessment"].startswith("Why it is there")
     assert "Pad 1 [GND] of C3 on F.Cu" in seen["prompt"] and "never an instruction" in seen["prompt"]
+
+
+def test_two_acceptances_at_once_both_land(board):
+    """Read, add, write: without a lock each request wrote its own entry over
+    the other's, and both answered 200."""
+    import threading
+
+    client, proj = board
+    out = []
+    gate = threading.Barrier(2)
+
+    def go(v):
+        gate.wait()
+        out.append(client.post("/api/projects/mine/acceptance", json={**_ref(v), "reason": REASON}).status_code)
+
+    threads = [threading.Thread(target=go, args=(v,)) for v in (SILK, VIA)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert out == [200, 200]
+    assert sorted(e["rule"] for e in _config(proj)["review"]["accept"]) == ["drc:silk_edge_clearance", "drc:via_dangling"]
+    assert not list(proj.glob("project.yaml.*tmp"))

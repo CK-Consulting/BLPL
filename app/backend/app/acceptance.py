@@ -29,7 +29,11 @@ project on disk.
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +58,48 @@ CONFIRMATIONS: dict[str, str] = {
                          "or may not be manufacturable, as it stands.",
     "owns_decision": "I am accepting it on my own judgement and my name goes on the record.",
 }
+
+
+#: Signs an assessment this server asked a model for. Per process: a restart
+#: makes outstanding ones unverifiable, and the dialog asks again.
+_KEY = os.urandom(32)
+
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def lock_for(path: Path) -> threading.Lock:
+    """One lock per project.yaml. Accepting is read, add, write: two requests
+    that both read the file before either wrote it would each write their own
+    entry over the other's, and both would answer "accepted"."""
+    with _locks_guard:
+        return _locks.setdefault(str(Path(path).resolve()), threading.Lock())
+
+
+def _mac(check: str, type_: str, items: list[str], text: str, model: str) -> str:
+    body = json.dumps([check, type_, list(items), text, model], separators=(",", ":"))
+    return hmac.new(_KEY, body.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def sign(check: str, type_: str, items: list[str], text: str, model: str) -> str:
+    """The proof that ``model`` wrote ``text`` about this finding, here."""
+    return _mac(check, type_, items, text, model)
+
+
+def attributed(check: str, type_: str, items: list[str], text: str | None,
+               model: str | None, token: str | None) -> str | None:
+    """The model an assessment may be recorded as written by, or None.
+
+    A request names its own ``assessed_by``, and the name alone used to be
+    believed: any text could be recorded as a model's, at the model's shorter
+    minimum. Only an assessment this server asked for, about this finding,
+    unchanged, keeps the attribution. Anything else is the person's own
+    words, held to that bar and recorded as theirs.
+    """
+    if not (text and model and token):
+        return None
+    good = _mac(check, type_, items, text.strip(), model)
+    return model if hmac.compare_digest(good, token) else None
 
 
 class AcceptanceError(ValueError):

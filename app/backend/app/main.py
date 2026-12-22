@@ -5085,9 +5085,10 @@ class FindingAccept(FindingRef):
     reason: str
     confirmations: list[str] = []
     assessment: str | None = None
-    #: The model that wrote the assessment, as /assess returned it; empty when
-    #: the person wrote it themselves.
+    #: The model that wrote the assessment and the token that proves it, both
+    #: as /assess returned them; empty when the person wrote it themselves.
     assessed_by: str | None = None
+    assessment_token: str | None = None
 
 
 def _acceptance_error(exc: "acceptance.AcceptanceError") -> HTTPException:
@@ -5166,7 +5167,9 @@ async def assess_acceptance(
                     break
             text = "".join(out).strip()
             if len(text) >= acceptance.ASSESSMENT_MIN:
-                return {"available": True, "assessment": text, "assessed_by": endpoint.model}
+                return {"available": True, "assessment": text, "assessed_by": endpoint.model,
+                        # What lets /acceptance record this as the model's.
+                        "token": acceptance.sign(body.check, body.type, body.items, text, endpoint.model)}
             why = f"{endpoint.model} returned nothing usable"
         except Exception as exc:  # the next endpoint, then the person
             why = chat_mod.explain(exc)
@@ -5203,7 +5206,10 @@ def accept_finding(
             finding, reason=body.reason, who=who,
             today=datetime.now(timezone.utc).date().isoformat(),
             confirmations=body.confirmations, assessment=body.assessment,
-            assessed_by=(body.assessed_by or "").strip() or None)
+            # Believed only with the token /assess issued for this text.
+            assessed_by=acceptance.attributed(
+                body.check, body.type, body.items, body.assessment,
+                (body.assessed_by or "").strip() or None, body.assessment_token))
     except acceptance.AcceptanceError as exc:
         raise _acceptance_error(exc)
 
@@ -5212,31 +5218,36 @@ def accept_finding(
         path = project_manifest.board_dir(proj, man, board or man.boards[0].name) / "project.yaml"
     except (project_manifest.ManifestError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-    try:
-        config = (yaml.safe_load(current) if current else None) or {}
-    except yaml.YAMLError as exc:
-        raise HTTPException(status_code=422, detail=f"project.yaml is not valid YAML: {exc}")
-    if not isinstance(config, dict):
-        raise HTTPException(status_code=422, detail="project.yaml is not a mapping")
-    updated = acceptance.with_entry(config, entry)
-    errors = board_config.errors(updated)
-    if errors:
-        # Almost always the file's own trouble, not the entry's: said, so the
-        # person is not told their reason was wrong.
-        raise HTTPException(status_code=422, detail={
-            "errors": errors,
-            "message": "project.yaml does not validate, so nothing was written"})
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(board_config.render(updated, onto=current), encoding="utf-8")
-    os.replace(tmp, path)
-    workspaces.touch(project_id, user.id)
+    # Read, add, write and the new verdict under one lock per file: two
+    # acceptances at once would otherwise each write over the other's entry.
+    with acceptance.lock_for(path):
+        current = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+        try:
+            config = (yaml.safe_load(current) if current else None) or {}
+        except yaml.YAMLError as exc:
+            raise HTTPException(status_code=422, detail=f"project.yaml is not valid YAML: {exc}")
+        if not isinstance(config, dict):
+            raise HTTPException(status_code=422, detail="project.yaml is not a mapping")
+        updated = acceptance.with_entry(config, entry)
+        errors = board_config.errors(updated)
+        if errors:
+            # Almost always the file's own trouble, not the entry's: said, so
+            # the person is not told their reason was wrong.
+            raise HTTPException(status_code=422, detail={
+                "errors": errors,
+                "message": "project.yaml does not validate, so nothing was written"})
+        # Its own name: the settings form writes project.yaml.tmp, outside
+        # this lock, and must not have its file replaced from here.
+        tmp = path.with_suffix(f"{path.suffix}.accept-{os.getpid()}-{threading.get_ident()}.tmp")
+        tmp.write_text(board_config.render(updated, onto=current), encoding="utf-8")
+        os.replace(tmp, path)
+        workspaces.touch(project_id, user.id)
 
-    report = None
-    try:
-        report = stage7_validate.reapply_accept(proj, board=board, project_config=updated)
-    except Exception:  # the entry is written; the next run brings the verdict
-        logger.exception("acceptance: could not recompute the validation verdict")
+        report = None
+        try:
+            report = stage7_validate.reapply_accept(proj, board=board, project_config=updated)
+        except Exception:  # the entry is written; the next run brings the verdict
+            logger.exception("acceptance: could not recompute the validation verdict")
     activity.record(session, project, user, activity.SETTINGS,
                     f"accepted {entry['rule']}"
                     + (f" on {', '.join(entry['parts'])}" if entry.get("parts") else "")

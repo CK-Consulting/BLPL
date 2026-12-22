@@ -104,7 +104,7 @@ describe("AcceptFindingDialog", () => {
   it("asks more for an error: the assessment is read, every box ticked", async () => {
     const calls = serve({
       "/acceptance/preview": errorPreview,
-      "/acceptance/assess": { available: true, assessment: "Why it is there: too close.", assessed_by: "a-model" },
+      "/acceptance/assess": { available: true, assessment: "Why it is there: too close.", assessed_by: "a-model", token: "t0ken" },
       "/acceptance": { ok: true, entry: {}, validation: null },
     });
     const onAccepted = vi.fn();
@@ -132,6 +132,7 @@ describe("AcceptFindingDialog", () => {
       confirmations: ["read_assessment", "owns_decision"],
       assessment: "Why it is there: too close.",
       assessed_by: "a-model",
+      assessment_token: "t0ken",
     });
   });
 

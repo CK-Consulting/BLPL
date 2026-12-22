@@ -33,7 +33,7 @@ type Preview = {
 };
 
 type Assessment =
-  | { available: true; assessment: string; assessed_by: string }
+  | { available: true; assessment: string; assessed_by: string; token?: string }
   | { available: false; reason: string };
 
 export function AcceptFindingDialog<V>({
@@ -106,6 +106,9 @@ export function AcceptFindingDialog<V>({
         confirmations: confirmations.filter(([k]) => ticked[k]).map(([k]) => k),
         assessment: !isError ? null : assessment?.available ? assessment.assessment : own.trim(),
         assessed_by: isError && assessment?.available ? assessment.assessed_by : null,
+        // What the server issued with the assessment: without it the text is
+        // recorded as the person's own.
+        assessment_token: isError && assessment?.available ? (assessment.token ?? null) : null,
       });
       onAccepted(out.validation);
       onClose();
