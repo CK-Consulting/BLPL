@@ -326,7 +326,7 @@ that a panel can show it as fixed rather than leave it invisible.
 | Time allowed per router call | 3600 s | |
 | Memory counted per attempt | 1 GB | pet-collar's attempts peaked at 0.66 GB each. |
 | Track end snapped to a pad | within 0.15 mm | A near miss on a chamfer. |
-| Dangling stub removed | up to 1.0 mm | Longer is a partial route, kept for whoever finishes the board by hand. |
+| Dangling stub removed | up to 1.0 mm while a connection is open; any length, and dangling vias too, once none is | Longer is a partial route, kept for whoever finishes the board by hand. A complete board has nothing left to finish, so copper that joins nothing goes. |
 | Ground stitching via | within 1.0 mm of the via or pad it serves | What Stage 8's RP-001 asks for. |
 
 ## Router options BLPL does not pass on
