@@ -655,7 +655,7 @@ boundaries:
 | `assembly.hand_fit` | Bought, but fitted by hand after assembly. | Stays in the BOM and purchase export; left out of the assembly houses' BOM and placement. Use for parts the house does not stock. |
 | `assembly.attrition` | Extra parts to order per MPN for assembly losses. | Number = percent; or `{percent, min_extra}`. |
 | `silkscreen.references` | `fit` (default) or `hidden`. | Hidden references stay on F.Fab. |
-| `silkscreen.labels` | Readable labels by part (`{BT_POS: '+'}`). | |
+| `silkscreen.labels` | Readable labels by part (`{BT_POS: '+'}`). | A label sits where the part's reference would be. To move one, write it as `{text: NFC, offset: [0, 2.5]}`: mm from the part's position, x right and y down, not turned with the part. `rotation` turns the text. |
 | `silkscreen.marking` | The board's name and revision text, and where. | Fabs' release checks look for it. |
 | `routing.router` | `kicad-routing-tools` (default when installed) or `freerouting`. | |
 | `routing.search` | KiCad Routing Tools search settings: `ordering`, `direction`, `mps_reverse_rounds`, `max_ripup`, `ripup_blocker_select`, `max_iterations`, `heuristic_weight`. | Steer the search only, never a size, clearance or layer. Freerouting ignores them and says so. |

@@ -1303,7 +1303,8 @@ def _build(
         if label is not None:
             # On the board, not in the footprint, so an importer that keeps
             # one package per footprint name cannot share it (silk.py).
-            node.append(silk.to_board_text(fp_node, label))
+            node.append(silk.to_board_text(fp_node, label, offset=comp.get("silk_label_offset"),
+                                           rotation=comp.get("silk_label_rotation")))
 
     # Each part's silk was trimmed off its own pads as it was emitted; only
     # now are its neighbours placed, and an outline reaching across one of

@@ -14,7 +14,12 @@ says what the board should carry instead:
 - ``labels: {REF: text}`` — the markings a person must read on the finished
   board (a battery's polarity, an antenna connector's band), in silk where the
   part's reference would have been, at ``label_size``. They are written on the
-  board, not inside the footprint (see ``to_board_text``).
+  board, not inside the footprint (see ``to_board_text``). Where the
+  reference would have been is not always where a label fits: beside a board
+  edge it is clipped, over a neighbour's pads it is printed across them. A
+  label written ``{text: NFC, offset: [0, 2.5]}`` goes that far from its
+  part's position instead, in the board's own directions (x right, y down,
+  not turned with the part), and ``rotation`` turns it.
 - ``clip_to_copper: true`` — a footprint's silk graphics are trimmed where
   they cross that footprint's own pads. The fab clips silk at mask openings
   anyway; trimming it here makes the board match what will be printed, and
@@ -420,7 +425,7 @@ def apply(fp: list, *, policy: dict | None, label: str | None) -> list | None:
     return text
 
 
-def to_board_text(fp: list, text: list) -> list:
+def to_board_text(fp: list, text: list, *, offset=None, rotation=None) -> list:
     """Take a placed footprint's label out of it, as a board ``gr_text``.
 
     A label is one part's marking, but inside the footprint it rides on the
@@ -435,6 +440,11 @@ def to_board_text(fp: list, text: list) -> list:
     ``text`` must already be oriented with ``fp`` (pcb._orient_footprint): its
     angle is then the board angle, and its offset is in the footprint's frame,
     which is turned here by the footprint's own angle the way KiCad does.
+
+    ``offset`` (project.yaml's ``labels: {REF: {text, offset}}``) replaces
+    that position with one measured from the footprint's own, in board
+    directions and not turned with the part: "2.5 mm below the part" stays
+    below it whichever way the part faces. ``rotation`` replaces the angle.
     """
     fp.remove(text)
     fat = sexpr.find(fp, "at")
@@ -442,11 +452,15 @@ def to_board_text(fp: list, text: list) -> list:
     o = math.radians(_num(fat, 3))
     tat = sexpr.find(text, "at")
     lx, ly = _num(tat, 1), _num(tat, 2)
-    x = fx + lx * math.cos(o) + ly * math.sin(o)
-    y = fy - lx * math.sin(o) + ly * math.cos(o)
+    if offset is not None:
+        x, y = fx + float(offset[0]), fy + float(offset[1])
+    else:
+        x = fx + lx * math.cos(o) + ly * math.sin(o)
+        y = fy - lx * math.sin(o) + ly * math.cos(o)
+    angle = _num(tat, 3) if rotation is None else float(rotation)
     at = ["at", f"{round(x, 4):g}", f"{round(y, 4):g}"]
-    if _num(tat, 3):
-        at.append(f"{_num(tat, 3):g}")
+    if angle:
+        at.append(f"{angle:g}")
     rest = [n for n in text[3:] if not (isinstance(n, list) and n and n[0] == "at")]
     return ["gr_text", text[2], at, *rest]
 
