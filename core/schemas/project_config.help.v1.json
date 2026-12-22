@@ -677,6 +677,20 @@
       "help": "Why it is intended. Shown beside the finding in every report.",
       "hint": "Write it for the next reader: what was checked and why it is safe."
     },
+    "review.accept[].accepted_by": {
+      "label": "Accepted by",
+      "help": "Who accepted the finding. The app fills in the signed-in user."
+    },
+    "review.accept[].accepted_on": {
+      "label": "Accepted on",
+      "help": "The date the finding was accepted.",
+      "hint": "YYYY-MM-DD."
+    },
+    "review.accept[].assessment": {
+      "label": "Assessment",
+      "help": "For a finding the checker rates an error: why it is there, and the risk of leaving it against fixing it.",
+      "hint": "The app asks for one before it accepts an error."
+    },
     "placement": {
       "label": "Placement",
       "help": "What the placer cannot work out for itself.",
