@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NewProject, ProjectSync, PushPolicyPanel } from "./ProjectControls";
@@ -13,7 +14,7 @@ function json(body: unknown, status = 200) {
 
 /** The server as the dialog sees it, recording every request. */
 function server(
-  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string>; adoptable?: unknown } = {},
+  over: { check?: unknown; init?: [number, unknown]; clone?: unknown; credentialFor?: Record<string, string>; adoptable?: unknown; adopt?: unknown } = {},
 ) {
   const calls: { method: string; url: string; body: any }[] = [];
   vi.stubGlobal(
@@ -43,6 +44,7 @@ function server(
         return json(over.check ?? { status: "ok", ok: true, empty: true, message: "Connected.", detail: "", credential: null });
       }
       if (url.includes("/api/projects/adoptable")) return json(over.adoptable ?? { allowed: false, folders: [] });
+      if (url.includes("/api/projects/adopt") && over.adopt) return json(over.adopt);
       if (url.includes("/api/projects/clone") && over.clone) return json(over.clone);
       if (url.includes("/api/projects/init")) {
         const [status, body] = over.init ?? [200, { ok: true, id: "p" }];
@@ -375,6 +377,64 @@ describe("a folder already on the server", () => {
       name: "byhand", push_policy: "manual", git_name: "Ada Lovelace", git_email: "ada@example.com",
     });
     expect(sent.body.remote).toBeUndefined();
+  });
+});
+
+describe("adopting a folder that has no remote", () => {
+  const FOLDERS = {
+    allowed: true,
+    folders: [
+      { name: "byhand", remote: "https://github.com/o/byhand.git", branch: "main", problem: null },
+      { name: "local", remote: "", branch: "main", problem: null },
+    ],
+  };
+  const NOTE = /automatic pushing will not be enabled until a remote is added/;
+
+  it("says before adopting that automatic pushing waits for a remote, and keeps the server's note after", async () => {
+    // Choosing automatic pushing for such a folder was a 400 that stopped the
+    // adoption. It is adopted now, and both ends say what was done instead.
+    const user = userEvent.setup();
+    const calls = server({
+      adoptable: FOLDERS,
+      adopt: { ok: true, id: "local", remote: "", branch: "main", push_policy: "manual",
+               warning: "This folder has no remote. It is adopted, but automatic pushing is not enabled." },
+    });
+    const created = vi.fn();
+    // The navbar's parent: it closes the dialog as soon as it hears of a project.
+    function Parent() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <NewProject onCreated={(id) => { created(id); setOpen(false); }} onClose={() => setOpen(false)} />
+      ) : null;
+    }
+    render(<Parent />);
+    await user.click(await screen.findByRole("button", { name: "Folder on server" }));
+
+    // A folder with a remote, or manual pushing, has nothing to be told.
+    await user.click(screen.getByRole("radio", { name: /byhand/ }));
+    await user.click(screen.getByLabelText("Push automatically after every commit"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: /local/ }));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await user.click(screen.getByLabelText("I'll push manually"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await user.click(screen.getByLabelText("Push automatically after every commit"));
+
+    const adopt = screen.getByRole("button", { name: "Adopt" });
+    expect(adopt).toBeEnabled();
+    await user.click(adopt);
+    // Still open, with what the server said; the parent has not been told yet,
+    // because being told is what makes it close the dialog.
+    expect(await screen.findByRole("status")).toHaveTextContent(/Adopted\. This folder has no remote/);
+    const sent = calls.find((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")!;
+    expect(sent.body).toMatchObject({ name: "local", push_policy: "auto" });
+    expect(created).not.toHaveBeenCalled();
+    // Nothing left to adopt: the button closes the dialog and hands over the project.
+    expect(screen.queryByRole("button", { name: "Adopt" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(created).toHaveBeenCalledWith("local");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(calls.filter((c) => c.url.includes("/api/projects/adopt") && c.method === "POST")).toHaveLength(1);
   });
 });
 

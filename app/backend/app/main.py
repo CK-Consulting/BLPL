@@ -2714,6 +2714,15 @@ def adoptable_folders(
     return {"allowed": True, "folders": projects.unregistered(known)}
 
 
+#: Said when a folder with no remote is adopted with automatic pushing chosen.
+#: The dialog says the same before the button is pressed.
+_ADOPT_NO_REMOTE = (
+    "This folder has no remote. It is adopted, but automatic pushing is not "
+    "enabled until a remote is added in the project's settings: pushing is "
+    "manual until then, and can be made automatic there once the remote is set."
+)
+
+
 @app.post("/api/projects/adopt")
 def adopt_project(
     body: AdoptBody,
@@ -2736,7 +2745,8 @@ def adopt_project(
 
     Nothing leaves the server unless pushing is to be automatic, in which case
     the remote is asked first whether this account's credential may push the
-    folder's branch, as Clone asks.
+    folder's branch, as Clone asks. A folder with no remote is adopted all the
+    same, with manual pushing and a ``warning`` saying so.
     """
     if not instanceroles.is_super_admin(user):
         raise HTTPException(status_code=403, detail="only the super admin can do that")
@@ -2763,12 +2773,18 @@ def adopt_project(
             detail=f"the server cannot write to {body.name!r}; fix the folder's ownership first "
             "(app/fix-data-ownership.sh)",
         )
+    warning = ""
+    if policy == "auto" and not remote:
+        # Not a refusal. A folder cloned or made by hand often has no remote
+        # yet, and stopping here sent the adopter back to choose "manual", the
+        # one thing they had just said they did not want, to get past a dialog.
+        # Recording "auto" would not do either: every save would then attempt a
+        # push that has nowhere to go and record its failure. So the project is
+        # adopted with manual pushing and the response says why and what turns
+        # automatic pushing on.
+        policy = "manual"
+        warning = _ADOPT_NO_REMOTE
     if policy == "auto":
-        if not remote:
-            raise HTTPException(
-                status_code=400,
-                detail=f"{body.name!r} has no remote, so pushing cannot be automatic",
-            )
         try:
             with _git_credentials(session, master_key, user, remote) as env:
                 problem = projects.branch_problem(remote, branch, env=env)
@@ -2797,7 +2813,8 @@ def adopt_project(
     _record_policy(session, project, body, actor_id=user.id)
     activity.record(session, project, user, activity.IMPORTED,
                     "adopted from a folder already on this server")
-    return {"ok": True, "id": body.name, "remote": _redact_url(remote), "branch": branch}
+    return {"ok": True, "id": body.name, "remote": _redact_url(remote), "branch": branch,
+            "push_policy": policy, "warning": warning}
 
 
 class InitBody(PolicyFields):
