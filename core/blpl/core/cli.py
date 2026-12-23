@@ -1437,13 +1437,24 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     # Each controlled class's impedance layers, which only the HDM carries:
     # KRT is told to keep such a class on them.
     class_layers = None
+    pours = None
     hdm_path = _artifact(args, proj, "hdm", suffix="yaml")
-    if router == "kicad-routing-tools" and hdm_path.is_file():
+    if hdm_path.is_file():
         import yaml
 
         from . import krt_route
 
-        class_layers = krt_route.impedance_layers(yaml.safe_load(hdm_path.read_text(encoding="utf-8")))
+        hdm = yaml.safe_load(hdm_path.read_text(encoding="utf-8")) or {}
+        if router == "kicad-routing-tools":
+            class_layers = krt_route.impedance_layers(hdm)
+        # The copper poured round the tracks once they are down
+        # (boundaries.copper_zones, pour: true), which Stage 5 kept out of the
+        # emitted board. The steps that add it are KRT's.
+        pours = (hdm.get("board_geometry") or {}).get("pours") or None
+        if pours and router != "kicad-routing-tools":
+            print("autoroute: a pour in boundaries.copper_zones is added by KiCad Routing Tools; "
+                  f"{router} routes without it and the board gets none")
+            pours = None
     # The search settings and retries are KRT's flags. Freerouting has its
     # passes and nothing else, so for it they are said, not silently dropped.
     routing = _routing(args, proj)
@@ -1467,7 +1478,7 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
             fab = None
     result = autoroute.run_for(pcb, report_path, passes=args.passes, work_dir=work, router=router,
                                class_layers=class_layers, search=search, retry=retry, fanout=fanout,
-                               fab=fab)
+                               fab=fab, pours=pours)
     if not result.attempted:
         print(f"autoroute: skipped — {result.reason}")
         print(f"           wrote {report_path}")

@@ -16,6 +16,15 @@ its plane through a via.
   on a board of four or more copper layers; nothing on one or two, where the
   outer layers carry the parts and a plane would be a pour, not a plane.
 
+An entry with ``pour: true`` is a pour, not a plane: copper on its net filling
+what the routing left on its layer. A plane closes its layer to signals, and a
+board with ground on In1.Cu alone has nothing for a stitching via to join: on
+the pouch-cell ear tag about 110 of 125 were taken out again as dangling, and
+declaring ground on B.Cu as well, to give them a second layer, left ten
+connections open because the signals lost B.Cu. So a pour is kept out of the
+emitted board, the router never sees it, and the route step adds it once the
+tracks are down (``krt_route._pour``). ``split`` tells the two apart.
+
 A plane covers the board outline. KiCad keeps the copper back from the edge by
 the board's own edge clearance when it fills the zone, so the outline is the
 right polygon to give it.
@@ -70,7 +79,16 @@ def resolve(project_config: dict, nets: dict, outline: list[list[float]]) -> lis
                     f"{where}: layer {layer!r} is not one this {layers}-layer board has "
                     f"({', '.join(sorted(copper))})")
             out.append({"net": net, "layer": layer,
-                        "polygon": zone.get("polygon") or outline, "source": "project.yaml"})
+                        "polygon": zone.get("polygon") or outline, "source": "project.yaml",
+                        **({"pour": True} if zone.get("pour") else {})})
+        # A pour fills what the tracks left; a plane leaves its layer nothing
+        # to fill, and the two zones would fight over the same copper.
+        filled = {z["layer"]: z["net"] for z in out if not z.get("pour")}
+        for i, zone in enumerate(out):
+            if zone.get("pour") and zone["layer"] in filled:
+                raise PlaneConfigError(
+                    f"boundaries.copper_zones[{i}]: a pour on {zone['layer']} has nothing to fill, "
+                    f"{filled[zone['layer']]} is a plane on that layer")
         return out
     if declared not in (None, "auto") and declared != []:
         raise PlaneConfigError(
@@ -87,3 +105,9 @@ def resolve(project_config: dict, nets: dict, outline: list[list[float]]) -> lis
     if rails and len(inner) > 1:
         out.append({"net": rails[0], "layer": inner[1], "polygon": outline, "source": "default"})
     return out
+
+
+def split(resolved: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``resolve``'s answer as (planes, pours): what the board is emitted
+    with, and what is poured once it is routed."""
+    return ([z for z in resolved if not z.get("pour")], [z for z in resolved if z.get("pour")])

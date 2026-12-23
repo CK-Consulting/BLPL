@@ -646,7 +646,7 @@ boundaries:
 | `boundaries.board_outline` | The board edge. | `rect` (size, corner_radius), `circle` (diameter), `polygon` (points), `trapezoid` (bottom, top, height). |
 | `boundaries.cutouts` | Holes and slots inside the outline. | A notch in the edge belongs in the polygon instead. |
 | `boundaries.keepouts` | Rule areas: what is forbidden where, on which layers. | Can be `anchor`ed to a part so it follows placement (antenna keepouts). |
-| `boundaries.copper_zones` | Copper planes. | A list of `{net, layer}`; `none`; or `auto` (on 4+ layers: GND on In1.Cu, busiest supply on In2.Cu). |
+| `boundaries.copper_zones` | Copper planes. | A list of `{net, layer}`; `none`; or `auto` (on 4+ layers: GND on In1.Cu, busiest supply on In2.Cu). Add `pour: true` to an entry for copper poured round the tracks after routing, which leaves its layer open to signals. |
 | `placement.hints` | Per-part `x`, `y`, `rot`, `side`, `near`, `edge`. | Only those keys; anything else is refused. `x` and `y` go together. A hint is obeyed before automatic placement. |
 | `placement.edge_margin` | Courtyard distance from the board edge, mm (default 1.0). | |
 | `test_points` | `policy: none / power / all`, symbol, footprint, include and exclude lists. | Default `power`: one per power and ground net. |
