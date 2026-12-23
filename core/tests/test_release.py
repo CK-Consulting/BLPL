@@ -10,6 +10,7 @@ itself.
 from __future__ import annotations
 
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -456,15 +457,90 @@ def test_the_manifest_says_which_options_the_package_was_built_with(project, mon
     find out whether LCSC numbers were looked up or an ODB++ job is inside."""
     monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
     plain = release.build(project, now="2026-08-12_120000Z")
-    assert plain["options"] == {"lcsc": False, "odb": False, "circuithub": False,
-                                "gerber_zip": False, "seeed": False}
+    assert plain["options"] == {"lcsc": False, "odb": False, "step": False,
+                                "circuithub": False, "gerber_zip": False, "seeed": False}
     assert not any(s["step"] == "odb" for s in plain["steps"])
 
     asked = release.build(project, now="2026-08-12_130000Z", odb=True)
-    assert asked["options"] == {"lcsc": False, "odb": True, "circuithub": False,
-                                "gerber_zip": False, "seeed": False}
+    assert asked["options"] == {"lcsc": False, "odb": True, "step": False,
+                                "circuithub": False, "gerber_zip": False, "seeed": False}
     odb = next(s for s in asked["steps"] if s["step"] == "odb")
     assert not odb["ok"] and "odb" in asked["incomplete"]
+
+
+def _fake_step(monkeypatch, body: bytes | None, *, ok: bool = True, said: str = ""):
+    seen: list[list[str]] = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        if body is not None and cmd[1:4] == ["pcb", "export", "step"]:
+            Path(cmd[cmd.index("--output") + 1]).write_bytes(body)
+        return subprocess.CompletedProcess(cmd, 0 if ok else 1, said, "" if ok else "boom")
+    monkeypatch.setattr(release.subprocess, "run", run)
+    return seen
+
+
+_STEP = b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n"
+
+
+def test_the_3d_board_file_is_the_assembled_board_without_unfitted_parts(tmp_path, monkeypatch) -> None:
+    seen = _fake_step(monkeypatch, _STEP)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04",
+                               kicad_cli="kicad-cli")
+    assert step.ok and step.outputs == ["dev04.step"] and step.detail == ""
+    cmd = seen[0]
+    assert cmd[1:4] == ["pcb", "export", "step"]
+    assert {"--subst-models", "--force", "--no-dnp"} <= set(cmd)
+    assert cmd[cmd.index("--output") + 1].endswith("3d/dev04.step")
+
+
+def test_parts_with_no_3d_model_are_named_not_silently_absent(tmp_path, monkeypatch) -> None:
+    """kicad-cli exits 0 and leaves such a part out of the STEP. Unsaid, the
+    model looks complete while missing a module."""
+    said = ("Could not add 3D model for R10.\nFile not found: x/R_0402.step\n"
+            "Could not add 3D model for U2.\nFile not found: y.step\n"
+            "Could not add 3D model for R2.\nFile not found: x/R_0402.step\n"
+            "Could not add 3D model for R2.\nFile not found: x/R_0402.wrl\n"
+            "STEP file 'b.step' created.\n")
+    _fake_step(monkeypatch, _STEP, said=said)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04",
+                               kicad_cli="kicad-cli")
+    assert step.ok
+    assert "3 part(s): R2, R10, U2" in step.detail and "absent" in step.detail
+
+
+def test_a_3d_export_that_wrote_nothing_or_not_step_is_a_failed_step(tmp_path, monkeypatch) -> None:
+    """Exit 0 is not a file: the step looks at what was written."""
+    _fake_step(monkeypatch, None)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04",
+                               kicad_cli="kicad-cli")
+    assert not step.ok and "wrote no dev04.step" in step.detail
+    _fake_step(monkeypatch, b"")
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04",
+                               kicad_cli="kicad-cli")
+    assert not step.ok and "not a STEP file" in step.detail
+
+
+def test_a_3d_export_that_failed_says_why(tmp_path, monkeypatch) -> None:
+    _fake_step(monkeypatch, None, ok=False)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04",
+                               kicad_cli="kicad-cli")
+    assert not step.ok and "boom" in step.detail
+    monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "kicad-cli not found" in step.detail
+
+
+def test_the_3d_board_file_is_only_exported_when_asked_for(project, monkeypatch) -> None:
+    """Off by default; asked for with no way to make it, it is a failed step
+    and the package says it is incomplete, rather than leaving it out quietly."""
+    monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
+    plain = release.build(project, now="2026-08-12_120000Z")
+    assert not any(s["step"] == "step" for s in plain["steps"])
+    asked = release.build(project, now="2026-08-12_130000Z", step=True)
+    assert asked["options"]["step"] is True
+    step = next(s for s in asked["steps"] if s["step"] == "step")
+    assert not step["ok"] and "step" in asked["incomplete"]
 
 
 def test_the_odb_job_travels_inside_the_package(project, monkeypatch) -> None:

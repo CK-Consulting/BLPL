@@ -157,7 +157,7 @@ See [routing-settings.md](routing-settings.md).
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `--lcsc`, `--odb`, `--circuithub`, `--gerber-zip`, `--seeed` | CLI | off | Optional outputs of the release package. | Yes, as tick boxes |
+| `--lcsc`, `--odb`, `--step`, `--circuithub`, `--gerber-zip`, `--seeed` | CLI | off | Optional outputs of the release package. | Yes, as tick boxes |
 | `assembly.attrition.<MPN>` | `project.yaml` | a table by package size | Spare parts to order. | No |
 | `assembly.seeed_fusion` | `project.yaml` | none | Seeed order data. | No |
 | `bom-assembly --house`, `--lcsc` | CLI | both houses | Assembly house files. | No |

@@ -276,6 +276,45 @@ def export_odb(pcb: Path, out_dir: Path, name: str, *, kicad_cli: str | None = N
     return Step("odb", True, "", [dest.name])
 
 
+def export_step(pcb: Path, out_dir: Path, name: str, *, kicad_cli: str | None = None) -> Step:
+    """The assembled board as one STEP file, for the enclosure's CAD.
+
+    Board, copper outline and every part's 3D model in one solid assembly a
+    mechanical tool opens directly. Parts marked do-not-populate are left out:
+    the model is of the board as it is built.
+
+    A footprint whose 3D model cannot be found is simply absent from the STEP,
+    and kicad-cli still exits 0; so the parts it could not add are named in
+    the step's detail, or the model would look complete while missing a
+    module. The file is checked too: an export that exits 0 and leaves nothing,
+    or something that is not STEP, is a failed step.
+    """
+    cli = kicad_cli or find_kicad_cli()
+    if cli is None:
+        return Step("step", False, "kicad-cli not found; the 3D board file needs KiCad")
+    dest = out_dir / "3d" / f"{name}.step"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run([cli, "pcb", "export", "step", "--output", str(dest),
+                               "--subst-models", "--force", "--no-dnp", str(pcb)],
+                              capture_output=True, text=True, timeout=_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Step("step", False, f"could not run: {exc}")
+    text = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        return Step("step", False, text.strip()[-400:] or f"exit {proc.returncode}")
+    if not dest.is_file():
+        return Step("step", False, f"kicad-cli reported success but wrote no {dest.name}")
+    with dest.open("rb") as fh:
+        if not fh.read(64).lstrip().startswith(b"ISO-10303-21"):
+            return Step("step", False, f"{dest.name} is not a STEP file")
+    missing = sorted(set(re.findall(r"Could not add 3D model for (\S+?)\.", text)),
+                     key=lambda r: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", r)])
+    detail = (f"no 3D model found for {len(missing)} part(s): {', '.join(missing)}; they are "
+              "absent from the STEP" if missing else "")
+    return Step("step", True, detail, [dest.name])
+
+
 # The column names CircuitHub's BOM import recognises
 # (docs.circuithub.com, "Supplying a BOM as a CSV spreadsheet"). It needs the
 # first two; the rest help it reconcile, and DNP keeps a part off the order.
@@ -1003,6 +1042,7 @@ def build(
     kicad_cli: str | None = None,
     lcsc: bool = False,
     odb: bool = False,
+    step: bool = False,
     circuithub: bool = False,
     gerber_zip: bool = False,
     seeed: bool = False,
@@ -1033,11 +1073,15 @@ def build(
                                         fab=_fabrication(src["hdm"])))
         if odb:
             steps.append(export_odb(pcb, out_dir, name, kicad_cli=kicad_cli))
+        if step:
+            steps.append(export_step(pcb, out_dir, name, kicad_cli=kicad_cli))
     else:
         steps.append(Step("fabrication", False, "no board for this project yet: run the pipeline "
                                                 "through Stage 6 (Build PCB), and Stage 6a to route it"))
         if odb:
             steps.append(Step("odb", False, "no board to export as ODB++"))
+        if step:
+            steps.append(Step("step", False, "no board to export as a 3D file"))
 
     bom_json = src["bom"]
     bom_csv = out_dir / "bom" / f"{name}-bom.csv"
@@ -1103,7 +1147,7 @@ def build(
         "incomplete": [s.name for s in steps if not s.ok],
         # Which of the optional outputs this build was asked for, so the
         # download can say what is in it without anyone opening the zip.
-        "options": {"lcsc": lcsc, "odb": odb, "circuithub": circuithub,
+        "options": {"lcsc": lcsc, "odb": odb, "step": step, "circuithub": circuithub,
                     "gerber_zip": gerber_zip, "seeed": seeed},
         # What the assembly files left for fitting by hand, so regenerating
         # them from this package (blpl bom-assembly) leaves out the same parts.
@@ -1185,6 +1229,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Also export the board as an ODB++ job, zipped inside the package.",
     )
     parser.add_argument(
+        "--step",
+        action="store_true",
+        help="Also export the assembled board as a 3D STEP file, 3d/<project>.step in the package.",
+    )
+    parser.add_argument(
         "--circuithub",
         action="store_true",
         help="Also write a CircuitHub design package (the native project and a BOM, zipped).",
@@ -1203,14 +1252,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        manifest = build(Path(args.project_dir), lcsc=args.lcsc, odb=args.odb,
+        manifest = build(Path(args.project_dir), lcsc=args.lcsc, odb=args.odb, step=args.step,
                          circuithub=args.circuithub, gerber_zip=args.gerber_zip,
                          seeed=args.seeed, board=args.board)
     except ValueError as exc:
         print(f"release: {exc}", file=sys.stderr, flush=True)
         return 2
     for step in manifest["steps"]:
-        state = "ok" if step["ok"] else f"FAILED — {step['detail']}"
+        # An ok step's detail is what it could not do in full (parts with no
+        # 3D model, lines with no MPN): said here, not only in the manifest.
+        state = (("ok" + (f" ({step['detail']})" if step["detail"] else "")) if step["ok"]
+                 else f"FAILED — {step['detail']}")
         print(f"  {step['step']}: {state}", flush=True)
 
     gate = manifest["gate"]
