@@ -47,6 +47,7 @@ These are the places a new user is most likely to lose data or get stuck.
 | `ReleasePanel.tsx:98` | Build release package | Runs the fab gate over the Stage 8 analysis, then exports gerbers, drill, placement, BOMs and the KiCad project into one zip. |
 | `ReleasePanel.tsx` | Download latest package: release_<date-time>.zip | The newest package for this board. If the gate refused it, READ-ME-FIRST.txt inside says why. |
 | `ReleasePanel.tsx` | Export CircuitHub design package | Also write a design package for CircuitHub's quote: the native KiCad project and a BOM in columns its import reads, zipped as circuithub/<project>-circuithub.zip. Parts not fitted by the assembler are marked DNP. |
+| `ReleasePanel.tsx` | 3D board file (STEP) | Also export the assembled board as one 3D STEP file, 3d/<project>.step in the package, for the enclosure's CAD. Parts not fitted are left out; a part whose 3D model is not in the libraries is missing from the file, and the step lists those parts. |
 | `ReleasePanel.tsx` | Include ODB++ package as a .zip file | Also export the board as an ODB++ job, a single archive many fabs' CAM reads in place of gerbers, drill and placement, and put it in the package as odb/<project>-odb.zip. |
 
 ## Priority 2: running the pipeline and reading results
