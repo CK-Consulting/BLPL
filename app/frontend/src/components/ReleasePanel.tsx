@@ -29,7 +29,7 @@ export type Manifest = {
   incomplete?: string[];
   tools?: { kicad_cli?: string };
   // Absent from packages built before the options were recorded.
-  options?: { lcsc?: boolean; odb?: boolean; circuithub?: boolean; gerber_zip?: boolean; seeed?: boolean };
+  options?: { lcsc?: boolean; odb?: boolean; step?: boolean; circuithub?: boolean; gerber_zip?: boolean; seeed?: boolean };
 };
 
 type GateCheck = { category?: string; check_id?: string; status?: string; message?: string };
@@ -60,6 +60,9 @@ export function builtWith(m: Manifest): string {
   }
   if (m.options.seeed !== undefined) {
     parts.push(optional(m.options.seeed, "seeed-bom", "Seeed Fusion package"));
+  }
+  if (m.options.step !== undefined) {
+    parts.push(optional(m.options.step, "step", "3D board file"));
   }
   return `Built with ${parts.join(", ")}.`;
 }
@@ -167,6 +170,7 @@ export function ReleasePanel({
   const [circuithub, setCircuithub] = useState(false);
   const [gerberZip, setGerberZip] = useState(false);
   const [seeed, setSeeed] = useState(false);
+  const [step3d, setStep3d] = useState(false);
   const runIdRef = useRef<string | null>(null);
   const logRef = useRef<HTMLPreElement | null>(null);
 
@@ -190,7 +194,7 @@ export function ReleasePanel({
     setRunning(true);
     try {
       const query = [lcsc && "lcsc=true", odb && "odb=true", circuithub && "circuithub=true",
-        gerberZip && "gerber_zip=true", seeed && "seeed=true"]
+        gerberZip && "gerber_zip=true", seeed && "seeed=true", step3d && "step=true"]
         .filter(Boolean).join("&");
       const url = withBoard(`/api/projects/${projectId}/release${query ? `?${query}` : ""}`, board);
       await readSSE(url, { method: "POST" }, (event, payload) => {
@@ -251,6 +255,10 @@ export function ReleasePanel({
         <label title="Also write seeed/ for a Seeed Fusion PCB/PCBA order: the BOM in Seeed's template (Seeed SKUs from project.yaml assembly.seeed_fusion.sku), the pick-and-place file, top and bottom assembly drawings and a 3D model zipped for the assembly upload, and ORDER-NOTES.txt with the MCU model. Includes the gerber zip.">
           <input type="checkbox" checked={seeed} disabled={running} onChange={(e) => setSeeed(e.target.checked)} />{" "}
           Build for Seeed Studio Fusion PCB/PCBA
+        </label>
+        <label title="Also export the assembled board as one 3D STEP file, 3d/<project>.step in the package, for the enclosure's CAD. Parts not fitted are left out; a part whose 3D model is not in the libraries is missing from the file, and the step lists those parts.">
+          <input type="checkbox" checked={step3d} disabled={running} onChange={(e) => setStep3d(e.target.checked)} />{" "}
+          3D board file (STEP)
         </label>
       </div>
       {manifest?.exists && (
