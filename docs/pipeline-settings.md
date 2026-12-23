@@ -91,7 +91,7 @@ Beyond those:
 | `boundaries.board_outline` | `project.yaml` | a rectangle of the dimensions | | Yes |
 | `boundaries.cutouts` | `project.yaml` | none | | Yes |
 | `boundaries.keepouts` | `project.yaml` | none; an entry forbids everything on every copper layer unless it says otherwise | | Yes |
-| `boundaries.copper_zones` | `project.yaml` | `auto`: on 4 or more layers, GND on In1.Cu and the busiest supply on In2.Cu | Planes: `auto`, `none`, or a list of net and layer. | No |
+| `boundaries.copper_zones` | `project.yaml` | `auto`: on 4 or more layers, GND on In1.Cu and the busiest supply on In2.Cu | Planes: `auto`, `none`, or a list of net and layer. An entry with `pour: true` is poured round the tracks after routing and leaves its layer open to signals. | No |
 | `net_classes.<class>.trace_width`, `.clearance` | `project.yaml` | `Default` must exist | | Yes |
 | `net_classes.<class>.via_dia`, `.via_drill` | `project.yaml` | | | No |
 | `net_classes.<class>.diff_pair_width`, `.diff_pair_gap`, `.coplanar_gap` | `project.yaml` | | | Yes |

@@ -45,6 +45,22 @@ def test_declared_planes_are_exactly_those_and_checked():
         planes.resolve(_cfg(4, [{"net": "GND", "layer": "In3.Cu"}]), nets, OUTLINE)
 
 
+def test_a_pour_is_told_from_a_plane_and_refused_on_a_layer_a_plane_fills():
+    """A pour is kept out of the emitted board (a plane on B.Cu closed it to
+    signals and left ten connections open on the pouch-cell ear tag), so what
+    resolve returns has to say which is which."""
+    nets = _nets(GND=4, VDD_3V3=4)
+    got = planes.resolve(_cfg(4, [{"net": "GND", "layer": "In1.Cu"},
+                                  {"net": "GND", "layer": "B.Cu", "pour": True}]), nets, OUTLINE)
+    plane_list, pour_list = planes.split(got)
+    assert [(p["net"], p["layer"]) for p in plane_list] == [("GND", "In1.Cu")]
+    assert [(p["net"], p["layer"], p["polygon"]) for p in pour_list] == [("GND", "B.Cu", OUTLINE)]
+    assert "pour" not in plane_list[0]
+    with pytest.raises(planes.PlaneConfigError, match=r"copper_zones\[1\].*VDD_3V3 is a plane"):
+        planes.resolve(_cfg(4, [{"net": "VDD_3V3", "layer": "In2.Cu"},
+                                {"net": "GND", "layer": "In2.Cu", "pour": True}]), nets, OUTLINE)
+
+
 def test_a_plane_is_a_zone_on_its_net_and_its_layer_is_a_power_layer(tmp_path):
     hdm = {
         "project": {"name": "t", "dimensions": [40, 30], "stackup": {"layers": 4}},
@@ -55,6 +71,8 @@ def test_a_plane_is_a_zone_on_its_net_and_its_layer_is_a_power_layer(tmp_path):
                                      for i in range(4)], "polygon": OUTLINE},
             "features": [],
             "planes": [{"net": "GND", "layer": "In1.Cu", "polygon": OUTLINE, "source": "default"}],
+            # Not emitted: a pour is the route step's to add, after the tracks.
+            "pours": [{"net": "GND", "layer": "B.Cu", "polygon": OUTLINE, "source": "project.yaml", "pour": True}],
         },
     }
     node = pcb.build(hdm, footprints_root=tmp_path)
@@ -63,7 +81,7 @@ def test_a_plane_is_a_zone_on_its_net_and_its_layer_is_a_power_layer(tmp_path):
     layers = sexpr.find(node, "layers")
     kinds = {sexpr.unquote(str(row[1])): row[2] for row in layers[1:] if len(row) > 2}
     # Marked power, Freerouting is told it is a plane and keeps signals off it.
-    assert kinds["In1.Cu"] == "power" and kinds["In2.Cu"] == "signal"
+    assert kinds["In1.Cu"] == "power" and kinds["In2.Cu"] == "signal" and kinds["B.Cu"] == "signal"
     out = tmp_path / "b.kicad_pcb"
     out.write_text(sexpr.dump_top(node))
     assert autoroute.plane_nets(out) == ["GND"]

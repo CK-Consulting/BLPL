@@ -968,8 +968,13 @@ def emit(
         plane_list = planes.resolve(project_config, nets_out, geometry_record["outline"]["polygon"])
     except planes.PlaneConfigError as exc:
         raise InvalidProjectConfigError(f"project.yaml: {exc}") from exc
+    # A pour is not emitted: the router would take it for a plane and keep
+    # signals off its layer. The route step adds it after the tracks.
+    plane_list, pour_list = planes.split(plane_list)
     if plane_list:
         geometry_record["planes"] = plane_list
+    if pour_list:
+        geometry_record["pours"] = pour_list
     if class_notes:
         hdm["synthesis"]["net_class_notes"] = class_notes
     hdm["synthesis"]["controlled_impedance"] = {

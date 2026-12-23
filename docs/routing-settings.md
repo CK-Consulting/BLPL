@@ -269,6 +269,28 @@ decides when it is routed:
 routed on the copper layers that carry no plane; a board where every layer
 carries one is refused, with the reason in the report.
 
+An entry with `pour: true` is a pour, not a plane. It is left out of the board
+the router is given, so its layer stays open to signals, and added once the
+tracks are down: copper on its net filling what they left, joined to its pads
+through thermal reliefs. A patch that reaches no pad or via of its net is
+removed.
+
+```yaml
+boundaries:
+  copper_zones:
+    - {net: GND, layer: In1.Cu}
+    - {net: VDD_3V3, layer: In2.Cu}
+    - {net: GND, layer: B.Cu, pour: true}
+```
+
+The use for it is ground stitching. A ground via placed beside a signal via is
+kept only where it joins ground on two layers; with ground a plane on one
+inner layer and nothing else, most are taken out again, and the report counts
+them under "no room". A ground pour on an outer layer is the second layer.
+A list replaces the default planes, so name those too. The report's `pours`
+gives each pour's filled area; 0 means it found nothing of its net to join.
+Pours are added by KiCad Routing Tools; Freerouting routes without them.
+
 `controlled_impedance` and a class's `impedance.layers` restrict that class
 to those layers. A width calculated for F.Cu is another impedance on an
 inner layer.

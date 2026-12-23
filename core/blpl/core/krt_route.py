@@ -2249,6 +2249,90 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
     ))
 
 
+#: What a pour's zone is named, after its net. It is how one is told from a
+#: plane on a board read back: by ``_has_pour``, and by the script in ``_pour``.
+_POUR_SUFFIX = " pour"
+
+
+def _has_pour(pcb: Path) -> bool:
+    """Whether the board carries a zone ``_pour`` added."""
+    from ..emitter import sexpr
+
+    try:
+        board = sexpr.parse(Path(pcb).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — unreadable here is pcbnew's to report
+        return False
+    for zone in sexpr.find_all(board, "zone"):
+        name = sexpr.find(zone, "name")
+        if (name is not None and len(name) > 1 and sexpr.find(zone, "keepout") is None
+                and sexpr.unquote(str(name[1])).endswith(_POUR_SUFFIX)):
+            return True
+    return False
+
+
+def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProcess:
+    """Pour each of ``pours`` on the routed board: a zone on its net and
+    layer, filled round the copper that is there.
+
+    A plane closes its layer to signals; a pour is what a layer the signals
+    used can still carry. On the pouch-cell ear tag ground is a plane on
+    In1.Cu alone, so a stitching via had one layer to touch and about 110 of
+    125 were taken out as dangling; ground declared a plane on B.Cu as well
+    kept 56 of them and left ten connections open, the signals having lost
+    the layer. Poured after the tracks, the same copper costs the router
+    nothing.
+
+    Each of ``pours`` is the HDM's ``{net, layer, polygon}``, the polygon in
+    board coordinates. The zone has the settings an emitted plane has
+    (emitter.pcb._plane_zone) and KiCad's default island removal, so a patch
+    of it that reaches no pad or via of its net is not left floating. Every
+    zone named as a pour that is already on the board comes off first: called
+    with no pours, that is all it does. Prints a JSON list, one
+    ``{net, layer, area_mm2}`` per pour: the area is the filled copper, and 0
+    says the pour found nothing of its net to join.
+    """
+    from ..emitter import pcb as board_emitter
+    from . import autoroute
+
+    rows = [{"net": p["net"], "layer": p["layer"],
+             "polygon": [[float(x) + board_emitter._ORIGIN_X, float(y) + board_emitter._ORIGIN_Y]
+                         for x, y in p["polygon"]]} for p in pours]
+    return autoroute._pcbnew(python, (
+        "import json, pcbnew\n"
+        f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
+        "mm = pcbnew.FromMM\n"
+        f"POURS = json.loads({json.dumps(rows)!r})\n"
+        f"for z in [z for z in b.Zones() if not z.GetIsRuleArea() and z.GetZoneName().endswith({_POUR_SUFFIX!r})]:\n"
+        "    b.Remove(z)\n"
+        "made = []\n"
+        "for p in POURS:\n"
+        "    net, layer = b.FindNet(p['net']), b.GetLayerID(p['layer'])\n"
+        "    if net is None or layer < 0 or not b.IsLayerEnabled(layer):\n"
+        "        raise SystemExit('no net %s or no layer %s on this board' % (p['net'], p['layer']))\n"
+        "    z = pcbnew.ZONE(b)\n"
+        "    b.Add(z)\n"
+        "    z.SetLayer(layer)\n"
+        "    z.SetNetCode(net.GetNetCode())\n"
+        f"    z.SetZoneName(p['net'] + {_POUR_SUFFIX!r})\n"
+        "    z.SetLocalClearance(mm(0.3)); z.SetMinThickness(mm(0.25))\n"
+        "    z.SetThermalReliefGap(mm(0.5)); z.SetThermalReliefSpokeWidth(mm(0.5))\n"
+        "    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)\n"
+        "    z.Outline().NewOutline()\n"
+        "    for x, y in p['polygon']:\n"
+        "        z.Outline().Append(mm(x), mm(y))\n"
+        "    made.append(z)\n"
+        "zones = b.Zones()\n"
+        "if len(zones):\n"
+        "    pcbnew.ZONE_FILLER(b).Fill(zones)\n"
+        "out = []\n"
+        "for p, z in zip(POURS, made):\n"
+        "    z.CalculateFilledArea()\n"
+        "    out.append({'net': p['net'], 'layer': p['layer'], 'area_mm2': round(z.GetFilledArea() / 1e12, 2)})\n"
+        f"pcbnew.SaveBoard({str(pcb)!r}, b)\n"
+        "print(json.dumps(out))\n"
+    ))
+
+
 def _fill(python: str, pcb: Path) -> subprocess.CompletedProcess:
     from . import autoroute
 
@@ -2480,7 +2564,8 @@ def _enforce_layers(pcb: Path, result, class_layers: dict[str, list[str]] | None
 def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
           class_layers: dict[str, list[str]] | None = None,
           search: dict | None = None, retry: list[dict] | None = None,
-          fanout: list[dict] | None = None, fab: dict | None = None):
+          fanout: list[dict] | None = None, fab: dict | None = None,
+          pours: list[dict] | None = None):
     """``_route``, and the board's custom rules written for what it was
     routed to: a part with its own clearance in routing.fanout gets a
     .kicad_dru beside the board saying so, whichever attempt was kept and
@@ -2490,6 +2575,9 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     (fabrication.design_rules, with the outer copper weight). They go in the
     same file, and what they ask between a track and a pad with a hole is on
     those pads while the board is routed (_holed_pad_clearance).
+
+    ``pours`` is the HDM's board_geometry.pours: copper poured round the
+    tracks once they are down (_pour).
     """
     from . import autoroute, fab_rules
 
@@ -2523,7 +2611,7 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return autoroute.RouteResult(False, wrong, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     try:
         result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
-                        search=search, retry=retry, fanout=fanout)
+                        search=search, retry=retry, fanout=fanout, pours=pours)
     finally:
         left = pads(False) if ok and pad_gap else ""
     if left:
@@ -2543,7 +2631,7 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
 def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
            class_layers: dict[str, list[str]] | None = None,
            search: dict | None = None, retry: list[dict] | None = None,
-           fanout: list[dict] | None = None):
+           fanout: list[dict] | None = None, pours: list[dict] | None = None):
     """Route ``pcb`` in place with KiCad Routing Tools; the board's own measure.
 
     ``search`` is routing.search, on every attempt. ``retry`` is
@@ -2597,9 +2685,11 @@ def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return autoroute.RouteResult(False, mended, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     protects = (True, False) if _restricted_nets(pcb, class_layers) else (True,)
     runs = [(extra, protect) for extra in [{}, *(retry or [])] for protect in protects]
+    # Named only when the project asks for one: most boards have none.
+    poured = {"pours": pours} if pours else {}
     if len(runs) == 1:
         result = _route_once(pcb, work_dir=work, timeout=timeout,
-                             class_layers=class_layers, search=search, fanout=fanout)
+                             class_layers=class_layers, search=search, fanout=fanout, **poured)
         return _enforce_layers(pcb, result, class_layers, work)
     work.mkdir(parents=True, exist_ok=True)
     # Every attempt starts from this, not from the last attempt's copper:
@@ -2612,7 +2702,7 @@ def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         extra, protect = runs[i]
         result = _route_once(board, work_dir=board.parent if board != pcb else work, timeout=timeout,
                              class_layers=class_layers, search={**(search or {}), **extra},
-                             fanout=fanout, protect=protect)
+                             fanout=fanout, protect=protect, **poured)
         # Measured on the board this attempt left, before anything ranks it:
         # an attempt with a restricted net off its layers loses to every
         # attempt without, however many fewer connections it left open.
@@ -2792,7 +2882,7 @@ def _protect_restricted(pcb: Path, class_layers: dict[str, list[str]] | None) ->
 def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                 class_layers: dict[str, list[str]] | None = None,
                 search: dict | None = None, fanout: list[dict] | None = None,
-                protect: bool = True):
+                protect: bool = True, pours: list[dict] | None = None):
     """One route of the board, with its layer-restricted nets protected from
     KRT's rip-up while it runs (unless ``protect`` is False) and the project
     file put back after."""
@@ -2800,7 +2890,7 @@ def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     original = _protect_restricted(pcb, class_layers) if protect else None
     try:
         return _route_steps(pcb, work_dir=work_dir, timeout=timeout,
-                            class_layers=class_layers, search=search, fanout=fanout)
+                            class_layers=class_layers, search=search, fanout=fanout, pours=pours)
     finally:
         if original is not None:
             pcb.with_suffix(".kicad_pro").write_text(original, encoding="utf-8")
@@ -2808,7 +2898,8 @@ def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
 
 def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                  class_layers: dict[str, list[str]] | None = None,
-                 search: dict | None = None, fanout: list[dict] | None = None):
+                 search: dict | None = None, fanout: list[dict] | None = None,
+                 pours: list[dict] | None = None):
     """The route, and whatever it returns, with no part's pads left drawn
     small: a route that stopped half way put them back here."""
     from . import autoroute
@@ -2819,7 +2910,8 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     pcb = Path(pcb)
     try:
         result = _route_steps_fine(pcb, work_dir=work_dir, timeout=timeout,
-                                   class_layers=class_layers, search=search, fanout=fanout)
+                                   class_layers=class_layers, search=search, fanout=fanout,
+                                   pours=pours)
     finally:
         left = _restore_parts(pcb)
     if left:
@@ -2847,7 +2939,8 @@ def _restore_parts(pcb: Path) -> str:
 
 def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                       class_layers: dict[str, list[str]] | None = None,
-                      search: dict | None = None, fanout: list[dict] | None = None):
+                      search: dict | None = None, fanout: list[dict] | None = None,
+                      pours: list[dict] | None = None):
     """The route. It may return with a fine part's pads still drawn small;
     the caller puts them back whatever happened here."""
     from . import autoroute
@@ -2873,6 +2966,16 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     if resaved.returncode != 0:
         result.reason = f"pcbnew could not re-save the board: {autoroute._msg(resaved)}"
         return result
+    # A board routed before carries the pour that route added, and read as
+    # it stands that is a plane: its layer closed to signals, which is what a
+    # pour is there not to do. Off first, whether or not this project still
+    # asks for one.
+    if _has_pour(pcb):
+        unpoured = _pour(python, pcb, [])
+        restore_pro()
+        if unpoured.returncode != 0:
+            result.reason = f"pcbnew could not take the earlier route's pour off: {autoroute._msg(unpoured)}"
+            return result
     rules = _board_rules(pro)
     classes, _ = _classes(pro)
     # Parts that may be approached closer than the class allows: their pads
@@ -3083,6 +3186,19 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     stubs = ((trimmed.stdout or "").strip().splitlines() or ["0"])[-1]
     if stubs.isdigit() and int(stubs):
         result.extra["stubs_removed"] = int(stubs)
+    # The pours, now that every track is down and before the stitching: a
+    # ground via beside a signal via is kept only where it joins two layers,
+    # and the pour is the second one on a board with a single ground plane.
+    if pours:
+        poured = _pour(python, pcb, pours)
+        restore_pro()
+        if poured.returncode != 0:
+            result.reason = f"pcbnew could not pour the copper zones: {autoroute._msg(poured)}"
+            return result
+        try:
+            result.extra["pours"] = json.loads(((poured.stdout or "").strip().splitlines() or ["[]"])[-1])
+        except ValueError:
+            result.extra["pours"] = []
     # Ground vias beside signal vias and decoupling pads, at the project's own
     # rules: the default class's via and the board's clearances.
     default_class = classes.get("Default", {})

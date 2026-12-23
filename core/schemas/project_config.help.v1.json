@@ -265,6 +265,12 @@
       "label": "Layer",
       "help": "The copper layer it is poured on, such as In1.Cu."
     },
+    "boundaries.copper_zones[].pour": {
+      "label": "Pour after routing",
+      "help": "Fill what the tracks left on this layer with the net, once the board is routed. The layer stays open to signals.",
+      "hint": "A plane closes its layer to signals; a pour does not. Ground poured on B.Cu gives the ground stitching vias a second layer to join when ground is a plane on one inner layer only. KiCad Routing Tools only.",
+      "default": "off: the entry is a plane"
+    },
     "boundaries.copper_zones[].polygon": {
       "label": "Area",
       "help": "The plane's outline as points, when it does not cover the whole board.",

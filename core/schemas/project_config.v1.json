@@ -166,7 +166,7 @@
           }
         },
         "copper_zones": {
-          "description": "Copper planes. A list of {net, layer} (optionally polygon) is exactly those planes; 'none' is none; 'auto' or an empty list gives a board of four or more layers ground on In1.Cu and its busiest supply rail on In2.Cu (core/planes.py).",
+          "description": "Copper planes. A list of {net, layer} (optionally polygon, and pour: true for copper poured round the tracks after routing) is exactly those planes; 'none' is none; 'auto' or an empty list gives a board of four or more layers ground on In1.Cu and its busiest supply rail on In2.Cu (core/planes.py).",
           "oneOf": [
             { "enum": ["auto", "none"] },
             {
@@ -178,6 +178,10 @@
                 "properties": {
                   "net": { "type": "string", "minLength": 1 },
                   "layer": { "type": "string", "pattern": "^(F|B|In[0-9]+)\\.Cu$" },
+                  "pour": {
+                    "description": "true: a pour, not a plane. It is added once the board is routed and fills what the tracks left on its layer, which stays open to signals. Added by KiCad Routing Tools only.",
+                    "type": "boolean"
+                  },
                   "polygon": {
                     "type": "array",
                     "minItems": 3,
