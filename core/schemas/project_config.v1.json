@@ -530,7 +530,7 @@
             "properties": {
               "x": { "type": "number" },
               "y": { "type": "number" },
-              "rot": { "enum": [0, 90, 180, 270, 0.0, 90.0, 180.0, 270.0] },
+              "rot": { "type": "number", "minimum": -360, "maximum": 360, "description": "Degrees, anticlockwise seen from the front as KiCad turns a footprint. Any angle: a module turned square to a slanted board edge." },
               "side": { "enum": ["top", "bottom"] },
               "near": {
                 "type": "string",

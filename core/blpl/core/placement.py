@@ -121,6 +121,12 @@ class Result:
     extents: dict[str, tuple[float, float]] = field(default_factory=dict)
     #: refdes -> where the collision box sits relative to the footprint origin.
     offsets: dict[str, tuple[float, float]] = field(default_factory=dict)
+    #: refdes -> the corners of its collision rectangle about the footprint
+    #: origin, for a part turned to an angle that is not a multiple of 90
+    #: degrees. ``extents`` holds that rectangle's axis-aligned bounds, which
+    #: is what the placer reserves; this is the rectangle itself, which is
+    #: what ``audit`` judges.
+    outlines: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     #: Refdes whose extent is FALLBACK_EXTENT because the footprint yielded no
     #: geometry. Kept separate because a guessed size is not evidence of a
     #: large part, and the big-parts-first pass must not act on one.
@@ -641,6 +647,8 @@ def place(
         hint = hints.get(ref) or {}
         rot = float(hint.get("rot", 0.0))
         side = str(hint.get("side", "top"))
+        if rot % 90.0:
+            result.outlines[ref] = turned_outline(ext[0], ext[1], *offsets[ref], rot, side)
         if rot or side.lower() == "bottom":
             rw, rh, rdx, rdy = rotated_geometry(ext[0], ext[1], *offsets[ref], rot, side)
             ext = (rw, rh)
@@ -876,6 +884,24 @@ def rotated_geometry(w: float, h: float, dx: float, dy: float,
     return (w, h, dx, dy)
 
 
+def turned_outline(w: float, h: float, dx: float, dy: float,
+                   rot: float, side: str = "top") -> list[tuple[float, float]]:
+    """The corners of a ``w`` x ``h`` rectangle centred ``(dx, dy)`` from the
+    footprint origin, after ``rot`` and ``side``: the same mapping as
+    ``rotated_geometry``, kept as a rectangle instead of its bounds.
+
+    A module turned 59 degrees to sit square to a slanted board edge has
+    bounds half as large again as itself. Judged by them it crossed the board
+    outline it sat 0.5 mm inside, and overlapped a crystal 1 mm clear of it.
+    """
+    a = math.radians(float(rot) % 360.0)
+    cos_a, sin_a = math.cos(a), math.sin(a)
+    flip = -1.0 if str(side).lower() == "bottom" else 1.0
+    corners = [(dx - w / 2, dy - h / 2), (dx + w / 2, dy - h / 2),
+               (dx + w / 2, dy + h / 2), (dx - w / 2, dy + h / 2)]
+    return [(flip * (x * cos_a + y * sin_a), -x * sin_a + y * cos_a) for x, y in corners]
+
+
 def _rotated(w: float, h: float, dx: float, dy: float,
              rot: float) -> tuple[float, float, float, float]:
     if rot == 0.0:
@@ -920,7 +946,28 @@ def audit(result: "Result", board: "tuple[float, float] | board_geometry.Board",
         features = []
     pinned = {r for r, hint in hints.items() if isinstance(hint, dict) and "x" in hint and "y" in hint}
     boxes = {ref: occupied_box(result, ref) for ref in sorted(result.placements)}
+    # What each part covers: its rectangle. For a part at a right angle that
+    # is its box; for one turned to any other angle the box is only its
+    # bounds, and the checks below use the turned rectangle.
+    turned = {ref: occupied_outline(result, ref) for ref in boxes}
     out: list[dict] = []
+
+    def inside(ref: str, poly: list) -> bool:
+        if turned[ref]:
+            return board_geometry.polygon_inside(turned[ref], poly)
+        return board_geometry.box_inside(boxes[ref], poly)
+
+    def overlaps(ref: str, poly: list) -> bool:
+        if turned[ref]:
+            return board_geometry.polygons_overlap(turned[ref], poly)
+        return board_geometry.box_overlaps(boxes[ref], poly)
+
+    def clearance(ref: str, poly: list) -> float:
+        rect = turned[ref]
+        if not rect:
+            return board_geometry.box_clearance(boxes[ref], poly)
+        return min(min(board_geometry.distance_to_boundary(c, poly) for c in rect),
+                   min(board_geometry.distance_to_boundary(v, rect) for v in poly))
 
     def finding(ref: str, problem: str, detail: str, parts: list[str] | None = None) -> None:
         # ``parts`` is every part the finding is about: an overlap is two, and
@@ -929,21 +976,21 @@ def audit(result: "Result", board: "tuple[float, float] | board_geometry.Board",
                     "parts": parts or [ref]})
 
     for ref, (x0, y0, x1, y1) in boxes.items():
-        if not board_geometry.box_inside((x0, y0, x1, y1), outline):
+        if not inside(ref, outline):
             finding(ref, "off_board", "its courtyard crosses the board outline")
             continue
         box = (x0, y0, x1, y1)
         # A cutout is board edge too: a part across one is off the board, and
         # one beside it keeps the same margin as from the outline (Codex, PR #52).
         cut = [f for f in features if f.kind == "cutout" and getattr(f, "anchor", None) != ref]
-        hit = next((f for f in cut if board_geometry.box_overlaps(box, f.shape.polygon)), None)
+        hit = next((f for f in cut if overlaps(ref, f.shape.polygon)), None)
         if hit is not None:
             finding(ref, "in_cutout", f"its courtyard crosses cutout {hit.name or hit.where}")
             continue
         hint = hints.get(ref) if isinstance(hints.get(ref), dict) else {}
         margin = 0.3 if (_wants_edge(ref) or hint.get("edge")) else edge_margin
-        nearest = min([board_geometry.box_clearance(box, outline)]
-                      + [board_geometry.box_clearance(box, f.shape.polygon) for f in cut])
+        nearest = min([clearance(ref, outline)]
+                      + [clearance(ref, f.shape.polygon) for f in cut])
         if nearest < margin - 1e-6:
             finding(ref, "in_edge_margin",
                     f"{nearest:.2f} mm from the edge, inside the {margin:g} mm edge margin")
@@ -953,7 +1000,7 @@ def audit(result: "Result", board: "tuple[float, float] | board_geometry.Board",
                 continue
             if not f.blocks_side(side):
                 continue
-            if f.kind == "keepout" and board_geometry.box_overlaps(box, f.shape.polygon):
+            if f.kind == "keepout" and overlaps(ref, f.shape.polygon):
                 finding(ref, "in_keepout", f"inside keepout {f.name or f.where}")
     refs = list(boxes)
     for i, a in enumerate(refs):
@@ -964,8 +1011,14 @@ def audit(result: "Result", board: "tuple[float, float] | board_geometry.Board",
             if result.placements[a].side != result.placements[b].side:
                 continue
             bx0, by0, bx1, by1 = boxes[b]
-            if ax0 < bx1 - 1e-6 and bx0 < ax1 - 1e-6 and ay0 < by1 - 1e-6 and by0 < ay1 - 1e-6:
-                finding(a, "overlap", f"its courtyard overlaps {b}'s", [a, b])
+            if not (ax0 < bx1 - 1e-6 and bx0 < ax1 - 1e-6 and ay0 < by1 - 1e-6 and by0 < ay1 - 1e-6):
+                continue
+            # Bounds that overlap settle it for two parts at right angles.
+            # A turned part's bounds reach past it, so its rectangle decides.
+            if (turned[a] or turned[b]) and not board_geometry.polygons_overlap(
+                    turned[a] or _corners(boxes[a]), turned[b] or _corners(boxes[b])):
+                continue
+            finding(a, "overlap", f"its courtyard overlaps {b}'s", [a, b])
     order = {"off_board": 0, "in_cutout": 1, "in_edge_margin": 2, "in_keepout": 3, "overlap": 4}
     out.sort(key=lambda f: (order[f["problem"]], f["ref"]))
     return out
@@ -983,6 +1036,22 @@ def occupied_box(result: "Result", ref: str) -> tuple[float, float, float, float
     dx, dy = result.offsets.get(ref, (0.0, 0.0))
     cx, cy = p.x + dx, p.y + dy
     return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+
+def occupied_outline(result: "Result", ref: str) -> list[tuple[float, float]] | None:
+    """The rectangle ``ref`` occupies when it is turned to an angle that is not
+    a multiple of 90 degrees, as board coordinates; None for any other part,
+    whose ``occupied_box`` is already that rectangle."""
+    rel = result.outlines.get(ref)
+    if not rel:
+        return None
+    p = result.placements[ref]
+    return [(p.x + x, p.y + y) for x, y in rel]
+
+
+def _corners(box: tuple[float, float, float, float]) -> list[tuple[float, float]]:
+    x0, y0, x1, y1 = box
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
 def total_connection_length(placements: dict[str, Placement], nets: dict) -> float:
