@@ -741,8 +741,8 @@
     },
     "placement.hints.*.rot": {
       "label": "Rotation",
-      "help": "The part's rotation.",
-      "hint": "Turning a part can open a route that a search setting could not.",
+      "help": "The part's rotation, anticlockwise seen from the front.",
+      "hint": "Turning a part can open a route that a search setting could not. Any angle is taken: a module can sit square to a slanted board edge. The placer keeps other parts out of a turned part's bounding box; a part you pin beside it is checked against the part itself.",
       "unit": "°"
     },
     "placement.hints.*.side": {

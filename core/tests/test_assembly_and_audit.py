@@ -219,3 +219,103 @@ def test_a_hand_fitted_part_is_still_ordered():
     import io
     rows = list(csv.DictReader(io.StringIO(bom_export.to_csv(bom_export.parts(None, hdm), "purchase"))))
     assert [r["MPN"] for r in rows] == ["HSH0814-3R8256-R"]
+
+
+def _slanted_board():
+    # The left edge runs from (0, 40) up to (20, 0).
+    return board_geometry.from_config({
+        "project": {"name": "t", "dimensions": [40, 40]},
+        "boundaries": {"board_outline": {"shape": "polygon",
+                                         "points": [[0, 40], [20, 0], [40, 0], [40, 40]]}},
+    })
+
+
+def _turned(result, ref, x, y, w, h, rot):
+    """``ref``: a w x h part centred on its origin, at (x, y), turned ``rot``."""
+    rw, rh, _, _ = placement.rotated_geometry(w, h, 0.0, 0.0, rot)
+    result.placements[ref] = placement.Placement(x, y, rot, "top")
+    result.extents[ref] = (rw, rh)
+    result.offsets[ref] = (0.0, 0.0)
+    result.outlines[ref] = placement.turned_outline(w, h, 0.0, 0.0, rot)
+
+
+# Square to that edge: the part's long axis along the edge's inward normal.
+_SQUARE = 63.43494882
+_INWARD = (0.894427, 0.447214)
+
+
+def _along(mm):
+    """A point ``mm`` in from the middle of the slanted edge, square to it."""
+    return (10 + _INWARD[0] * mm, 20 + _INWARD[1] * mm)
+
+
+def test_a_part_turned_square_to_a_slanted_edge_is_judged_by_its_own_rectangle():
+    """A module turned 59 degrees to face a slanted edge was reported as across
+    the board outline it sat inside, and as on a crystal it cleared: both from
+    the bounds of the turned rectangle, half as large again as the part."""
+    board = _slanted_board()
+    result = _result({
+        "C1": (22.0, 18.5, 2, 2),    # inside U1's bounds, 1.3 mm clear of U1
+        "C2": (17.0, 23.0, 2, 2),    # on U1
+    })
+    # 8 x 12 mm, its near end 1.5 mm in from the edge.
+    _turned(result, "U1", *_along(1.5 + 6), 8, 12, _SQUARE)
+    x0, y0, _, _ = placement.occupied_box(result, "U1")
+    assert not board_geometry.point_in_polygon((x0 + 0.1, y0 + 0.1), board.outline.polygon), \
+        "the bounds cross the outline, or this test proves nothing"
+    found = {(f["ref"], f["problem"], tuple(f["parts"])) for f in placement.audit(result, board, {}, 1.0)}
+    assert found == {("C2", "overlap", ("C2", "U1"))}
+
+
+@pytest.mark.parametrize("inset, problem", [(0.5, "in_edge_margin"), (-1.0, "off_board")])
+def test_a_turned_part_too_near_the_edge_or_across_it_is_still_found(inset, problem):
+    result = placement.Result()
+    _turned(result, "U1", *_along(inset + 6), 8, 12, _SQUARE)
+    found = [(f["ref"], f["problem"]) for f in placement.audit(result, _slanted_board(), {}, 1.0)]
+    assert found == [("U1", problem)]
+
+
+def test_a_turned_part_in_a_keepout_is_found_and_one_beside_it_is_not():
+    board = board_geometry.from_config({
+        "project": {"name": "t", "dimensions": [40, 40]},
+        "boundaries": {"keepouts": [{"shape": "rect", "center": [20, 20], "size": [4, 4],
+                                     "name": "antenna", "forbid": ["footprints"]}]},
+    })
+    result = placement.Result()
+    _turned(result, "U1", 20.0, 20.0, 2, 10, 45)     # through the keepout
+    # Bounds 14.2..22.7 reach into the keepout (18..22); the part itself, a
+    # 2 mm strip along the diagonal, passes 1.1 mm from its corner.
+    _turned(result, "U2", 18.45, 25.55, 2, 10, 45)
+    found = {(f["ref"], f["problem"]) for f in placement.audit(result, board, {}, 1.0)}
+    assert found == {("U1", "in_keepout")}
+
+
+def test_the_placer_records_a_turned_parts_rectangle_and_reserves_its_bounds(monkeypatch):
+    monkeypatch.setattr(placement, "footprint_box", lambda fp, roots: (8.0, 12.0, 0.0, 0.0))
+    r = placement.place({"U1": {"footprint": "X", "value": "U1"}}, {}, (40, 40),
+                        hints={"U1": {"x": 20.0, "y": 20.0, "rot": 30}})
+    x0, y0, x1, y1 = placement.occupied_box(r, "U1")
+    assert (x1 - x0, y1 - y0) == pytest.approx((8 * 0.8660254 + 12 * 0.5, 8 * 0.5 + 12 * 0.8660254))
+    rect = placement.occupied_outline(r, "U1")
+    assert len(rect) == 4
+    side = lambda a, b: ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+    assert sorted(side(rect[i], rect[(i + 1) % 4]) for i in range(4)) == pytest.approx([8, 8, 12, 12])
+    assert all(x0 - 1e-6 <= x <= x1 + 1e-6 and y0 - 1e-6 <= y <= y1 + 1e-6 for x, y in rect)
+    # A part at a right angle has no separate rectangle: its box is it.
+    r = placement.place({"U1": {"footprint": "X", "value": "U1"}}, {}, (40, 40),
+                        hints={"U1": {"x": 20.0, "y": 20.0, "rot": 90}})
+    assert placement.occupied_outline(r, "U1") is None
+
+
+def test_a_hint_may_turn_a_part_to_any_angle():
+    from blpl.core import schema
+
+    def cfg(rot):
+        return {"project": {"name": "p", "dimensions": [10, 10]},
+                "placement": {"hints": {"U1": {"x": 1, "y": 1, "rot": rot}}}}
+
+    for rot in (0, 90, 58.89, -31.1, 270.0):
+        schema.validate("project_config", cfg(rot))
+    for rot in (400, "90", None):
+        with pytest.raises(Exception):
+            schema.validate("project_config", cfg(rot))
