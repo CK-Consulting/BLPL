@@ -120,6 +120,7 @@ Beyond those:
 | `project.stackup.thickness` | `project.yaml` | 1.6 mm | | Yes |
 | `project.stackup.finish` | `project.yaml` | not specified | | Yes |
 | `project.stackup.prepreg`, `.core`, `.er` | `project.yaml` | 0.2104 mm prepreg; core derived; er 4.4 prepreg, 4.5 core | The dielectric stack, which sets outer-layer impedance. | No |
+| `project.stackup.dielectrics` | `project.yaml` | none | The fab's stackup table, one row per gap from the top (`thickness`, optional `type` and `er`), for a build one prepreg and one core thickness cannot describe. Given instead of `prepreg` and `core`. | No |
 | `fabrication.*` | `project.yaml` | 1 oz outer, 0.5 oz inner, FR-4, tented vias | Copper weight, laminate, Tg, colours, gold fingers, via protection, castellation. | Yes, every key |
 | `silkscreen.references`, `.label_size`, `.clip_to_copper`, `.marking` | `project.yaml` | `fit`; 0.8 mm; off; no marking | | No |
 | Class values when a key is missing | fixed | clearance 0.2, track 0.25, via 0.6/0.3 | Written to the KiCad project. | No |
