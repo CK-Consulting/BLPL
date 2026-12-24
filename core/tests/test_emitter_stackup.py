@@ -122,6 +122,46 @@ def test_the_schema_takes_the_dielectric_and_refuses_nonsense():
             schema.validate("project_config", cfg(**bad))
 
 
+def _cfg(**st):
+    return {"project": {"name": "p", "dimensions": [10, 10], "stackup": {"layers": 4, **st}}}
+
+
+# JLCPCB's JLC06161H-3313E, 1.6504 mm by its own table: thin cores, thick middle.
+_3313E = [{"thickness": 0.0994, "er": 4.1}, {"thickness": 0.1, "er": 4.6},
+          {"type": "prepreg", "thickness": 1.1208}, {"thickness": 0.1, "er": 4.6},
+          {"thickness": 0.0994, "er": 4.1}]
+
+
+def test_the_fabs_table_is_emitted_row_for_row(tmp_path):
+    """One prepreg and one core thickness cannot say this build: the inner
+    layers are 0.1 mm from the outer ones and 1.12 mm from each other."""
+    layers, st = _layers(pcb.build(_hdm({"layers": 6, "thickness": 1.65, "dielectrics": _3313E}),
+                                   footprints_root=tmp_path))
+    gaps = [(t, th) for _, t, th in layers if t in ("prepreg", "core")]
+    assert gaps == [("prepreg", 0.0994), ("core", 0.1), ("prepreg", 1.121), ("core", 0.1), ("prepreg", 0.0994)]
+    er = [float(sexpr.find(l, "epsilon_r")[1]) for l in sexpr.find_all(st, "layer") if sexpr.find(l, "epsilon_r")]
+    assert er == [4.1, 4.6, 4.4, 4.6, 4.1]
+    from blpl.core import schema
+    schema.validate("project_config", _cfg(layers=6, thickness=1.65, dielectrics=_3313E))
+
+
+def test_a_table_that_is_not_the_boards_is_refused(tmp_path):
+    for bad, why in (
+        (_3313E[:4], "5 gaps"),                                        # a row short
+        (_3313E[:2] + [{"thickness": 0.5}] + _3313E[3:], "add up to"),  # 0.6 mm missing
+        (_3313E[:4] + [{"thickness": 0.01}], "thinner than"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            pcb.build(_hdm({"layers": 6, "thickness": 1.65, "dielectrics": bad}), footprints_root=tmp_path)
+    with pytest.raises(ValueError, match="not both"):
+        pcb.build(_hdm({"layers": 6, "thickness": 1.65, "dielectrics": _3313E, "prepreg": 0.1}),
+                  footprints_root=tmp_path)
+    from blpl.core import schema
+    for bad in ([], [{"er": 4}], [{"thickness": 0.1, "kind": "core"}]):
+        with pytest.raises(Exception):
+            schema.validate("project_config", _cfg(layers=6, dielectrics=bad))
+
+
 @pytest.mark.parametrize("copper", [6, 8, 10, 12])
 def test_the_stackup_always_adds_up_to_the_declared_thickness(tmp_path, copper):
     layers, _ = _layers(pcb.build(_hdm({"layers": copper, "thickness": 1.6}), footprints_root=tmp_path))

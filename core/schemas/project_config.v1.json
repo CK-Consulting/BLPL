@@ -46,6 +46,21 @@
               "type": "number", "minimum": 2, "maximum": 12,
               "description": "Dielectric constant (default 4.4 prepreg, 4.5 core)."
             },
+            "dielectrics": {
+              "description": "The fab's stackup table, one row per gap between copper layers, from the top. For a build one prepreg and one core thickness cannot describe (thin cores with a thick middle). Given instead of prepreg and core, and the rows must add up to what thickness leaves, within 0.05 mm.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["thickness"],
+                "properties": {
+                  "type": { "enum": ["prepreg", "core"], "description": "Default: prepreg, core, prepreg, ... from the top." },
+                  "thickness": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+                  "er": { "type": "number", "minimum": 2, "maximum": 12 }
+                }
+              }
+            },
             "thickness": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
             "finish": { "enum": ["ENIG", "HASL", "LF-HASL", "OSP", "Immersion Silver", "Immersion Tin", "Hard Gold"] }
           }
