@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Preflight } from "./Preflight";
 import { RunHistory } from "./RunHistory";
 import { PanelBottom } from "./Icons";
+import { useVerticalResizable } from "../useResizable";
 
 export type BottomDrawerTab = "logs" | "preflight";
 
@@ -10,6 +11,12 @@ const STORAGE_KEY = "blpl.bottomDrawerOpen";
 /**
  * Collapsible bottom status area carrying Pipeline logs and Preflight
  * diagnostics without leaving the active board or editor view.
+ *
+ * Its height is set from the grip along its top edge and remembered. The three
+ * columns could all be dragged and this could not: it was a fixed 185px, which
+ * is about seven lines of a run's log. It grows upward from the foot of the
+ * centre column, the same shape as the chat composer, so it uses the same hook
+ * and the same separator: drag it, or focus it and use the arrows.
  */
 export function BottomStatusDrawer({
   projectId,
@@ -39,6 +46,7 @@ export function BottomStatusDrawer({
     }
   });
   const [activeTab, setActiveTab] = useState<BottomDrawerTab>("preflight");
+  const box = useVerticalResizable("blpl.bottomDrawerHeight", 185, 96);
 
   const setExpanded = (next: boolean) => {
     setOpen(next);
@@ -59,6 +67,22 @@ export function BottomStatusDrawer({
       className={`bottom-drawer${open ? " open" : " closed"}`}
       aria-label="Workspace status drawer"
     >
+      {open && (
+        <div
+          className="bottom-drawer-grip"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize the status area"
+          aria-valuenow={box.height}
+          aria-valuemin={box.min}
+          aria-valuemax={box.max}
+          tabIndex={0}
+          title="Drag or use ↑ ↓ to resize · double-click to reset"
+          onMouseDown={box.onMouseDown}
+          onKeyDown={box.onKeyDown}
+          onDoubleClick={box.reset}
+        />
+      )}
       <div className="bottom-drawer-head">
         <span className="bottom-drawer-title">
           <PanelBottom size={14} />
@@ -105,7 +129,7 @@ export function BottomStatusDrawer({
         </button>
       </div>
       {open && (
-        <div className="bottom-drawer-body">
+        <div className="bottom-drawer-body" style={{ height: box.height }}>
           {activeTab === "logs" ? (
             runsShowing ? (
               <p className="muted small bottom-drawer-note">Run history is open in the side panel.</p>

@@ -2025,6 +2025,13 @@ button.primary:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
 }
+/* The seam the drawer is resized from: across its top edge, shown while it is
+   open. Same target and bar as .composer-grip. */
+.bottom-drawer-grip { flex: none; height: 10px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
+.bottom-drawer-grip::after { content: ""; width: 46px; height: 3px; border-radius: 2px; background: var(--muted); }
+.bottom-drawer-grip:hover::after, body.resizing-y .bottom-drawer-grip::after { background: var(--focus); }
+.bottom-drawer-grip:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; border-radius: 3px; }
+/* The height here is the default; the component sets the one the user chose. */
 .bottom-drawer-body {
   height: 185px;
   overflow: auto;
