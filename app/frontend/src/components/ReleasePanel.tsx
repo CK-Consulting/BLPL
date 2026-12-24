@@ -325,7 +325,13 @@ export function ReleasePanel({
             {manifest.steps.map((s) => (
               <li key={s.step} className="finding">
                 <div className="row wrap">
-                  <span className={`badge ${s.ok ? "ok" : "fail"}`}>{s.ok ? "ok" : "missing"}</span>
+                  {/* A step that wrote its file and then failed its check is
+                      not "missing": fab/impedance.md was in the package, listed
+                      a few lines below a badge saying it was not. Missing is a
+                      step with nothing to show for it. */}
+                  <span className={`badge ${s.ok ? "ok" : "fail"}`}>
+                    {s.ok ? "ok" : s.outputs.length > 0 ? "failed check" : "missing"}
+                  </span>
                   <strong>{s.step}</strong>
                   {s.outputs.length > 0 && (
                     <span className="muted small">{s.outputs.length} file(s)</span>

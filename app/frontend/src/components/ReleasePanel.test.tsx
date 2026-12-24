@@ -62,6 +62,28 @@ describe("the Release tab", () => {
     expect(screen.queryByRole("link", { name: /2026-09-30/ })).toBeNull();
   });
 
+  it("calls a step missing only when it wrote nothing, and a failed check a failed check", async () => {
+    vi.spyOn(api, "getJSON").mockImplementation(async (url: string) =>
+      url.includes("/releases")
+        ? { releases: [] }
+        : {
+            exists: true, quotable: false, created: "2026-12-22_165339Z", options: {},
+            steps: [
+              { step: "gerbers", ok: true, detail: "", outputs: ["a.gbr"] },
+              // The file is in the package; what failed is the check on the board.
+              { step: "impedance", ok: false, detail: "no plane under RF_915", outputs: ["fab/impedance.md"] },
+              { step: "odb", ok: false, detail: "kicad-cli failed", outputs: [] },
+            ],
+          },
+    );
+    render(<ReleasePanel projectId="p" board="base" reloadToken={0} />);
+    const badge = async (step: string) =>
+      (await screen.findByText(step)).closest("li")!.querySelector(".badge")!.textContent;
+    expect(await badge("gerbers")).toBe("ok");
+    expect(await badge("impedance")).toBe("failed check");
+    expect(await badge("odb")).toBe("missing");
+  });
+
   it("asks for LCSC part numbers from a checkbox rather than a command line flag", async () => {
     vi.spyOn(api, "getJSON").mockResolvedValue({ exists: false });
     const readSSE = vi.spyOn(api, "readSSE").mockResolvedValue();
