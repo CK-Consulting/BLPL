@@ -48,6 +48,16 @@ route, the per-project ones included. A task that reads images cannot be
 routed to an endpoint that cannot see; the save is refused rather than
 silently extracting nothing.
 
+The kind is the API the server speaks, not what it runs on. `ollama` is
+Ollama's own API, at the root of the server (`http://host:11434`).
+`openai-compatible` is the OpenAI API, whose base URL usually ends in `/v1`
+(`http://host:8000/v1`), and is the kind for vLLM, llama.cpp and other local
+servers; choose **no auth** for one that wants no key. When **list models** is
+answered with an error because the kind or the base URL is wrong for the
+server, the same server is asked at the other addresses a model list could be
+at. If one of them holds a list, the message names the kind and base URL that
+work, and the form for a new endpoint offers them as a button.
+
 `review_panel` is the exception to fallback order: every entry runs.
 
 ## Modules — starting from a board that already works

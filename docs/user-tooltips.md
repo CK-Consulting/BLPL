@@ -133,6 +133,7 @@ These are the places a new user is most likely to lose data or get stuck.
 | `Settings.tsx` | rename (endpoint) | Change what this endpoint is called. Its key and the tasks routed to it stay as they are. |
 | `Settings.tsx` | Save name | Save the new name. Disabled, with the reason as its title, while the name is empty or another endpoint has it. |
 | `Settings.tsx` | list models | Ask this endpoint which models it offers. |
+| `Settings.tsx` | Use *kind* at *base URL* | Change this form to the kind and base URL the server answers at, and list its models. Shown when list models was refused and the same server lists its models at another address. |
 | `Settings.tsx` | Remove (endpoint) | Remove this endpoint and its stored key. Tasks routed only to it will need another. |
 | `Settings.tsx:730` | reset to default | Restore this task's endpoint order to the default. |
 | `Settings.tsx:934` | Git presets | Fill in the host for this service. |

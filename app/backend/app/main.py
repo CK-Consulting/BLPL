@@ -1322,6 +1322,13 @@ def probe_models(
     A provider that cannot be reached is reported as such rather than as an
     empty list. A server that is down still has models; it just is not saying
     which, and those two answers must not look the same in a dropdown.
+
+    A server that answers, but not at the address this kind asks, is a third
+    answer. It was reported as "could not reach" with the 404 in brackets,
+    which read as a network fault and sent its reader to look at the network:
+    a server that speaks only the OpenAI API, added as kind ``ollama``, is
+    asked for ``/api/tags`` and has none. So the same server is asked where
+    else its list is, and the reply names the kind and base URL that work.
     """
     kind, base_url, endpoint_id = body.kind, body.base_url, body.id
     if endpoint_id:
@@ -1338,15 +1345,20 @@ def probe_models(
     )
     headers: dict[str, str] = {}
     field = "data"
+    # The base URL that was asked, for the kinds a user points at a server of
+    # their own. Empty for the hosted ones, which have one address.
+    asked_base = ""
 
     if kind == "ollama":
         base = base_url or os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
-        url = _normalise_base(base).rstrip("/") + "/api/tags"
+        asked_base = _normalise_base(base).rstrip("/")
+        url = asked_base + "/api/tags"
         field = "models"
     elif kind == "openai-compatible":
         if not base_url:
             raise HTTPException(status_code=400, detail="openai-compatible needs a base_url")
-        url = _normalise_base(base_url).rstrip("/") + "/models"
+        asked_base = _normalise_base(base_url).rstrip("/")
+        url = asked_base + "/models"
         if key:
             headers["Authorization"] = f"Bearer {key}"
     elif kind == "openai":
@@ -1376,6 +1388,13 @@ def probe_models(
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=10) as r:
             payload = json.loads(r.read())
+    except urllib.error.HTTPError as exc:
+        # It answered, so it was reached. HTTPError is a URLError, so this has
+        # to come before the clause below or it never runs.
+        raise HTTPException(
+            status_code=502,
+            detail=_no_listing_detail(kind, asked_base, url, key, exc),
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -1419,6 +1438,99 @@ def probe_models(
         # time, which is the least useful place to discover it.
         "capabilities": _model_capabilities(kind, url, names, headers),
     }
+
+
+def _listing_candidates(kind: str, base: str) -> list[tuple[str, str, str, str]]:
+    """Where else a self-hosted server might keep its model list.
+
+    Each is ``(kind, base_url, url, field)``: the kind and base URL that would
+    reach it, the address to ask, and the key its list sits under. The same
+    kind at a corrected base URL comes first, so that someone who chose the
+    right kind and mistyped the address is not told to change the kind.
+
+    The two mistakes this covers are the two the form invites. Ollama's own API
+    lives at the root of the server and the OpenAI one under ``/v1``, so a base
+    URL carrying ``/v1`` is wrong for one and required for the other; and a
+    server reached at a host named ``ollama`` looks like kind ``ollama``
+    whatever it speaks.
+    """
+    base = base.rstrip("/")
+    if not base:
+        return []
+    root = base[: -len("/v1")] if base.endswith("/v1") else base
+    ollama = ("ollama", root, root + "/api/tags", "models")
+    compatible = ("openai-compatible", root + "/v1", root + "/v1/models", "data")
+    if kind == "ollama":
+        # Asked at {base}/api/tags. With no /v1 to drop, the root was the
+        # address asked, and asking it again would only repeat the refusal.
+        return ([ollama] if root != base else []) + [compatible]
+    if kind == "openai-compatible":
+        # Asked at {base}/models, which is the /v1 address when it has one.
+        return ([compatible] if root == base else []) + [ollama]
+    return []
+
+
+def _no_listing_detail(
+    kind: str, asked_base: str, url: str, key: str | None, exc: urllib.error.HTTPError
+) -> str | dict:
+    """What to say when the server answered the model-list request with an error.
+
+    A refusal that is about the address (404, 405) is followed by asking the
+    same server at the other addresses a list could be at. Nothing new is
+    reachable by this: it is the host and port the caller already named, at
+    most two more requests, each on a short timeout.
+
+    When one of them holds a list the reply is a mapping, with the sentence in
+    ``message`` and the working kind and base URL in ``suggest`` so that a form
+    can offer them. Otherwise it is the sentence alone.
+    """
+    answered = f"{url} answered HTTP {exc.code}"
+    if exc.reason:
+        answered += f" ({exc.reason})"
+
+    if exc.code in (401, 403):
+        return (
+            f"{answered}. The server is there but refused the request: "
+            "check the API key."
+        )
+
+    # 404 and 405 are refusals of the address. Anything else is about the
+    # request, and another address would not change it.
+    if exc.code not in (404, 405):
+        return f"{answered}. The server is there, but did not answer with a model list."
+
+    for alt_kind, alt_base, alt_url, field in _listing_candidates(kind, asked_base):
+        headers = (
+            {"Authorization": f"Bearer {key}"}
+            if key and alt_kind == "openai-compatible"
+            else {}
+        )
+        try:
+            req = urllib.request.Request(alt_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=5) as r:
+                listed = json.loads(r.read())
+        except Exception:
+            continue
+        # A page that answers 200 is not a model list; only the shape is.
+        if not isinstance(listed, dict) or not isinstance(listed.get(field), list):
+            continue
+        if alt_kind == kind:
+            advice = f"use base URL {alt_base}"
+        else:
+            advice = f"use kind {alt_kind} with base URL {alt_base}"
+        return {
+            "message": (
+                f"{answered}, so there is no {kind} model list at that "
+                f"address. The same server lists its models at {alt_url}: "
+                f"{advice}."
+            ),
+            "suggest": {"kind": alt_kind, "base_url": alt_base},
+        }
+
+    return (
+        f"{answered}. The server is there, but it has no model list at that "
+        "address: check the kind and the base URL."
+    )
 
 
 def _endpoint_capabilities(cfg) -> dict[str, list[str]]:
