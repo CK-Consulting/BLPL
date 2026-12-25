@@ -123,6 +123,28 @@ def test_the_panel_names_its_own_run_and_the_run_whose_reports_it_read() -> None
     assert out["review"]["run"]["run_id"] == "10" and out["review"]["behind"] is None
 
 
+def test_a_panel_that_sat_before_a_report_existed_is_behind_once_it_does() -> None:
+    """A panel run before Stage 7 lists no validation report: it was told
+    there was none and judged without it. When Stage 7 then writes one, the
+    panel's findings are the ones made without it, and the tab has to say so.
+    Checking freshness only against what the panel had read missed exactly
+    the input it never had (Codex, PR #185)."""
+    built = _man("7", S1, ("stage6", [_f(BOARD, T1)]), ("stage4", [_f("nets.json", T1)]))
+    panel = _man("p", S2, ("review-panel", [_f("review_panel.json", T2)]), command="review-panel")
+    disk = _disk(nets__json=T1, review_panel__json=T2)
+    report = {"generated_at": S2, "evidence": ["nets.json"]}
+    before = report_runs.build(disk, [panel, built], boards=[], panel=report)["panel"]
+    assert before["run"]["run_id"] == "p" and before["read"]["run_id"] == "7"
+    assert before["behind"] is None
+
+    checked = _man("8", S3, ("stage7", [_f("validation_report.json", T3)]))
+    disk.update(_disk(validation_report__json=T3))
+    after = report_runs.build(disk, [checked, panel, built], boards=[], panel=report)["panel"]
+    assert after["behind"]["run_id"] == "8"
+    # What it read has not changed: still the run that left nets.json.
+    assert after["read"]["run_id"] == "7"
+
+
 def test_a_panel_report_from_before_panel_runs_were_recorded_is_placed_by_its_own_time() -> None:
     disk = _disk(emitter_report__json=T1, validation_report__json=T1, review_report__json=T1,
                  review_panel__json=T2)

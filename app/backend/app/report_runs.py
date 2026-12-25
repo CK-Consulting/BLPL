@@ -28,6 +28,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from blpl.agent import review_panel
 from blpl.core import artifact_catalog, run_manifest
 
 from . import outputs
@@ -38,6 +39,9 @@ PANEL = "review_panel.json"
 
 # What the panel is taken to have read when its report does not list it.
 _PANEL_READS = (CHECKS, REVIEW)
+# Everything the panel is handed when it exists. A file that did not exist
+# when the panel sat is one it was told was missing, and judged without.
+_PANEL_INPUTS = tuple(review_panel.EVIDENCE)
 
 
 def _name(name: str, board: str | None) -> str:
@@ -130,7 +134,13 @@ def _panel(
 
     The panel reads the pipeline's reports when it starts. So what it read is
     what the newest run before it had left, and it is behind as soon as a
-    later run rewrites one of those reports or rebuilds the board.
+    later run rewrites one of its inputs or rebuilds the board.
+
+    "Its inputs" is everything the panel is handed when it exists, not only
+    what existed then. The report lists what it read; a panel that sat before
+    Stage 7 had run lists no validation report, and was told there was none.
+    When Stage 7 then writes one, the panel's findings were made without it,
+    which is the case most worth saying (Codex, PR #185).
     """
     path = _name(PANEL, board)
     disk = on_disk.get(path)
@@ -155,7 +165,7 @@ def _panel(
         if _started(other) <= at:
             if read is None and _wrote_any(other, names, boards, board):
                 read = other
-        elif behind is None and (_wrote_any(other, names, boards, board)
+        elif behind is None and (_wrote_any(other, _PANEL_INPUTS, boards, board)
                                  or _is_build(other, boards, board)):
             behind = other
     return {

@@ -855,7 +855,7 @@ The Reports tab is put together from files written at different times: two by th
 | **Panel** | The panel's own run (a panel run is in the run list like any other), and the run whose reports it read. |
 | **Design rules** | When the review was written, and the run whose board it says it read. |
 
-A part the board has moved on from is marked, with the run that rebuilt the board and what to run again. For the checks, the review and the rules review, only a run that wrote the board does that; checking or reviewing the same board again does not. The panel is also behind once a later run rewrites the reports it read.
+A part the board has moved on from is marked, with the run that rebuilt the board and what to run again. For the checks, the review and the rules review, only a run that wrote the board does that; checking or reviewing the same board again does not. The panel is also behind once a later run writes any of the files a panel is handed, one that did not exist when it sat included: a panel run before Stage 7 judged without the checks, and says so once they exist.
 
 The design rules review is written by a reviewer (a person, or an agent following the `rules-review` skill), never by a run. No run refreshes it: after a rebuild it describes the earlier board until someone redoes it, and the tab says so. A review that records a date and no time, on the day the board was last built, cannot be placed before or after that build, and is marked the same way.
 
