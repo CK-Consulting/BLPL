@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { encodePath, getJSON } from "../api";
-import { boardArtifact } from "../board";
 import {
   BuiltFromCard,
   ModelsCard,
@@ -14,6 +13,8 @@ import {
 } from "./CheckCards";
 import { RulesReview } from "./RulesReview";
 import { HelpHeading } from "./Help";
+import { boardArtifact, withBoard } from "../board";
+import { BuiltLine, PanelLine, SourceLine, type PanelSource, type ReportRunsData } from "./ReportRuns";
 
 // The Reports tab renders what the pipeline already knows but only ever said in
 // terminal text: is this board fabricable, did validation pass, and — the app's
@@ -104,6 +105,9 @@ export function Reports({
   const [review, setReview] = useState<Review | null | "missing">(null);
   const [validation, setValidation] = useState<Validation | null | "missing">(null);
   const [panel, setPanel] = useState<Panel | null | "missing">(null);
+  // Which run each part is from. Null while loading and when it cannot be
+  // had: the parts then show without a run, which is how they always showed.
+  const [runs, setRuns] = useState<ReportRunsData | null>(null);
 
   useEffect(() => {
     const load = <T,>(name: string, set: (v: T | "missing") => void) =>
@@ -118,17 +122,32 @@ export function Reports({
     load<Validation>("validation_report.json", setValidation);
     setPanel(null);
     load<Panel>("review_panel.json", setPanel);
+    setRuns(null);
+    getJSON<ReportRunsData>(withBoard(`/api/projects/${projectId}/report-runs`, board))
+      .then(setRuns)
+      .catch(() => setRuns(null));
   }, [projectId, board, reloadToken]);
 
   return (
     <div className="reports">
+      <BuiltLine built={runs?.built ?? null} />
       <FabBanner review={review} />
+      <SourceLine
+        what="Checks (Stage 7)"
+        source={runs?.checks}
+        redo="Run Stage 7 again to check the board as it is now."
+      />
       <ValidationCards
         validation={validation}
         projectId={projectId}
         board={board}
         onOpenFile={onOpenFile}
         onValidation={setValidation}
+      />
+      <SourceLine
+        what="Review (Stage 8)"
+        source={runs?.review}
+        redo="Run Stage 8 again to review the board as it is now."
       />
       {review !== null && review !== "missing" && !review.skipped && (
         <RoutingCard
@@ -165,9 +184,11 @@ export function Reports({
         board={board}
         reloadToken={reloadToken}
         onOpenFile={onOpenFile}
+        source={runs?.rules}
+        built={runs?.built}
       />
       <ReviewSection review={review} />
-      <PanelSection panel={panel} />
+      <PanelSection panel={panel} source={runs?.panel} />
     </div>
   );
 }
@@ -267,10 +288,21 @@ function ReviewSection({ review }: { review: Review | null | "missing" }) {
   );
 }
 
-function PanelSection({ panel }: { panel: Panel | null | "missing" }) {
+function PanelSection({
+  panel,
+  source,
+}: {
+  panel: Panel | null | "missing";
+  source: PanelSource | undefined;
+}) {
   if (panel === null || panel === "missing") return null;
   if (panel.skipped)
-    return <div className="muted pad">Review panel skipped: {panel.reason}</div>;
+    return (
+      <div className="muted pad">
+        Review panel skipped: {panel.reason}
+        <PanelLine panel={source} />
+      </div>
+    );
 
   const s = panel.summary;
   return (
@@ -286,6 +318,7 @@ function PanelSection({ panel }: { panel: Panel | null | "missing" }) {
           </span>
         ))}
       </div>
+      <PanelLine panel={source} />
       {panel.trust_summary && <p className="muted small">{panel.trust_summary}</p>}
       <p className="muted small">
         {s.agreed} corroborated by more than one reviewer, {s.single_source} raised by one. A

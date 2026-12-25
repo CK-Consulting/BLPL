@@ -4,14 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Reports } from "./Reports";
 
-function serve(files: Record<string, unknown>) {
+function serve(files: Record<string, unknown>, runs: unknown = null) {
   globalThis.fetch = vi.fn(async (url: string) => {
     const name = url.split("/artifacts/")[1];
     const body = url.endsWith("/rules-review")
       ? { state: "missing", path: "design-notes/rules-review.json", rules: [] }
-      : name !== undefined && name in files
-        ? files[name]
-        : null;
+      : url.includes("/report-runs")
+        ? runs
+        : name !== undefined && name in files
+          ? files[name]
+          : null;
     return {
       ok: body !== null,
       status: body !== null ? 200 : 404,
@@ -23,8 +25,61 @@ function serve(files: Record<string, unknown>) {
   }) as unknown as typeof fetch;
 }
 
+const run = (run_id: string, started: string, kind = "pipeline stage0→stage8") =>
+  ({ run_id, started, kind, status: "done", source: "app" });
+
 describe("Reports", () => {
   beforeEach(() => vi.restoreAllMocks());
+
+  it("names the run each part is from, and says which parts the rebuilt board has left behind", async () => {
+    const first = run("run_a", "2026-12-24T16:00:12+00:00");
+    const second = run("run_b", "2026-12-25T05:13:12+00:00");
+    const panelRun = run("run_p", "2026-12-24T16:21:03+00:00", "review-panel");
+    serve(
+      {
+        // On a named board the files carry the board in their names.
+        "review_report.core.json": { ok: true, skipped: false,
+          summary: { emitter: 0, design: 0, expected: 0, placeholders: 0 } },
+        "review_panel.core.json": {
+          skipped: false, generated_at: "2026-12-24T16:22:10Z",
+          panel: [{ endpoint: "a", model_id: "m1", findings: 1, error: "" }],
+          summary: { panelists: 1, answered: 1, failed: 0, findings: 1, agreed: 0, single_source: 1, errors: 0 },
+          findings: [{ rule_id: "x", severity: "warning", summary: "U1 has no decoupling",
+                       sources: ["a"], agreement: "1 of 1", single_source: true }],
+        },
+      },
+      {
+        built: second,
+        checks: { present: true, modified: "2026-12-25T05:18:00Z", run: second, behind: null },
+        review: { present: true, modified: "2026-12-25T05:19:00Z", run: second, behind: null },
+        panel: { present: true, modified: "2026-12-24T16:22:10Z", generated_at: "2026-12-24T16:22:10Z",
+                 run: panelRun, read: first, behind: second },
+        rules: { present: false, reviewed_at: null, run: null, behind: null, uncertain: false },
+      },
+    );
+    render(<Reports projectId="p" board="core" reloadToken={0} />);
+    const built = await screen.findByText(/Each part below says which run it is from/);
+    expect(built.textContent).toContain("Board built by the run of 2026-12-25_051312Z (pipeline stage0→stage8)");
+    expect((globalThis.fetch as unknown as { mock: { calls: string[][] } }).mock.calls
+      .some(([url]) => url.endsWith("/api/projects/p/report-runs?board=core"))).toBe(true);
+    // Current parts say so quietly.
+    const checks = screen.getByText("Checks (Stage 7):").parentElement!;
+    expect(checks.textContent).toBe("Checks (Stage 7): from the run of 2026-12-25_051312Z (pipeline stage0→stage8).");
+    expect(checks.getAttribute("role")).toBeNull();
+    // The panel sat before the rebuild: its findings are about the earlier board.
+    const stale = await screen.findByRole("alert");
+    expect(stale.textContent).toContain("Panel: the run of 2026-12-24_162103Z (review-panel).");
+    expect(stale.textContent).toContain("It read the reports left by the run of 2026-12-24_160012Z");
+    expect(stale.textContent).toContain("rebuilt or reviewed again by the run of 2026-12-25_051312Z");
+  });
+
+  it("shows the parts without a run when the run list cannot be had", async () => {
+    serve({ "review_report.json": { ok: true, skipped: false,
+      summary: { emitter: 0, design: 0, expected: 0, placeholders: 0 } } });
+    render(<Reports projectId="p" board={null} reloadToken={0} />);
+    expect(await screen.findByText("No blockers.")).toBeTruthy();
+    expect(screen.queryByText(/the run of/)).toBeNull();
+  });
 
   it("shows what the project accepted with the reason for each, and why an expected finding is expected", async () => {
     serve({

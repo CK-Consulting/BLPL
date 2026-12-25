@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
 import { HelpHeading } from "./Help";
+import { RulesLine, type RulesSource, type RunRef } from "./ReportRuns";
 
 // The design rules review: a design checked against BLPL's design and review
 // rules, one row per rule. The pipeline does not write it. A reviewer does, a
@@ -99,11 +100,17 @@ export function RulesReview({
   board,
   reloadToken,
   onOpenFile,
+  source,
+  built,
 }: {
   projectId: string;
   board: string | null;
   reloadToken: number;
   onOpenFile?: (path: string) => void;
+  /** Which run's board the review read, and whether the board has been rebuilt since. */
+  source?: RulesSource;
+  /** The newest run that built the board. */
+  built?: RunRef | null;
 }) {
   const [data, setData] = useState<RulesReviewData | null | "failed">(null);
 
@@ -119,6 +126,10 @@ export function RulesReview({
       <HelpHeading title="Design rules" doc="skills">
         A reviewer, a person or the assistant, checks the design against a fixed list of rules and writes the answers into the project. The pipeline does not write this; it describes the design as it was at the commit shown.
       </HelpHeading>
+      {/* Above the verdicts: a review of an earlier board must be read as one. */}
+      {data !== null && data !== "failed" && data.state === "ok" && (
+        <RulesLine rules={source} built={built} />
+      )}
       <Body data={data} board={board} onOpenFile={onOpenFile} />
     </section>
   );
@@ -222,16 +233,14 @@ function Body({
       )}
 
       <div className="rules-meta muted small">
-        Reviewed{review.reviewed_at ? ` on ${review.reviewed_at}` : ""}
         {review.commit ? (
           <>
-            {" "}
-            at commit <code>{review.commit}</code>
+            The review read the project at commit <code>{review.commit}</code>.
           </>
         ) : (
-          " (the review does not say at which commit)"
-        )}
-        . It describes the design as it was then; redo it after the design changes.
+          "The review does not say which commit of the project it read."
+        )}{" "}
+        It describes the design as it was then; redo it after the design changes.
         {several && board && (
           <>
             {" "}

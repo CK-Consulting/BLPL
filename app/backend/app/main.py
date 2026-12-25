@@ -7385,8 +7385,6 @@ def list_outputs(project_id: str, board: str | None = None,
     session: Session = Depends(session_scope)) -> dict:
     """The pipeline's outputs grouped by the run that wrote them, each file
     with what it is. See app.outputs.build for the shape and the rules."""
-    from blpl.core import run_manifest
-
     from . import outputs
 
     proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
@@ -7397,23 +7395,86 @@ def list_outputs(project_id: str, board: str | None = None,
         boards = [] if man.implicit else [b.name for b in man.boards]
     except project_manifest.ManifestError:
         boards = []
+    on_disk, manifests = _pipeline_listing(proj)
+    app_runs = _app_runs(session, _project_or_404(session, user, project_id), manifests)
+    return outputs.build(on_disk, manifests, boards=boards, board=board, app_runs=app_runs)
+
+
+def _pipeline_listing(proj: Path) -> tuple[dict[str, tuple[int, float]], list[dict]]:
+    """Every file under .pipeline/ as ``path -> (size, mtime seconds)``, and
+    the run manifests: what app.outputs and app.report_runs are handed."""
+    from blpl.core import run_manifest
+
     if workspace_files.enabled():
-        on_disk, manifests = workspace_files.list_outputs(proj)
-    else:
-        pipeline = proj / ".pipeline"
-        on_disk = {path: (size, ns / 1e9)
-                   for path, (ns, size) in run_manifest.snapshot(pipeline).items()}
-        manifests = run_manifest.load_all(proj)
-    project = _project_or_404(session, user, project_id)
+        return workspace_files.list_outputs(proj)
+    on_disk = {path: (size, ns / 1e9)
+               for path, (ns, size) in run_manifest.snapshot(proj / ".pipeline").items()}
+    return on_disk, run_manifest.load_all(proj)
+
+
+def _app_runs(session: Session, project: Project, manifests: list[dict]) -> dict[str, dict]:
+    """The app's own record of the runs it started, by run id."""
     ids = [m["run_id"] for m in manifests if m.get("source") == "app"]
-    app_runs: dict[str, dict] = {}
+    out: dict[str, dict] = {}
     if ids:
         for r in session.scalars(
             select(Run).where(Run.project_id == project.id, Run.id.in_(ids))
         ):
-            app_runs[str(r.id)] = {"kind": r.kind, "status": r.status,
-                                   "by": r.user.email if r.user else ""}
-    return outputs.build(on_disk, manifests, boards=boards, board=board, app_runs=app_runs)
+            out[str(r.id)] = {"kind": r.kind, "status": r.status,
+                              "by": r.user.email if r.user else "",
+                              "started_at": r.started_at.isoformat() if r.started_at else None}
+    return out
+
+
+@app.get("/api/projects/{project_id}/report-runs")
+def report_runs(project_id: str, board: str | None = None,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> dict:
+    """Which run each part of the Reports tab is from, and whether the board
+    has been rebuilt since. See app.report_runs.build."""
+    from blpl.core import design_rules
+
+    from . import report_runs as sources
+
+    proj = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
+    board = _resolve_board(proj, board)
+    try:
+        man = (workspace_files.manifest(proj) if workspace_files.enabled()
+               else project_manifest.discover(proj))
+        boards = [] if man.implicit else [b.name for b in man.boards]
+    except project_manifest.ManifestError:
+        boards = []
+    on_disk, manifests = _pipeline_listing(proj)
+    app_runs = _app_runs(session, _project_or_404(session, user, project_id), manifests)
+
+    def parsed(text: str | None) -> object:
+        # A file that is not JSON is dated by its own time and nothing more;
+        # the block that shows it says what is wrong with it.
+        try:
+            return json.loads(text) if text else None
+        except ValueError:
+            return None
+
+    panel_name = sources._name(sources.PANEL, board)
+    if workspace_files.enabled():
+        raw = workspace_files.read_artifact(proj, panel_name) if panel_name in on_disk else None
+        panel = parsed(raw.decode("utf-8", errors="replace") if raw else None)
+        try:
+            rules = parsed(
+                workspace_files.read_file(proj, design_rules.PATH, design_rules.PATH)["content"])
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            rules = None
+    else:
+        path = proj / ".pipeline" / panel_name
+        panel = parsed(path.read_text(encoding="utf-8", errors="replace")
+                       if path.is_file() else None)
+        path = proj / design_rules.PATH
+        rules = parsed(path.read_text(encoding="utf-8", errors="replace")
+                       if path.is_file() else None)
+    return sources.build(on_disk, manifests, boards=boards, board=board,
+                         app_runs=app_runs, panel=panel, rules=rules)
 
 
 # Artifacts that describe the project rather than any one board.

@@ -65,6 +65,42 @@ describe("RulesReview", () => {
     expect(screen.queryByText(/No design rules review yet/)).toBeNull();
   });
 
+  it("says which run's board the review read, above the verdicts, and when the board was rebuilt since", async () => {
+    serve(single);
+    const run = { run_id: "run_a", started: "2026-12-24T16:00:12+00:00", kind: "pipeline stage0→stage8",
+                  status: "done", source: "app" };
+    const later = { ...run, run_id: "run_b", started: "2026-12-25T05:13:12+00:00" };
+    const { rerender } = render(
+      <RulesReview projectId="p" board={null} reloadToken={0} built={run}
+        source={{ present: true, reviewed_at: "2026-12-24T17:05:00Z", run, behind: null, uncertain: false }} />,
+    );
+    const line = await screen.findByText(/against the board from/);
+    // The same stamp the run list shows, so the run can be found there.
+    expect(line.textContent).toContain("Reviewed 2026-12-24_170500Z against the board from the run of 2026-12-24_160012Z");
+    expect(line.getAttribute("role")).toBeNull();
+
+    rerender(
+      <RulesReview projectId="p" board={null} reloadToken={0} built={later}
+        source={{ present: true, reviewed_at: "2026-12-24T17:05:00Z", run, behind: later, uncertain: false }} />,
+    );
+    const stale = (await screen.findAllByRole("alert")).find((a) => /rebuilt/.test(a.textContent ?? ""));
+    expect(stale?.textContent).toContain("The board was rebuilt by the run of 2026-12-25_051312Z");
+    expect(stale?.textContent).toContain("describes the earlier board until it is redone");
+  });
+
+  it("says so when a review records a date and no time on the day of the newest build", async () => {
+    serve(single);
+    const built = { run_id: "run_b", started: "2026-12-04T09:00:00+00:00", kind: "pipeline stage0→stage8",
+                    status: "done", source: "app" };
+    render(
+      <RulesReview projectId="p" board={null} reloadToken={0} built={built}
+        source={{ present: true, reviewed_at: "2026-12-04", run: null, behind: null, uncertain: true }} />,
+    );
+    const line = (await screen.findAllByRole("alert")).find((a) => /records no time/.test(a.textContent ?? ""));
+    expect(line?.textContent).toContain("Reviewed 2026-12-04. The review does not say which run's board it read.");
+    expect(line?.textContent).toContain("last built by the run of 2026-12-04_090000Z");
+  });
+
   it("says the review could not be loaded when the request fails", async () => {
     serve(null);
     render(<RulesReview projectId="p" board={null} reloadToken={0} />);
@@ -77,7 +113,7 @@ describe("RulesReview", () => {
     const banner = await screen.findByRole("alert");
     expect(banner.textContent).toContain("1 blocking rule is open.");
     expect(banner.textContent).toContain("P5 Overcurrent: a fuse or resettable fuse on every supply: gap");
-    expect(screen.getByText(/at commit/).textContent).toContain("Reviewed on 2026-12-04 at commit 7b10f28");
+    expect(screen.getByText(/at commit/).textContent).toContain("read the project at commit 7b10f28");
     expect(screen.getByText("2 gap")).toBeTruthy();   // the unknown rule's row is counted apart
     expect(screen.getByText("1 pass")).toBeTruthy();
   });

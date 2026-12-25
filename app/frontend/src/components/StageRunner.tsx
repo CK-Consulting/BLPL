@@ -47,7 +47,8 @@ const PIPELINE_STAGES = [
 type Props = {
   projectId: string;
   board: string | null;
-  onFinished: (label: string, exitCode: number) => void;
+  /** `runId` is the run that finished, when the server named it. */
+  onFinished: (label: string, exitCode: number, runId?: string | null) => void;
 };
 
 export function StageRunner({ projectId, board, onFinished }: Props) {
@@ -159,7 +160,7 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
           else if (event === "log") setLines((l) => [...l, payload.line]);
           else if (event === "done") {
             setExitCode(payload.exit_code);
-            onFinished(label, payload.exit_code);
+            onFinished(label, payload.exit_code, runIdRef.current);
           }
         },
         { onNote: (line) => setLines((l) => [...l, line]) },
