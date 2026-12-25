@@ -188,3 +188,17 @@ describe("contrast of what the older rules draw, in every theme", () => {
     });
   }
 });
+
+describe("the settings dialog", () => {
+  // Six tabs, a title and Close do not fit the 640px of an ordinary modal, and
+  // a modal clips its overflow: on a wide window the last tabs were unreachable.
+  it("is wide enough for its tab row, and gives the tabs their own row before it stops being", () => {
+    const width = /\.modal\.settings\s*\{[^}]*width:\s*(\d+)px/.exec(plain);
+    expect(width).not.toBeNull();
+    expect(Number(width![1])).toBeGreaterThanOrEqual(960);
+    const own = /@media \(max-width:\s*(\d+)px\)\s*\{[^@]*\.settings-tabs\s*\{[^}]*flex:\s*1 0 100%/.exec(plain);
+    expect(own).not.toBeNull();
+    // 92vw of the breakpoint must still hold the one-row header (about 900px).
+    expect(Number(own![1]) * 0.92).toBeGreaterThanOrEqual(900);
+  });
+});
