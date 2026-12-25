@@ -384,7 +384,7 @@ Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed wit
 
 | Tab | What you set |
 |---|---|
-| **AI model providers/endpoints** | Add named endpoints (kind, model, key or base URL, whether it reads images). **list models** asks the endpoint what it offers. Capability chips show what each model can do (vision, tools, thinking). **rename** changes what an endpoint is called and nothing else: its key and the tasks routed to it stay, in every project. **Remove** deletes its key and takes it out of every route. |
+| **AI model providers/endpoints** | Add named endpoints (kind, model, key or base URL, whether it reads images). **list models** asks the endpoint what it offers; if the kind or base URL is wrong for the server, it says which ones work. Capability chips show what each model can do (vision, tools, thinking). **rename** changes what an endpoint is called and nothing else: its key and the tasks routed to it stay, in every project. **Remove** deletes its key and takes it out of every route. |
 | **Task routing** | Your default endpoint order per task. The first is tried first; later ones are fallbacks. `review_panel` runs all of them. A task that needs vision skips endpoints that cannot see. |
 | **Git endpoints/accounts** | Saved tokens or SSH keys per git host, with presets for GitHub, GitLab and others. |
 | **Commit identity** | Your default commit name and email. |

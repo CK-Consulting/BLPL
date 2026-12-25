@@ -33,10 +33,13 @@ type Call = { method: string; path: string; body: any };
 let calls: Call[];
 // Set by a test to have the server refuse a settings save with this reason.
 let refuseSave: string | null;
+// Set by a test to answer a model-list request, given what was asked.
+let listModels: ((body: any) => Response) | null;
 
 beforeEach(() => {
   calls = [];
   refuseSave = null;
+  listModels = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -46,6 +49,9 @@ beforeEach(() => {
         calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
         if (refuseSave && path.endsWith("/api/settings/llm")) {
           return new Response(JSON.stringify({ detail: refuseSave }), { status: 400 });
+        }
+        if (listModels && path.endsWith("/api/settings/llm/models")) {
+          return listModels(calls[calls.length - 1].body);
         }
         return new Response(JSON.stringify({ ok: true, warnings: [] }), { status: 200 });
       }
@@ -168,6 +174,89 @@ describe("the endpoints tab knows an endpoint by its id", () => {
     // The server deletes the key with the endpoint. A second request to do
     // it from here could fail after the first had succeeded, and say nothing.
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+  });
+});
+
+describe("a new endpoint whose kind is wrong for its server", () => {
+  // A server that speaks only the OpenAI API, added as kind ollama because it
+  // is reached at a host of that name. It was asked for Ollama's list, said
+  // 404, and the form showed that as a failure to reach it.
+  const RIGHT = { kind: "openai-compatible", base_url: "http://ollama:8000/v1" };
+  const refusal = {
+    detail: {
+      message:
+        "http://ollama:8000/v1/api/tags answered HTTP 404 (Not Found), so there is no " +
+        "ollama model list at that address. The same server lists its models at " +
+        "http://ollama:8000/v1/models: use kind openai-compatible with base URL " +
+        "http://ollama:8000/v1.",
+      suggest: RIGHT,
+    },
+  };
+  const answerAsTheServerDoes = () => {
+    listModels = (body) =>
+      body.kind === RIGHT.kind && body.base_url === RIGHT.base_url
+        ? new Response(JSON.stringify({ models: ["deepseek-v4.1-flash"], asked: true }), { status: 200 })
+        : new Response(JSON.stringify(refusal), { status: 502 });
+  };
+  const askAsOllama = async () => {
+    await open();
+    fireEvent.click(screen.getByText("+ Endpoint"));
+    fireEvent.change(screen.getByLabelText("Endpoint name"), { target: { value: "thor" } });
+    fireEvent.change(screen.getByLabelText("Endpoint kind"), { target: { value: "ollama" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "http://ollama:8000/v1/" },
+    });
+    // Saved endpoints have a "list models" of their own; this is the form's.
+    const form = within(document.querySelector(".endpoint-row.new") as HTMLElement);
+    fireEvent.click(form.getByText("list models"));
+  };
+
+  it("says what the server said and offers the kind and base URL that work", async () => {
+    answerAsTheServerDoes();
+    await askAsOllama();
+    expect(await screen.findByText(/use kind openai-compatible with base URL/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("Use openai-compatible at http://ollama:8000/v1"));
+
+    // The form now holds what was offered, and asked again with it.
+    await waitFor(() => expect(sent("POST", "/api/settings/llm/models")).toHaveLength(2));
+    const second = sent("POST", "/api/settings/llm/models")[1].body;
+    expect(second.kind).toBe("openai-compatible");
+    expect(second.base_url).toBe("http://ollama:8000/v1");
+    expect(screen.getByLabelText("Endpoint kind")).toHaveValue("openai-compatible");
+    expect(screen.getByLabelText("Base URL")).toHaveValue("http://ollama:8000/v1");
+    // The models are listed, and the refusal and its button are gone.
+    expect(await screen.findByRole("option", { name: "deepseek-v4.1-flash" })).toBeInTheDocument();
+    expect(screen.queryByText(/answered HTTP 404/)).toBeNull();
+    expect(screen.queryByText(/^Use openai-compatible at/)).toBeNull();
+  });
+
+  it("saves it as needing no key, since it came from a kind that has none", async () => {
+    answerAsTheServerDoes();
+    await askAsOllama();
+    fireEvent.click(await screen.findByText("Use openai-compatible at http://ollama:8000/v1"));
+    const model = await screen.findByRole("option", { name: "deepseek-v4.1-flash" });
+    expect(screen.getByLabelText("Authentication")).toHaveValue("none");
+    fireEvent.change(model.closest("select")!, { target: { value: "deepseek-v4.1-flash" } });
+    fireEvent.click(screen.getByText("Add"));
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    const added = sent("PUT", "/api/settings/llm")[0].body.endpoints[2];
+    expect(added).toMatchObject({
+      name: "thor", kind: "openai-compatible", base_url: "http://ollama:8000/v1",
+      model: "deepseek-v4.1-flash", auth: "none",
+    });
+    // No key was typed, so none is sent.
+    expect(calls.some((c) => c.path.includes("/api/settings/secrets/"))).toBe(false);
+  });
+
+  it("offers nothing when the refusal names no other address", async () => {
+    listModels = () =>
+      new Response(
+        JSON.stringify({ detail: "http://ollama:8000/v1/api/tags answered HTTP 404 (Not Found). The server is there, but it has no model list at that address: check the kind and the base URL." }),
+        { status: 502 },
+      );
+    await askAsOllama();
+    expect(await screen.findByText(/has no model list at that address/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Use /)).toBeNull();
   });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ApiError,
   EndpointConfig,
   GitEndpoints as GitEndpointsData,
   Settings as SettingsData,
@@ -500,6 +501,22 @@ function EndpointRow({
   );
 }
 
+type ListingSuggestion = { kind: string; base_url: string };
+
+/** The kind and base URL a refused model listing said would work, if it said.
+ *
+ *  The server sends them beside its message when the same host lists its
+ *  models at another address. One naming a kind this form does not offer is
+ *  dropped: the button could not select it. */
+function listingSuggestion(e: unknown, kinds: string[]): ListingSuggestion | null {
+  if (!(e instanceof ApiError)) return null;
+  const s = (e.detail as { suggest?: unknown } | null)?.suggest as
+    | Partial<ListingSuggestion>
+    | undefined;
+  if (!s || typeof s.kind !== "string" || typeof s.base_url !== "string") return null;
+  return kinds.includes(s.kind) ? { kind: s.kind, base_url: s.base_url } : null;
+}
+
 function NewEndpoint({
   kinds,
   existing,
@@ -524,6 +541,10 @@ function NewEndpoint({
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [probing, setProbing] = useState(false);
   const [probeNote, setProbeNote] = useState<string | null>(null);
+  // The kind and base URL the server said it does answer at, when what was
+  // asked was wrong for it. Offered as a button: the message names both, and
+  // retyping them is where the next mistake comes from.
+  const [suggest, setSuggest] = useState<ListingSuggestion | null>(null);
   const [apiKey, setApiKey] = useState("");
 
   const compatible = kind === "openai-compatible";
@@ -535,9 +556,12 @@ function NewEndpoint({
   // its own model list by an auth setting that does not apply to it.
   const keyless = kind === "ollama";
 
-  const probe = async () => {
+  // Asked with what the form holds, or with what a suggestion just put there:
+  // state set in the same click has not reached this closure yet.
+  const probe = async (asKind = kind, asBaseUrl = baseUrl) => {
     setProbing(true);
     setProbeNote(null);
+    setSuggest(null);
     try {
       // POSTed, not queried: a key in a URL ends up in access logs, proxy logs
       // and browser history. It is used for this one request and not stored —
@@ -549,7 +573,7 @@ function NewEndpoint({
         detail?: string;
       }>(
         "/api/settings/llm/models",
-        { kind, base_url: baseUrl, api_key: apiKey },
+        { kind: asKind, base_url: asBaseUrl, api_key: apiKey },
       );
       setModels(r.models);
       setLabels(r.labels ?? {});
@@ -561,9 +585,20 @@ function NewEndpoint({
     } catch (e) {
       setModels([]);
       setProbeNote((e as Error).message);
+      setSuggest(listingSuggestion(e, kinds));
     } finally {
       setProbing(false);
     }
+  };
+
+  const takeSuggestion = (to: ListingSuggestion) => {
+    // A kind with no key box was chosen, and the server listed its models
+    // without one. Left at "needs a key", the endpoint would save and then be
+    // skipped by every task for having none.
+    if (keyless && !apiKey) setAuth("none");
+    setKind(to.kind);
+    setBaseUrl(to.base_url);
+    probe(to.kind, to.base_url);
   };
 
   return (
@@ -608,7 +643,7 @@ function NewEndpoint({
         )}
         <button
           className="link"
-          onClick={probe}
+          onClick={() => probe()}
           disabled={probing || (compatible && !baseUrl)}
           title={compatible && !baseUrl ? "Give the base URL first" : "Ask the endpoint which models it offers"}
         >
@@ -616,6 +651,18 @@ function NewEndpoint({
         </button>
       </div>
       {probeNote && <div className="muted small">{probeNote}</div>}
+      {suggest && (
+        <div className="row">
+          <button
+            className="link"
+            disabled={probing}
+            title="Change this form to the kind and base URL the server answers at, and list its models"
+            onClick={() => takeSuggestion(suggest)}
+          >
+            Use {suggest.kind} at {suggest.base_url}
+          </button>
+        </div>
+      )}
       {!keyless && (
         <div className="row wrap">
           <input

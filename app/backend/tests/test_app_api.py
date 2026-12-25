@@ -1362,6 +1362,171 @@ def test_an_unreachable_server_is_not_an_empty_catalogue(unlocked) -> None:
     assert "could not reach" in r.json()["detail"]
 
 
+def _model_server(monkeypatch, pages: dict, refuse_with: int = 404) -> list[str]:
+    """Stand in for one model server, and record what it was asked.
+
+    An address in ``pages`` answers with that JSON. Every other address is
+    refused with ``refuse_with``, as a real server refuses a path it does not
+    have.
+    """
+    import io
+    import json as _json
+    import urllib.error
+
+    from app import main as main_mod
+
+    asked: list[str] = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout=None):
+        url = req.full_url
+        asked.append(url)
+        if url in pages:
+            return Resp(_json.dumps(pages[url]).encode())
+        raise urllib.error.HTTPError(url, refuse_with, "Not Found", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(main_mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(main_mod, "_model_capabilities", lambda *a: {})
+    return asked
+
+
+def test_a_server_added_as_the_wrong_kind_is_told_the_kind_that_works(
+    unlocked, monkeypatch,
+) -> None:
+    """A server that speaks only the OpenAI API, added as kind ``ollama``.
+
+    It is asked for ``/api/tags``, has none, and says 404. That came back as
+    "could not reach http://ollama:8000/v1/api/tags (HTTPError: HTTP Error
+    404: Not Found)", which reads as a network fault about a server that had
+    just answered. The reply now says it answered, where its list is, and which
+    kind and base URL reach it.
+    """
+    listing = {"object": "list", "data": [{"id": "deepseek-v4.1-flash"}]}
+    _model_server(monkeypatch, {"http://ollama:8000/v1/models": listing})
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "ollama", "base_url": "http://ollama:8000/v1/"},
+    )
+    assert r.status_code == 502, r.text
+    detail = r.json()["detail"]
+    assert detail["suggest"] == {
+        "kind": "openai-compatible", "base_url": "http://ollama:8000/v1",
+    }
+    said = detail["message"]
+    assert "could not reach" not in said
+    assert "http://ollama:8000/v1/api/tags answered HTTP 404" in said
+    assert "use kind openai-compatible with base URL http://ollama:8000/v1" in said
+
+    # What it suggests is checked by doing it: the same server, asked as
+    # suggested, lists its model.
+    r = unlocked.post("/api/settings/llm/models", json=detail["suggest"])
+    assert r.status_code == 200, r.text
+    assert r.json()["models"] == ["deepseek-v4.1-flash"]
+
+
+def test_a_base_url_missing_its_v1_is_told_to_add_it(unlocked, monkeypatch) -> None:
+    """The right kind and a mistyped address is not a reason to change the kind."""
+    _model_server(monkeypatch, {"http://box:8080/v1/models": {"data": [{"id": "m"}]}})
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "openai-compatible", "base_url": "http://box:8080"},
+    )
+    assert r.status_code == 502, r.text
+    detail = r.json()["detail"]
+    assert detail["suggest"] == {"kind": "openai-compatible", "base_url": "http://box:8080/v1"}
+    assert "use base URL http://box:8080/v1" in detail["message"]
+    assert "use kind" not in detail["message"]
+
+
+def test_an_ollama_server_given_its_v1_address_keeps_its_kind(unlocked, monkeypatch) -> None:
+    """Ollama answers the OpenAI API under ``/v1`` as well as its own at the
+    root, so both would list. The kind that was chosen is the one kept."""
+    _model_server(monkeypatch, {
+        "http://box:11434/api/tags": {"models": [{"name": "qwen", "model": "qwen"}]},
+        "http://box:11434/v1/models": {"data": [{"id": "qwen"}]},
+    })
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "ollama", "base_url": "http://box:11434/v1"},
+    )
+    assert r.status_code == 502, r.text
+    assert r.json()["detail"]["suggest"] == {"kind": "ollama", "base_url": "http://box:11434"}
+
+
+def test_an_ollama_only_server_added_as_openai_compatible_is_told_so(
+    unlocked, monkeypatch,
+) -> None:
+    _model_server(monkeypatch, {
+        "http://box:11434/api/tags": {"models": [{"name": "qwen", "model": "qwen"}]},
+    })
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "openai-compatible", "base_url": "http://box:11434/v1"},
+    )
+    assert r.status_code == 502, r.text
+    detail = r.json()["detail"]
+    assert detail["suggest"] == {"kind": "ollama", "base_url": "http://box:11434"}
+    assert "use kind ollama with base URL http://box:11434" in detail["message"]
+
+
+def test_a_server_with_no_model_list_is_said_to_have_answered(unlocked, monkeypatch) -> None:
+    """Nothing to suggest is still not "could not reach". And the looking is
+    bounded: the address asked, then at most two more on the same server."""
+    asked = _model_server(monkeypatch, {})
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "openai-compatible", "base_url": "http://box:8080"},
+    )
+    assert r.status_code == 502, r.text
+    said = r.json()["detail"]
+    assert isinstance(said, str)
+    assert "http://box:8080/models answered HTTP 404" in said
+    assert "could not reach" not in said
+    assert asked == [
+        "http://box:8080/models",
+        "http://box:8080/v1/models",
+        "http://box:8080/api/tags",
+    ]
+
+
+def test_a_page_that_answers_is_not_taken_for_a_model_list(unlocked, monkeypatch) -> None:
+    """A 200 is not a list. Suggesting an address because something answered
+    there would send its reader to a second failure."""
+    _model_server(monkeypatch, {"http://box:8080/v1/models": {"hello": "world"}})
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "ollama", "base_url": "http://box:8080"},
+    )
+    assert r.status_code == 502, r.text
+    assert isinstance(r.json()["detail"], str)
+
+
+def test_a_refused_key_is_not_a_reason_to_look_elsewhere(unlocked, monkeypatch) -> None:
+    """401 is about the request. The address was right, so no other is tried."""
+    asked = _model_server(monkeypatch, {}, refuse_with=401)
+
+    r = unlocked.post(
+        "/api/settings/llm/models",
+        json={"kind": "openai-compatible", "base_url": "http://box:8080/v1", "api_key": "wrong"},
+    )
+    assert r.status_code == 502, r.text
+    said = r.json()["detail"]
+    assert "answered HTTP 401" in said and "check the API key" in said
+    assert asked == ["http://box:8080/v1/models"]
+
+
 def test_a_key_can_be_checked_before_it_is_stored(unlocked) -> None:
     """The sequence that was impossible: a hosted provider will not list models
     without a key, and a key could only be attached to an endpoint that already
@@ -1376,7 +1541,9 @@ def test_a_key_can_be_checked_before_it_is_stored(unlocked) -> None:
         json={"kind": "anthropic", "api_key": "sk-ant-not-a-real-key"},
     )
     assert r.status_code == 502, r.text
-    assert "could not reach" in r.json()["detail"]
+    # Refused upstream where there is a network, unreachable where there is
+    # none. Either way it is the upstream's address that is named.
+    assert "https://api.anthropic.com/v1/models" in r.json()["detail"]
     # …and nothing was written.
     assert unlocked.get("/api/settings").json()["secrets"] == []
 
