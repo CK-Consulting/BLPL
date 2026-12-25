@@ -84,7 +84,15 @@ FINDINGS_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["rule_id", "severity", "summary"],
+                # Every property, which is what OpenAI's strict mode takes: a
+                # schema with an optional property is refused there before the
+                # model reads anything. A reviewer with nothing to say in a
+                # field says so with an empty one, and ``run_panelist`` reads
+                # an empty field and an absent one alike.
+                "required": [
+                    "rule_id", "severity", "summary", "recommendation",
+                    "components", "evidence", "confidence",
+                ],
                 "properties": {
                     "rule_id": {
                         "type": "string",

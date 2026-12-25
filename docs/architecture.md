@@ -220,10 +220,10 @@ result = adapter.complete_json(system=..., user=..., output_schema=...)
 
 Implementation per provider:
 - **Anthropic**: tool-use with a single tool whose `input_schema` is the output schema.
-- **OpenAI**: `response_format: {type: "json_schema", json_schema: {strict: true, ...}}`.
+- **OpenAI**: `response_format: {type: "json_schema", json_schema: {strict: true, ...}}`. The output limit goes under `max_completion_tokens` to OpenAI itself and `max_tokens` to a server that only speaks the API; a 400 refusing either name is asked again under the other.
 - **Ollama**: `format` parameter with the schema directly.
 
-Strict JSON mode means the schema in each stage module must avoid features OpenAI rejects (no `minimum`/`maximum`, no `format`, etc.). That's why the Stage 1 LLM output schema deliberately requires every optional field as `"type": ["string", "null"]`.
+Strict JSON mode means the schema in each stage module must avoid features OpenAI rejects (no `minimum`/`maximum`, no `format`, etc.). That's why the Stage 1 LLM output schema deliberately requires every optional field as `"type": ["string", "null"]`. A schema OpenAI still refuses is asked again with `strict: false`, so the request is answered, without the guarantee that the reply fits the schema.
 
 ## Deterministic vs LLM
 

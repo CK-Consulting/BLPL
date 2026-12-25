@@ -361,3 +361,25 @@ def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, mon
     assert "review_panel.json" in written and len(written) == 2
     # What it read is not what it wrote.
     assert "nets.json" not in written
+
+
+def test_the_findings_schema_is_one_openai_strict_mode_takes() -> None:
+    """Strict mode refuses a schema with an optional property, or an object
+    that may hold others, before the model reads anything. The panel's schema
+    is sent in strict mode, so every object in it lists all of its properties
+    as required and closes itself."""
+    def objects(node):
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                yield node
+            for value in node.values():
+                yield from objects(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from objects(value)
+
+    found = list(objects(rp.FINDINGS_SCHEMA))
+    assert len(found) == 2  # the reply, and one finding
+    for obj in found:
+        assert sorted(obj["required"]) == sorted(obj["properties"])
+        assert obj["additionalProperties"] is False
