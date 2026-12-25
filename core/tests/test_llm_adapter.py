@@ -7,6 +7,8 @@ opt-in), not in unit tests.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from blpl.core import llm_adapter as la
@@ -424,3 +426,49 @@ def test_a_server_that_does_not_know_stream_options_is_asked_without_it(monkeypa
 
     adapter.complete_json("s", "u", _SCHEMA)
     assert "stream_options" not in requests[2]
+
+
+# ---------------------------------------------------------------------------
+# The shape of the reply is said in the prompt too
+# ---------------------------------------------------------------------------
+
+
+def test_a_server_that_only_speaks_the_api_is_told_the_shape_in_words(monkeypatch) -> None:
+    """``response_format`` is advisory on such a server. A local one took the
+    field and answered a review in Markdown; asked again for JSON, it wrote
+    JSON with keys of its own, because the model had never seen the schema."""
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("Review it.", "u", _SCHEMA)
+
+    system, user = requests[0]["messages"]
+    assert system["role"] == "system"
+    assert system["content"].startswith("Review it.\n\n")
+    assert json.dumps(_SCHEMA) in system["content"]
+    assert user == {"role": "user", "content": "u"}
+    # And still in the request, for the servers that do enforce it.
+    assert requests[0]["response_format"]["json_schema"]["schema"] == _SCHEMA
+
+
+def test_openai_itself_enforces_the_schema_and_is_not_told_it_twice(monkeypatch) -> None:
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la._OpenAIAdapter("m").complete_json("Review it.", "u", _SCHEMA)
+
+    assert requests[0]["messages"][0] == {"role": "system", "content": "Review it."}
+
+
+def test_the_shape_is_said_once_however_often_the_request_is_made(monkeypatch) -> None:
+    """The re-ask after an unusable reply adds its own sentence at the end. The
+    system message it follows is the one already sent, so a server that keeps
+    what it has read does not read the prompt again."""
+    replies = iter([[_chunk("## Findings", finish="stop")], _answer()])
+    requests = _provider(monkeypatch, lambda r: None, lambda: next(replies))
+
+    got = la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]}
+    first, second = (r["messages"] for r in requests)
+    assert second[:2] == first
+    assert second[0]["content"].count(json.dumps(_SCHEMA)) == 1
+    assert len(second) == 3 and "could not be parsed as JSON" in second[2]["content"]

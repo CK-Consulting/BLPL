@@ -140,6 +140,9 @@ class Panelist:
     model: str
     findings: list[dict] = field(default_factory=list)
     error: str = ""
+    # Findings that came back in a shape the panel could not read, and were
+    # left out. Counted, so that leaving them out is said.
+    unread: int = 0
 
     @property
     def model_id(self) -> str:
@@ -239,8 +242,18 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
         return panelist
 
     raw = result.get("findings") if isinstance(result, dict) else None
-    for f in raw or []:
+    if not isinstance(raw, list):
+        # Not the same as an empty list. A reviewer that found nothing says so
+        # with one; a reply without the list is a reply that was not read, and
+        # counting it as a clean review would be the panel vouching for it.
+        panelist.error = f"the reply had no list of findings; {_what_came(result)}"
+        return panelist
+    fields: set[str] = set()
+    for f in raw:
         if not isinstance(f, dict) or not f.get("summary"):
+            panelist.unread += 1
+            if isinstance(f, dict):
+                fields.update(str(k) for k in f)
             continue
         panelist.findings.append(
             {
@@ -253,7 +266,23 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
                 "confidence": str(f.get("confidence") or "medium"),
             }
         )
+    if panelist.unread and not panelist.findings:
+        # A local model that was never shown the schema sent two findings with
+        # fields of its own (``finding``, ``kind``, ``refdes``). Each was
+        # dropped for want of a summary, and the reviewer then read as one
+        # that had answered and found nothing.
+        panelist.error = (
+            f"{panelist.unread} finding(s) came back and none could be read: a finding "
+            f"needs a summary, and these had {', '.join(sorted(fields)) or 'no fields at all'}"
+        )
     return panelist
+
+
+def _what_came(result: Any) -> str:
+    """What a reply was, when it was not the object that was asked for."""
+    if isinstance(result, dict):
+        return f"it had {', '.join(sorted(str(k) for k in result)) or 'no fields at all'}"
+    return f"it was a {type(result).__name__}"
 
 
 def _severity(value: Any) -> str:
@@ -465,6 +494,7 @@ def _envelope(
                 "endpoint": p.endpoint,
                 "model_id": p.model_id,
                 "findings": len(p.findings),
+                "unread": p.unread,
                 "error": p.error,
             }
             for p in panelists
@@ -482,6 +512,7 @@ def _envelope(
     }
     if reason:
         report["reason"] = reason
+    said: list[str] = []
     if failed:
         # A panel that quietly shrank is a panel whose agreement counts mean
         # something different than they appear to.
@@ -489,11 +520,21 @@ def _envelope(
         # silent", and sent one user looking for a concurrency fault when both
         # had been refused for lack of credits (HTTP 402): the reason was only
         # on the per-reviewer lines, which the app's default log level hides.
-        report["trust_summary"] = (
+        said.append(
             f"{len(failed)} of {len(panelists)} panelists did not answer "
             f"({'; '.join(f'{p.endpoint}: {_brief(p.error)}' for p in failed)}); "
             f"agreement counts are out of {len(answered)}, not {len(panelists)}"
         )
+    for p in answered:
+        if p.unread:
+            # Kept apart from the ones that did not answer: this reviewer's
+            # other findings are in the report, and it is short by these.
+            said.append(
+                f"{p.endpoint}: {p.unread} of {p.unread + len(p.findings)} findings had no "
+                "summary and were left out"
+            )
+    if said:
+        report["trust_summary"] = "; ".join(said)
     return report
 
 
