@@ -101,6 +101,16 @@ def test_one_panelist_failing_does_not_take_down_the_panel(monkeypatch, tmp_path
     # Agreement is out of the members that answered, and the report says so.
     assert report["findings"][0]["agreement"] == "1/1"
     assert "did not answer" in report["trust_summary"]
+    # With the reason: the names alone do not say whether to retry, top up
+    # credits or fix a key, and this is the line the app shows by default.
+    assert "local: " in report["trust_summary"]
+    assert "connection refused" in report["trust_summary"]
+
+
+def test_a_long_error_is_cut_to_one_short_line_in_the_summary() -> None:
+    assert rp._brief("a\n  b") == "a b"
+    cut = rp._brief("x" * 500)
+    assert len(cut) == 160 and cut.endswith("…")
 
 
 def test_a_panel_of_nobody_says_why_rather_than_reporting_a_clean_board() -> None:
