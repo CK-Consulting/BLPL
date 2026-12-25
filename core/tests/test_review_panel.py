@@ -336,3 +336,28 @@ def test_no_chain_means_no_panel_rather_than_a_default_reviewer(monkeypatch) -> 
     assert rp.panel_entries() == []
     monkeypatch.setenv("HDM_LLM_CHAIN", "{not json")
     assert rp.panel_entries() == []
+
+
+def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, monkeypatch) -> None:
+    """The panel is started by its own command, not by `blpl`, and that
+    command recorded nothing: the report was in the Reports tab with no run in
+    the app's list to say it came from."""
+    from blpl.agent import dispatch
+    from blpl.core import run_manifest
+
+    (tmp_path / "board.md").write_text("# T\n")
+    pipeline = tmp_path / ".pipeline"
+    pipeline.mkdir()
+    (pipeline / "nets.json").write_text("{}")
+    monkeypatch.setenv(run_manifest.RUN_ID_ENV, "run_panel1")
+    monkeypatch.setattr(rp, "panel_entries", lambda: [{"endpoint": "a", "provider": "x", "model": "m"}])
+    monkeypatch.setattr(rp, "run_panelist", lambda entry, evidence: _panelist("a", [_finding()]))
+
+    assert dispatch.main(["review-panel", "--project-dir", str(tmp_path)]) == 0
+    saved = json.loads((pipeline / "runs" / "run_panel1.json").read_text())
+    assert saved["command"] == "review-panel" and saved["source"] == "app" and saved["exit_code"] == 0
+    assert [s["step"] for s in saved["steps"]] == ["review-panel"]
+    written = sorted(f["path"] for f in saved["steps"][0]["files"])
+    assert "review_panel.json" in written and len(written) == 2
+    # What it read is not what it wrote.
+    assert "nets.json" not in written

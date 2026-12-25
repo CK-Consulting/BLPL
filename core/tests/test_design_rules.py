@@ -156,3 +156,48 @@ def test_the_command_passes_a_good_review_and_fails_a_bad_or_missing_one(tmp_pat
     _write(tmp_path, review)
     assert cli.main(["rules", "check", "--project-dir", str(tmp_path)]) == 1
     assert "P7: says pass with no proof" in capsys.readouterr().out
+
+
+def _built(project: Path, run_id: str, started: str) -> None:
+    d = project / ".pipeline" / "runs"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{run_id}.json").write_text(json.dumps({
+        "run_id": run_id, "started": started, "command": "run", "source": "app",
+        "steps": [{"step": "stage6", "files": [{"path": "p_2026-12-24_160100Z.kicad_pcb"}]}]}))
+
+
+def test_a_review_may_name_the_run_whose_board_it_read(tmp_path):
+    review = _review(reviewed_at="2026-12-25T07:20:00Z",
+                     run={"run_id": "run_a", "started": "2026-12-25T05:13:12Z"})
+    _write(tmp_path, review)
+    assert design_rules.load(tmp_path)["run"]["run_id"] == "run_a"
+    # A run with no id names nothing.
+    _write(tmp_path, _review(run={"started": "2026-12-25T05:13:12Z"}))
+    with pytest.raises(ValueError):
+        design_rules.load(tmp_path)
+
+
+def test_the_check_says_which_run_to_record_and_when_the_board_was_rebuilt(tmp_path, capsys):
+    """A reviewer cannot write down a run it was never shown, and a review of
+    an older board must not check out in silence. Neither is a fault in the
+    record, so the command still passes."""
+    _write(tmp_path, _review())
+    assert cli.main(["rules", "check", "--project-dir", str(tmp_path)]) == 0
+    assert "no run has built a board here yet" in capsys.readouterr().out
+
+    _built(tmp_path, "run_a", "2026-12-24T16:00:12Z")
+    assert cli.main(["rules", "check", "--project-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "does not say which run's board it read" in out
+    assert '"run": {"run_id": "run_a", "started": "2026-12-24T16:00:12Z"}' in out
+
+    _write(tmp_path, _review(run={"run_id": "run_a", "started": "2026-12-24T16:00:12Z"}))
+    assert cli.main(["rules", "check", "--project-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "reviewed the board from run run_a, started 2026-12-24T16:00:12Z" in out
+    assert "rebuilt" not in out
+
+    _built(tmp_path, "run_b", "2026-12-25T05:13:12Z")
+    assert cli.main(["rules", "check", "--project-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "the board has been rebuilt since, by run run_b, started 2026-12-25T05:13:12Z" in out

@@ -1248,6 +1248,8 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     summary = design_rules.summarise(review)
     counts = ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in summary["counts"].items() if n)
     print(f"rules: {summary['rows']} rows at commit {review.get('commit') or 'not recorded'}: {counts}")
+    for line in design_rules.run_lines(review, project):
+        print(f"rules: {line}")
     for row in summary["blocking_open"]:
         where = f" on {row['board']}" if row["board"] else ""
         print(f"rules: blocking and open: {row['id']}{where} ({row['status'].replace('_', ' ')})")

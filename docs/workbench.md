@@ -119,6 +119,14 @@ missed. Grouping is deterministic code; only near-duplicates go to a cheap
 adjudicator, which may fold two findings together or decline, and cannot delete.
 
 Output lands in `.pipeline/review_panel.json` and renders in the Reports tab.
+The run is recorded in `.pipeline/runs/` like a pipeline run, so the report can
+be traced to the run that wrote it.
+
+The panel is not the design rules review. It is given the pipeline's reports and
+asked what is wrong with the board; it is not given the 27 design rules, and it
+neither reads nor writes `design-notes/rules-review.json`. That file is written
+by a reviewer following the `rules-review` skill and records, as `run`, the
+pipeline run whose board it read.
 
 ## Simulation
 
