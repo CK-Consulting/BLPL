@@ -31,9 +31,12 @@ function settings() {
 
 type Call = { method: string; path: string; body: any };
 let calls: Call[];
+// Set by a test to have the server refuse a settings save with this reason.
+let refuseSave: string | null;
 
 beforeEach(() => {
   calls = [];
+  refuseSave = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -41,6 +44,9 @@ beforeEach(() => {
       const path = String(url);
       if (method !== "GET") {
         calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
+        if (refuseSave && path.endsWith("/api/settings/llm")) {
+          return new Response(JSON.stringify({ detail: refuseSave }), { status: 400 });
+        }
         return new Response(JSON.stringify({ ok: true, warnings: [] }), { status: 200 });
       }
       if (path.endsWith("/api/settings")) {
@@ -124,6 +130,31 @@ describe("the endpoints tab knows an endpoint by its id", () => {
     expect(sent("PUT", `/api/settings/secrets/${added.id}`)[0].body).toEqual({ value: "sk-second" });
     const order = calls.map((c) => c.path.replace(/.*\/api\/settings\//, ""));
     expect(order).toEqual(["llm", `secrets/${added.id}`]);
+  });
+
+  it("does not send a key for an endpoint the server refused to save", async () => {
+    // The key went out regardless, was refused for an endpoint that did not
+    // exist, and that message replaced the one saying why the save failed.
+    refuseSave = "that base URL is not on the allowed list";
+    await open();
+    fireEvent.click(screen.getByText("+ Endpoint"));
+    fireEvent.change(screen.getByLabelText("Endpoint name"), { target: { value: "second" } });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-second" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect(await screen.findByText(/not on the allowed list/)).toBeInTheDocument();
+    expect(calls.map((c) => c.path.replace(/.*\/api\/settings\//, ""))).toEqual(["llm"]);
+    // And what was typed is still there to correct.
+    expect(screen.getByLabelText("Endpoint name")).toHaveValue("second");
+  });
+
+  it("keeps the rename box open when the new name is refused", async () => {
+    refuseSave = "endpoint name is taken";
+    await open();
+    fireEvent.click(screen.getAllByText("rename")[0]);
+    fireEvent.change(screen.getByLabelText("New name for work"), { target: { value: "office" } });
+    fireEvent.click(screen.getByText("Save name"));
+    expect(await screen.findByText(/endpoint name is taken/)).toBeInTheDocument();
+    expect(screen.getByLabelText("New name for work")).toHaveValue("office");
   });
 
   it("removes an endpoint by id and leaves its key to the server", async () => {

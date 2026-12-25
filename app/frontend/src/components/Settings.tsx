@@ -151,12 +151,16 @@ function Endpoints({
 }) {
   const [adding, setAdding] = useState(false);
 
-  const save = async (endpoints: EndpointConfig[]) => {
+  // Whether it was saved, for the callers that go on to do something that
+  // only makes sense if it was.
+  const save = async (endpoints: EndpointConfig[]): Promise<boolean> => {
     try {
       await putJSON("/api/settings/llm", { endpoints });
       onChanged();
+      return true;
     } catch (e) {
       onError((e as Error).message);
+      return false;
     }
   };
 
@@ -169,9 +173,8 @@ function Endpoints({
 
   // The same endpoint under a new name: its key and every route to it stay,
   // because neither was ever filed under the name.
-  const rename = async (id: string, name: string) => {
-    await save(data.endpoints.map((e) => (e.id === id ? { ...e, name } : e)));
-  };
+  const rename = (id: string, name: string) =>
+    save(data.endpoints.map((e) => (e.id === id ? { ...e, name } : e)));
 
   const setVision = async (id: string, vision: boolean) => {
     // Clearing the flag on an endpoint a vision task still routes to would be
@@ -242,7 +245,11 @@ function Endpoints({
           existing={data.endpoints.map((e) => e.name)}
           onCancel={() => setAdding(false)}
           onAdd={async (ep, apiKey) => {
-            await save([...data.endpoints, ep]);
+            // A refused save has said why, and the form stays as it was typed.
+            // Going on to send the key would have it refused too, for an
+            // endpoint that does not exist, and that second message would
+            // replace the one that explains what to change.
+            if (!(await save([...data.endpoints, ep]))) return;
             // Saved after the endpoint exists, because the secret is stored
             // under the endpoint's id and refused for one that is not saved.
             // A key typed to list models would otherwise be discarded on Add,
@@ -288,7 +295,8 @@ function EndpointRow({
   onError: (m: string) => void;
   onModel: (id: string, model: string) => Promise<void>;
   onVision: (id: string, vision: boolean) => Promise<void>;
-  onRename: (id: string, name: string) => Promise<void>;
+  /** Resolves to whether the new name was saved. */
+  onRename: (id: string, name: string) => Promise<boolean>;
 }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -365,7 +373,9 @@ function EndpointRow({
             onSubmit={async (e) => {
               e.preventDefault();
               if (nameProblem) return;
-              if (newName !== endpoint.name) await onRename(endpoint.id, newName);
+              // Refused, the box stays open with what was typed, under the
+              // reason the save gave.
+              if (newName !== endpoint.name && !(await onRename(endpoint.id, newName))) return;
               setNewName(null);
             }}
           >
