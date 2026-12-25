@@ -163,7 +163,7 @@ def _built(project: Path, run_id: str, started: str) -> None:
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{run_id}.json").write_text(json.dumps({
         "run_id": run_id, "started": started, "command": "run", "source": "app",
-        "steps": [{"step": "stage6", "files": [{"path": "emitter_report.json"}]}]}))
+        "steps": [{"step": "stage6", "files": [{"path": "p_2026-12-24_160100Z.kicad_pcb"}]}]}))
 
 
 def test_a_review_may_name_the_run_whose_board_it_read(tmp_path):

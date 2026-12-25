@@ -228,10 +228,10 @@ def load_all(project_dir: Path) -> list[dict]:
     return out
 
 
-# The stages that make a board what it is: Stage 6 generates it, the router
-# (6a) changes it. Every later stage, the review panel and a person's review
-# read what those left.
-_BUILD_STAGES = ("stage6", "stage6a")
+# The generated board, under .pipeline/. Stage 6 writes a new one and the
+# router (6a) rewrites it; every later stage, the review panel and a person's
+# review read what those left.
+_BOARD_SUFFIX = ".kicad_pcb"
 
 
 def brief(manifest: dict) -> dict:
@@ -250,6 +250,13 @@ def latest_build(
     and "which run is this from" is the question a reader can answer from the
     run list, where a commit hash is not shown at all.
 
+    The evidence is the board file itself, written or rewritten by the run.
+    A report from Stage 6 or the router is not evidence: the router writes
+    ``autoroute_report.json`` when it was skipped for want of a router too,
+    having touched nothing, and counting that would call every review stale
+    after a run that changed no board. Its working copies under
+    ``autoroute/`` are not the board either.
+
     ``manifests`` is what ``load_all`` returns. ``boards`` is the project's
     board names, to read a board out of a file's name; ``board`` narrows to
     one of them, and None means any board. A run that only checked or
@@ -261,10 +268,10 @@ def latest_build(
         for step in man.get("steps") or []:
             for f in step.get("files") or []:
                 path = f.get("path")
-                if not isinstance(path, str):
+                if not isinstance(path, str) or not path.endswith(_BOARD_SUFFIX):
                     continue
                 what = artifact_catalog.describe(path, boards)
-                if what["stage"] not in _BUILD_STAGES:
+                if not what["known"] or what["work"]:
                     continue
                 if board is None or what["board"] in (None, board):
                     return brief(man)
