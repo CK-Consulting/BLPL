@@ -8,7 +8,16 @@
   "properties": {
     "project": {"type": "string"},
     "commit": {"type": "string", "description": "The project commit the review read, short or long. What the review says is about that commit."},
-    "reviewed_at": {"type": "string", "description": "ISO date or date-time of the review."},
+    "reviewed_at": {"type": "string", "description": "When the review was written, as an ISO date-time in UTC (2026-12-25T07:20:00Z). A date alone is accepted, but cannot be placed before or after a run of the same day."},
+    "run": {
+      "type": "object",
+      "description": "The pipeline run whose board the review read: the newest run that generated or routed the board when the review was written. `blpl rules check` prints it. A reader finds a run by when it started, so this is what says whether the review is of the board as it is now.",
+      "required": ["run_id"],
+      "properties": {
+        "run_id": {"type": "string", "description": "The run's id, as in .pipeline/runs/<run-id>.json."},
+        "started": {"type": "string", "description": "When that run started, ISO date-time in UTC, copied from its manifest."}
+      }
+    },
     "boards": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The boards reviewed; [\"single\"] for a single-board project."},
     "inputs_read": {"type": "array", "items": {"type": "string"}},
     "rules": {

@@ -228,6 +228,49 @@ def load_all(project_dir: Path) -> list[dict]:
     return out
 
 
+# The stages that make a board what it is: Stage 6 generates it, the router
+# (6a) changes it. Every later stage, the review panel and a person's review
+# read what those left.
+_BUILD_STAGES = ("stage6", "stage6a")
+
+
+def brief(manifest: dict) -> dict:
+    """A run as something to point at: its id and when it started."""
+    return {"run_id": str(manifest.get("run_id")), "started": manifest.get("started"),
+            "command": manifest.get("command"), "source": manifest.get("source") or "cli"}
+
+
+def latest_build(
+    manifests: list[dict], *, boards: list[str] | tuple[str, ...] = (), board: str | None = None,
+) -> dict | None:
+    """The newest run that generated or routed a board, as ``brief`` gives it.
+
+    This is the run a review is about. A report written before it describes a
+    board that has since been replaced, whatever the report's own date says,
+    and "which run is this from" is the question a reader can answer from the
+    run list, where a commit hash is not shown at all.
+
+    ``manifests`` is what ``load_all`` returns. ``boards`` is the project's
+    board names, to read a board out of a file's name; ``board`` narrows to
+    one of them, and None means any board. A run that only checked or
+    reviewed (Stage 7, Stage 8, a panel) built nothing and is not one.
+    """
+    from . import artifact_catalog
+
+    for man in sorted(manifests, key=lambda r: str(r.get("started") or ""), reverse=True):
+        for step in man.get("steps") or []:
+            for f in step.get("files") or []:
+                path = f.get("path")
+                if not isinstance(path, str):
+                    continue
+                what = artifact_catalog.describe(path, boards)
+                if what["stage"] not in _BUILD_STAGES:
+                    continue
+                if board is None or what["board"] in (None, board):
+                    return brief(man)
+    return None
+
+
 # The recorder of the command now running, for the run loop to add its stages
 # to. One process runs one command, so a module-level slot is enough.
 _active: Recorder | None = None

@@ -141,6 +141,40 @@ def problems(review: dict[str, Any]) -> list[str]:
     return out
 
 
+def run_lines(review: dict[str, Any], project_dir: Path) -> list[str]:
+    """Which run's board the review read, against the newest run that built
+    one, in sentences for `blpl rules check`. Not problems: a review of an
+    older board is still a sound record of that board. It is said so that the
+    reviewer can write the run down, and so that a stale review is seen to be
+    one where it is checked, not only in the app."""
+    from . import project_manifest, run_manifest
+
+    try:
+        man = project_manifest.discover(Path(project_dir))
+        boards = [] if man.implicit else [b.name for b in man.boards]
+    except Exception:  # a project that cannot be described still has runs
+        boards = []
+    newest = run_manifest.latest_build(run_manifest.load_all(Path(project_dir)), boards=boards)
+    named = review.get("run") if isinstance(review.get("run"), dict) else None
+    out: list[str] = []
+    if named:
+        when = f", started {named['started']}" if named.get("started") else ""
+        out.append(f"reviewed the board from run {named.get('run_id')}{when}.")
+    if newest is None:
+        if not named:
+            out.append("no run has built a board here yet, so there is no run to record.")
+        return out
+    write = f'"run": {{"run_id": "{newest["run_id"]}", "started": "{newest["started"]}"}}'
+    if not named:
+        out.append("the review does not say which run's board it read. The newest run that "
+                   f"built one is {newest['run_id']}, started {newest['started']}. If that is "
+                   f"the board you read, add {write}")
+    elif str(named.get("run_id")) != newest["run_id"]:
+        out.append(f"the board has been rebuilt since, by run {newest['run_id']}, started "
+                   f"{newest['started']}. The review describes the earlier board until it is redone.")
+    return out
+
+
 def _on(board: str | None) -> str:
     return f" on {board}" if board else ""
 

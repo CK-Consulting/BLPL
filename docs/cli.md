@@ -243,6 +243,12 @@ still open. Exit 0 when the file is complete and well-formed, 1 otherwise or
 when there is none. The review itself is written by a person or a model
 following the `rules-review` skill; see [`skills.md`](skills.md).
 
+It also says which run's board the review read (`run` in the file) and the
+newest run that generated or routed a board. When the file names no run, it
+prints the `"run": {...}` line to add; when a later run has rebuilt the board,
+it says the review describes the earlier one. Neither changes the exit code: a
+review of an older board is still a sound record of that board.
+
 ## Serving the app
 
 ### `serve`

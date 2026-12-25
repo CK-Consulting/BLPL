@@ -196,7 +196,25 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(func=_cmd_review_panel)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    # Record what this command writes under .pipeline/, as `blpl` does for a
+    # stage (see blpl.core.run_manifest). A panel run left no record, so its
+    # report was the one file in the Reports tab that no run accounted for: the
+    # app could say when the file was written and not which run in its own
+    # list had written it.
+    from blpl.core import run_manifest
+
+    proj = Path(args.project_dir)
+    if not proj.is_dir():
+        return args.func(args)
+    with run_manifest.recording(
+        proj, command=args.command, board=getattr(args, "board", None)
+    ) as rec:
+        rc: int | None = None
+        try:
+            rc = args.func(args)
+            return rc
+        finally:
+            rec.finish(rc)
 
 
 if __name__ == "__main__":

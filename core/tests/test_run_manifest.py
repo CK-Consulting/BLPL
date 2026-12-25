@@ -124,6 +124,40 @@ def test_load_all_is_newest_first_and_skips_a_damaged_file(tmp_path: Path) -> No
     assert [r["run_id"] for r in run_manifest.load_all(tmp_path)] == ["b", "a"]
 
 
+def _run(run_id: str, started: str, *files: str, step: str = "stage6") -> dict:
+    return {"run_id": run_id, "started": started, "command": "run", "source": "app",
+            "steps": [{"step": step, "files": [{"path": p} for p in files]}]}
+
+
+def test_the_newest_build_is_the_newest_run_that_generated_or_routed_a_board() -> None:
+    """A review is about the board some run built. Later runs that only
+    checked it, reviewed it or sat a panel over it built nothing: counting them
+    would call a review stale because someone re-ran the DRC."""
+    runs = [
+        _run("panel", "2026-03-04T00:00:00Z", "review_panel.json", step="review-panel"),
+        _run("checks", "2026-03-03T00:00:00Z", "validation_report.json", "review_report.json"),
+        _run("routed", "2026-03-02T00:00:00Z", "autoroute_report.json", step="stage6a"),
+        _run("built", "2026-03-01T00:00:00Z", "emitter_report.json", "nets.json"),
+    ]
+    assert run_manifest.latest_build(runs) == {
+        "run_id": "routed", "started": "2026-03-02T00:00:00Z", "command": "run", "source": "app"}
+    # The order the list arrives in is not the order it is read in.
+    assert run_manifest.latest_build(list(reversed(runs)))["run_id"] == "routed"
+    assert run_manifest.latest_build(runs[:2]) is None
+    assert run_manifest.latest_build([]) is None
+
+
+def test_the_newest_build_of_one_board_is_not_another_boards() -> None:
+    runs = [
+        _run("ant", "2026-03-02T00:00:00Z", "emitter_report.sb-ant.json"),
+        _run("core", "2026-03-01T00:00:00Z", "emitter_report.core.json"),
+    ]
+    boards = ["core", "sb-ant"]
+    assert run_manifest.latest_build(runs, boards=boards, board="core")["run_id"] == "core"
+    assert run_manifest.latest_build(runs, boards=boards, board="sb-ant")["run_id"] == "ant"
+    assert run_manifest.latest_build(runs, boards=boards)["run_id"] == "ant"
+
+
 def test_only_the_newest_manifests_are_kept(tmp_path: Path) -> None:
     d = tmp_path / ".pipeline" / "runs"
     d.mkdir(parents=True)
