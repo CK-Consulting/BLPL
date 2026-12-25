@@ -279,7 +279,9 @@ def test_the_reports_tab_is_told_which_run_each_part_is_from(client) -> None:
     manifest = pipeline / "runs" / f"{run_row['id']}.json"
     record = json.loads(manifest.read_text())
     files = []
-    for name in ("emitter_report.json", "validation_report.json", "review_report.json"):
+    # The board file is what says the run built a board; a report alone does not.
+    for name in ("scratch_2027-01-01_000000Z.kicad_pcb", "validation_report.json",
+                 "review_report.json"):
         (pipeline / name).write_text("{}")
         st = (pipeline / name).stat()
         files.append({"path": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns,

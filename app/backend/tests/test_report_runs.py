@@ -9,6 +9,11 @@ T1, T2, T3 = 1_800_000_000.0, 1_800_003_600.0, 1_800_007_200.0
 S1, S2, S3 = (outputs.stamp(t) for t in (T1, T2, T3))
 
 
+# The board Stage 6 generates and the router rewrites. A run built the board
+# only if it wrote this: a report from a building stage is not the board.
+BOARD = "p_2027-01-15_080000Z.kicad_pcb"
+
+
 def _f(path: str, mtime: float, size: int = 10) -> dict:
     return {"path": path, "size": size, "modified": outputs.stamp(mtime)}
 
@@ -23,7 +28,7 @@ def _man(run_id: str, started: str, *steps: tuple[str, list[dict]], command: str
 def _full(run_id: str, started: str, t: float) -> dict:
     """A whole pipeline run: it builds the board, checks it and reviews it."""
     return _man(run_id, started,
-                ("stage6", [_f("emitter_report.json", t)]),
+                ("stage6", [_f(BOARD, t)]),
                 ("stage7", [_f("validation_report.json", t)]),
                 ("stage8", [_f("review_report.json", t)]))
 
@@ -53,13 +58,26 @@ def test_a_report_is_named_by_the_run_that_left_it_and_by_the_run_lists_own_time
 def test_a_report_older_than_the_board_says_which_run_rebuilt_it() -> None:
     """The board was regenerated and the checks were not run again: the DRC
     on screen is of a board that no longer exists."""
-    rebuilt = _man("8", S2, ("stage6", [_f("emitter_report.json", T2)]))
+    rebuilt = _man("8", S2, ("stage6", [_f(BOARD, T2)]))
     out = report_runs.build(
         _disk(emitter_report__json=T2, validation_report__json=T1, review_report__json=T1),
         [rebuilt, _full("7", S1, T1)], boards=[])
     assert out["built"]["run_id"] == "8"
     assert out["checks"]["run"]["run_id"] == "7" and out["checks"]["behind"]["run_id"] == "8"
     assert out["review"]["behind"]["run_id"] == "8"
+
+
+def test_a_run_that_only_wrote_a_building_stages_report_rebuilt_nothing() -> None:
+    """With no router installed the routing step writes its report and leaves
+    the board alone. That run did not rebuild the board, and the checks from
+    the run before it are still about the board as it is."""
+    first = _full("7", S1, T1)
+    skipped = _man("8", S2, ("stage6a", [_f("autoroute_report.json", T2)]))
+    out = report_runs.build(
+        _disk(validation_report__json=T1, review_report__json=T1, autoroute_report__json=T2),
+        [skipped, first], boards=[])
+    assert out["built"]["run_id"] == "7"
+    assert out["checks"]["behind"] is None and out["review"]["behind"] is None
 
 
 def test_checking_a_board_again_does_not_make_its_review_stale() -> None:
@@ -76,7 +94,7 @@ def test_checking_a_board_again_does_not_make_its_review_stale() -> None:
 def test_a_file_no_run_accounts_for_is_dated_by_itself_and_not_given_a_run() -> None:
     """Written before manifests, or rewritten outside a run. Naming the last
     run that wrote a file of that name would claim a file it did not leave."""
-    built = _man("8", S2, ("stage6", [_f("emitter_report.json", T2)]))
+    built = _man("8", S2, ("stage6", [_f(BOARD, T2)]))
     out = report_runs.build(
         _disk(emitter_report__json=T2, validation_report__json=T1, review_report__json=T3),
         [built], boards=[])
@@ -163,9 +181,9 @@ def test_a_rules_review_with_no_run_is_placed_by_when_it_was_written() -> None:
 
 
 def test_on_a_project_with_several_boards_each_board_has_its_own_runs() -> None:
-    core = _man("7", S1, ("stage6", [_f("emitter_report.core.json", T1)]),
+    core = _man("7", S1, ("stage6", [_f("p_core_2027-01-15_080000Z.kicad_pcb", T1)]),
                 ("stage7", [_f("validation_report.core.json", T1)]))
-    ant = _man("8", S2, ("stage6", [_f("emitter_report.sb-ant.json", T2)]),
+    ant = _man("8", S2, ("stage6", [_f("p_sb-ant_2027-01-15_090000Z.kicad_pcb", T2)]),
                ("stage7", [_f("validation_report.sb-ant.json", T2)]))
     disk = {"emitter_report.core.json": (10, T1), "validation_report.core.json": (10, T1),
             "emitter_report.sb-ant.json": (10, T2), "validation_report.sb-ant.json": (10, T2)}
