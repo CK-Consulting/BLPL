@@ -58,6 +58,58 @@ class TruncatedResponse(RuntimeError):
     """The model hit its output limit mid-response, so the result is incomplete."""
 
 
+# How much of one sentence a provider sent beside its message is quoted. A hint
+# is a line; the upstream payload a router sometimes forwards can be a page.
+_SAID_CHARS = 300
+# The longest value still read as a word that names something, such as
+# ``openrouter_in_flight_budget``, rather than as a sentence.
+_WORD_CHARS = 64
+# How many of each are quoted, so that a provider cannot make the line a page.
+_SAID_ITEMS = 6
+
+
+def error_text(exc: Exception) -> str:
+    """An error as text, with what the provider said beside its message.
+
+    A router answers a refused request with more than a sentence. OpenRouter
+    names the limit that refused it in ``error.metadata`` (``limit_source``,
+    ``reason``, and a ``remedy_hint`` for whoever reads the log), and the
+    client library keeps that on the exception while putting only the message
+    in its text. The message was not enough: "This request requires more
+    credits, or fewer max_tokens" did not say whether the balance, a limit on
+    the key, or the budget for requests in flight had refused it, and it was
+    read as an empty account.
+
+    A value that is one word goes straight after the error's name, where a
+    summary that keeps only the start of the line still has it. A sentence
+    follows the message. Anything that is neither, a list or a nested object,
+    stays on the exception.
+    """
+    name = type(exc).__name__
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        body = body["error"]
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    words: list[str] = []
+    sentences: list[str] = []
+    for key, value in metadata.items() if isinstance(metadata, dict) else ():
+        if not isinstance(key, str) or len(key) > _WORD_CHARS:
+            continue
+        if not isinstance(value, (str, int, float)):
+            continue
+        said = " ".join(str(value).split())
+        if not said:
+            continue
+        if " " in said or len(said) > _WORD_CHARS:
+            if len(said) > _SAID_CHARS:
+                said = said[: _SAID_CHARS - 1].rstrip() + "…"
+            sentences.append(f" [{key}: {said}]")
+        else:
+            words.append(f"{key}={said}")
+    head = f"{name} ({', '.join(words[:_SAID_ITEMS])})" if words else name
+    return f"{head}: {exc}{''.join(sentences[:_SAID_ITEMS])}"
+
+
 class AllProvidersFailed(RuntimeError):
     """Every provider in the fallback chain failed. Carries what each one did, so
     the failure names five ways it could be wrong instead of one — a dead key on
@@ -65,7 +117,7 @@ class AllProvidersFailed(RuntimeError):
 
     def __init__(self, errors: list[tuple[str, Exception]]):
         self.errors = errors
-        detail = "; ".join(f"{prov} → {type(e).__name__}: {e}" for prov, e in errors)
+        detail = "; ".join(f"{prov} → {error_text(e)}" for prov, e in errors)
         super().__init__(f"all {len(errors)} LLM provider(s) failed — {detail}")
 
 

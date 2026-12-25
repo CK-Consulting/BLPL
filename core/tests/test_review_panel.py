@@ -107,6 +107,40 @@ def test_one_panelist_failing_does_not_take_down_the_panel(monkeypatch, tmp_path
     assert "connection refused" in report["trust_summary"]
 
 
+def test_a_refused_reviewer_says_which_limit_refused_it(monkeypatch, tmp_path: Path) -> None:
+    """"This request requires more credits" was read as an empty account. Which
+    limit it was came back beside the message and never reached the report."""
+
+    class Refused(Exception):
+        body = {
+            "code": 402,
+            "metadata": {
+                "reason": "weight_exceeds_budget",
+                "limit_source": "openrouter_credits",
+                "remedy_hint": "Lower max_tokens or the prompt size, or add credits.",
+            },
+        }
+
+    class Reviewer:
+        def complete_json(self, *a, **kw):
+            raise Refused(
+                "Error code: 402 - This request requires more credits, or fewer "
+                "max_tokens. You requested up to 16384 tokens, but can only afford "
+                "5333. To increase, visit https://openrouter.ai/settings/credits"
+            )
+
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **kw: Reviewer())
+    (tmp_path / "nets.json").write_text("{}", encoding="utf-8")
+
+    report = rp.run(tmp_path, entries=[{"provider": "openai", "endpoint": "router", "model": "m"}])
+
+    error = report["panel"][0]["error"]
+    assert "limit_source=openrouter_credits" in error
+    assert error.endswith("[remedy_hint: Lower max_tokens or the prompt size, or add credits.]")
+    # In the one line the app shows by default too, which keeps only the start.
+    assert "reason=weight_exceeds_budget" in report["trust_summary"]
+
+
 def test_a_long_error_is_cut_to_one_short_line_in_the_summary() -> None:
     assert rp._brief("a\n  b") == "a b"
     cut = rp._brief("x" * 500)
