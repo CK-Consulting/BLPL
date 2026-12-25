@@ -19,38 +19,46 @@ from dataclasses import dataclass
 from .appconfig import VISION_TASKS, AppConfig
 
 
-def key_env_var(endpoint_name: str) -> str:
+def key_env_var(endpoint_id: str) -> str:
     """The env var that carries one endpoint's key.
 
     Per-endpoint rather than per-provider: two Anthropic endpoints on different
     accounts have different keys, and one shared ANTHROPIC_API_KEY cannot
     express that.
 
+    Named after the endpoint's id, not its name. A name is anything a person
+    typed: "my-ep", "my.ep" and "MY_EP" all came out as one variable, so two
+    endpoints read each other's key, and a name with a space in it came out as
+    something that is not a variable name at all. An id is a UUID, which this
+    turns into a valid name that no other endpoint has.
+
     Defined here, once, because it is read from both directions — the stage
     runner writes this variable for a child process, and the key lookup reads it
     as a source of keys for an endpoint the vault doesn't hold. Two spellings of
     the same rule would drift.
     """
-    base = endpoint_name.upper().replace("-", "_").replace(".", "_")
+    base = endpoint_id.upper().replace("-", "_").replace(".", "_")
     return f"BLPL_LLM_KEY__{base}"
 
 
 @dataclass(frozen=True)
 class ResolvedProvider:
     """One endpoint, ready to use. ``provider`` is its kind — the thing an
-    adapter switches on — while ``name`` identifies which configured endpoint it
-    is, and therefore which vault entry holds its key."""
+    adapter switches on. ``id`` identifies which configured endpoint it is, and
+    therefore which keystore entry holds its key. ``name`` is what its owner
+    calls it, for anything a person will read: a log line, a report."""
 
     provider: str
     model: str
     name: str = ""
     base_url: str = ""
     needs_key: bool = True
+    id: str = ""
 
     @property
     def key_env(self) -> str:
         """The env var a subprocess should read this endpoint's key from."""
-        return key_env_var(self.name or self.provider)
+        return key_env_var(self.id or self.name or self.provider)
 
 
 class NoUsableProvider(RuntimeError):
@@ -79,11 +87,11 @@ def resolve_chain(
     """
     needs_vision = task in VISION_TASKS
     chain: list[ResolvedProvider] = []
-    for name in config.chain_for(task):
-        ep = config.endpoint(name)
+    for endpoint_id in config.chain_for(task):
+        ep = config.endpoint(endpoint_id)
         if ep is None:
             continue
-        if ep.needs_key and name not in endpoints_with_keys:
+        if ep.needs_key and endpoint_id not in endpoints_with_keys:
             continue
         if needs_vision and not ep.can_see:
             # Not an error and not a warning: a text-only model in a general
@@ -93,9 +101,10 @@ def resolve_chain(
             ResolvedProvider(
                 provider=ep.kind,
                 model=ep.resolved_model(),
-                name=name,
+                name=ep.name or endpoint_id,
                 base_url=ep.base_url,
                 needs_key=ep.needs_key,
+                id=endpoint_id,
             )
         )
     return chain
@@ -111,7 +120,8 @@ def resolve_primary(
     """
     chain = resolve_chain(config, endpoints_with_keys, task)
     if not chain:
-        route = config.chain_for(task)
+        route = config.labels(config.chain_for(task))
+        keyed = sorted(config.label(i) for i in endpoints_with_keys if i in config.endpoints)
         if task in VISION_TASKS:
             # Say which of the two problems it is. "No endpoint has a key" is
             # wrong and misleading when the truth is "none of them can see".
@@ -123,7 +133,7 @@ def resolve_primary(
         raise NoUsableProvider(
             f"no endpoint routed to {task!r} has a key. That task is routed to "
             f"{route or 'nothing'}; endpoints with keys: "
-            f"{sorted(endpoints_with_keys) or 'none'}. Add a key in Settings, or route "
+            f"{keyed or 'none'}. Add a key in Settings, or route "
             "the task to a local endpoint (ollama, or an openai-compatible server with "
             'auth = "none") to run without one.'
         )

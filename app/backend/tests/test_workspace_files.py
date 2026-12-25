@@ -24,7 +24,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from conftest import init_body, sign_in  # noqa: E402
+from conftest import init_body, key_url, sign_in  # noqa: E402
 
 # Re-collected under this module's autouse fixture. ----------------------------------
 from test_app_api import (  # noqa: E402,F401
@@ -849,7 +849,7 @@ def test_a_backend_without_the_mount_queues_every_kind_of_run(client, monkeypatc
 
     sign_in(client)
     give_endpoint(tasks={"default": ["anthropic"], "review_panel": ["anthropic"]})
-    client.put("/api/settings/secrets/anthropic", json={"value": "sk-test"})
+    client.put(key_url("anthropic"), json={"value": "sk-test"})
     client.post("/api/projects/init", json=init_body("scratch"))
     monkeypatch.setenv("BLPL_PROJECT_MOUNT", "absent")
     root = str(main.PROJECTS_ROOT)

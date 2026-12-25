@@ -12,7 +12,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import enqueue_only, queued_env, running_worker, sign_in, init_body, clone_body
+from conftest import (
+    clone_body, enqueue_only, give_endpoint, init_body, key_url, key_var, llm_settings,
+    put_llm, queued_env, running_worker, sign_in,
+)
 
 
 def _seed_remote(tmp_path: Path) -> str:
@@ -83,11 +86,14 @@ def test_the_same_clerk_subject_resolves_to_one_user_row(client) -> None:
 
 def test_settings_shows_key_presence_never_values(client) -> None:
     sign_in(client)
-    client.put("/api/settings/secrets/anthropic", json={"value": "sk-ant-SECRET"})
+    give_endpoint()
+    client.put(key_url("anthropic"), json={"value": "sk-ant-SECRET"})
 
     s = client.get("/api/settings").json()
-    providers = {row["provider"] for row in s["secrets"]}
-    assert providers == {"anthropic"}
+    (endpoint,) = s["endpoints"]
+    # The key is listed against its endpoint, by id, with when it changed.
+    assert [row["endpoint"] for row in s["secrets"]] == [endpoint["id"]]
+    assert endpoint["name"] == "anthropic" and endpoint["has_key"] is True
     # The value must appear nowhere in the settings payload.
     assert "sk-ant-SECRET" not in client.get("/api/settings").text
 
@@ -97,9 +103,7 @@ def test_the_registry_round_trips_and_rejects_nonsense(client) -> None:
     the only way to say this now, so there is one code path rather than two that
     could disagree about what is configured."""
     sign_in(client)
-    ok = client.put(
-        "/api/settings/llm",
-        json={
+    ok = put_llm(client, {
             "endpoints": [
                 {"name": "openai", "kind": "openai"},
                 {"name": "anthropic", "kind": "anthropic"},
@@ -108,13 +112,11 @@ def test_the_registry_round_trips_and_rejects_nonsense(client) -> None:
         },
     )
     assert ok.status_code == 200
-    assert client.get("/api/settings").json()["tasks"]["default"] == ["openai", "anthropic"]
+    assert llm_settings(client)["tasks"]["default"] == ["openai", "anthropic"]
 
     # A chain naming an endpoint that does not exist would silently shorten the
     # fallback list, so it is refused rather than trimmed.
-    bad = client.put(
-        "/api/settings/llm",
-        json={
+    bad = put_llm(client, {
             "endpoints": [{"name": "openai", "kind": "openai"}],
             "tasks": {"default": ["made-up"]},
         },
@@ -122,10 +124,75 @@ def test_the_registry_round_trips_and_rejects_nonsense(client) -> None:
     assert bad.status_code == 400
 
 
+def test_renaming_an_endpoint_in_settings_keeps_its_key_and_its_routes(client) -> None:
+    """What the settings screen does when a name is edited: the same id comes
+    back with a new name. It used to be read as "delete that one, add this
+    one", and the key and every route to it went with the old name."""
+    sign_in(client)
+    put_llm(client, {
+        "endpoints": [{"name": "work", "kind": "anthropic"}, {"name": "spare", "kind": "openai"}],
+        "tasks": {"default": ["work", "spare"]},
+    })
+    client.put(key_url("work"), json={"value": "sk-work"})
+    client.post("/api/projects/init", json=init_body("scratch"))
+    before = client.get("/api/settings").json()
+    work = next(e for e in before["endpoints"] if e["name"] == "work")
+    client.put("/api/projects/scratch/routing", json={"tasks": {"stage1": [work["id"]]}})
+
+    renamed = [dict(e, name="office") if e["id"] == work["id"] else e for e in before["endpoints"]]
+    assert client.put("/api/settings/llm", json={"endpoints": renamed}).status_code == 200
+
+    after = client.get("/api/settings").json()
+    office = next(e for e in after["endpoints"] if e["id"] == work["id"])
+    assert office["name"] == "office" and office["has_key"] is True
+    assert after["tasks"] == before["tasks"]
+    routing = client.get("/api/projects/scratch/routing").json()
+    assert routing["overrides"] == {"stage1": [work["id"]]}
+    assert {"id": work["id"], "name": "office"} in routing["endpoints"]
+    # And the run it is routed to gets the key, under the endpoint's variable.
+    enqueue_only(client, "/api/projects/scratch/stages/stage1")
+    assert queued_env("scratch")[key_var("office")] == "sk-work"
+
+
+def test_removing_an_endpoint_in_settings_removes_its_key_and_its_routes(client) -> None:
+    sign_in(client)
+    put_llm(client, {
+        "endpoints": [{"name": "work", "kind": "anthropic"}, {"name": "spare", "kind": "openai"}],
+        "tasks": {"default": ["work"], "chat": ["spare", "work"]},
+    })
+    client.put(key_url("spare"), json={"value": "sk-spare"})
+    spare = key_url("spare")
+    before = client.get("/api/settings").json()
+
+    kept = [e for e in before["endpoints"] if e["name"] == "work"]
+    assert client.put("/api/settings/llm", json={"endpoints": kept}).status_code == 200
+
+    after = llm_settings(client)
+    assert after["secrets"] == []
+    # The chain it was in keeps what is left, without being sent again.
+    assert after["tasks"] == {"default": ["work"], "chat": ["work"]}
+    # Its id is no longer somewhere a key can be put.
+    assert client.put(spare, json={"value": "sk-again"}).status_code == 404
+
+
+def test_a_key_is_stored_for_an_endpoint_that_has_been_saved(client) -> None:
+    """A key belongs to an endpoint. One sent for an id that is no endpoint of
+    this user's would sit in the table with nothing to use it, so it is
+    refused, and the message says what to do first."""
+    import uuid
+
+    sign_in(client)
+    r = client.put(f"/api/settings/secrets/{uuid.uuid4()}", json={"value": "sk-early"})
+    assert r.status_code == 404 and "save" in r.json()["detail"]
+    assert client.put("/api/settings/secrets/anthropic", json={"value": "sk"}).status_code == 404
+
+
 def test_a_deleted_key_disappears_from_settings(client) -> None:
     sign_in(client)
-    client.put("/api/settings/secrets/openai", json={"value": "sk-oai"})
-    client.delete("/api/settings/secrets/openai")
+    give_endpoint(name="openai", kind="openai")
+    client.put(key_url("openai"), json={"value": "sk-oai"})
+    assert len(client.get("/api/settings").json()["secrets"]) == 1
+    client.delete(key_url("openai"))
     assert client.get("/api/settings").json()["secrets"] == []
 
 
@@ -180,9 +247,7 @@ def test_an_llm_stage_injects_the_full_fallback_chain(tmp_path, client, monkeypa
 
 
     sign_in(client)
-    client.put(
-        "/api/settings/llm",
-        json={
+    put_llm(client, {
             "endpoints": [
                 {"name": "anthropic", "kind": "anthropic"},
                 {"name": "openai", "kind": "openai"},
@@ -190,8 +255,8 @@ def test_an_llm_stage_injects_the_full_fallback_chain(tmp_path, client, monkeypa
             "tasks": {"default": ["anthropic", "openai"], "review_panel": ["anthropic", "openai"]},
         },
     )
-    client.put("/api/settings/secrets/anthropic", json={"value": "sk-ant-KEY"})
-    client.put("/api/settings/secrets/openai", json={"value": "sk-oai-KEY"})
+    client.put(key_url("anthropic"), json={"value": "sk-ant-KEY"})
+    client.put(key_url("openai"), json={"value": "sk-oai-KEY"})
     client.post("/api/projects/init", json=init_body("scratch"))
 
     enqueue_only(client, "/api/projects/scratch/stages/stage1")
@@ -203,9 +268,12 @@ def test_an_llm_stage_injects_the_full_fallback_chain(tmp_path, client, monkeypa
     # Each endpoint's key rides in its OWN variable, named by the chain entry.
     # A single shared ANTHROPIC_API_KEY could not carry two Anthropic endpoints
     # on different accounts, which is what the endpoint registry exists to allow.
-    assert [c["key_env"] for c in chain] == ["BLPL_LLM_KEY__ANTHROPIC", "BLPL_LLM_KEY__OPENAI"]
-    assert env["BLPL_LLM_KEY__ANTHROPIC"] == "sk-ant-KEY"
-    assert env["BLPL_LLM_KEY__OPENAI"] == "sk-oai-KEY"
+    assert [c["key_env"] for c in chain] == [key_var("anthropic"), key_var("openai")]
+    assert env[key_var("anthropic")] == "sk-ant-KEY"
+    assert env[key_var("openai")] == "sk-oai-KEY"
+    # An entry carries the endpoint's name for a log or a report, and its id.
+    assert [c["endpoint"] for c in chain] == ["anthropic", "openai"]
+    assert all(c["id"] and c["id"] != c["endpoint"] for c in chain)
 
     # The primary is also mirrored onto the SDK's own variable, for anything
     # that reads it directly. Only the primary — two endpoints of one kind must
@@ -1212,35 +1280,35 @@ def test_settings_survive_a_round_trip(unlocked) -> None:
     blind endpoint", and validation refused it — including refusing the very
     edit that would have fixed it. Nothing in the routing tab could be changed.
     """
-    unlocked.put("/api/settings/llm", json={"endpoints": [
+    put_llm(unlocked, {"endpoints": [
         {"name": "ollama", "kind": "ollama", "model": "qwen", "vision": False},
         {"name": "opus", "kind": "anthropic", "vision": True},
     ]})
-    unlocked.put("/api/settings/llm", json={"tasks": {"default": ["ollama"]}})
+    put_llm(unlocked, {"tasks": {"default": ["ollama"]}})
 
-    got = unlocked.get("/api/settings").json()
+    got = llm_settings(unlocked)
     # Stored routes are what was stored; inherited ones are not invented into it.
     assert got["tasks"] == {"default": ["ollama"]}
     assert got["effective"]["vision"] == ["ollama"]   # …but shown
     assert any("vision" in w for w in got["warnings"])
 
     # The round trip that used to deadlock.
-    back = unlocked.put("/api/settings/llm", json={"tasks": got["tasks"]})
+    back = put_llm(unlocked, {"tasks": got["tasks"]})
     assert back.status_code == 200, back.text
 
 
 def test_one_task_can_be_changed_without_resending_the_rest(unlocked) -> None:
     """Edits are merged, so a click on one task cannot be refused because of
     what some other task happens to hold."""
-    unlocked.put("/api/settings/llm", json={"endpoints": [
+    put_llm(unlocked, {"endpoints": [
         {"name": "ollama", "kind": "ollama", "model": "qwen", "vision": False},
         {"name": "opus", "kind": "anthropic", "vision": True},
     ]})
-    unlocked.put("/api/settings/llm", json={"tasks": {"default": ["ollama"]}})
+    put_llm(unlocked, {"tasks": {"default": ["ollama"]}})
 
-    r = unlocked.put("/api/settings/llm", json={"tasks": {"vision": ["opus"]}})
+    r = put_llm(unlocked, {"tasks": {"vision": ["opus"]}})
     assert r.status_code == 200, r.text
-    got = unlocked.get("/api/settings").json()
+    got = llm_settings(unlocked)
     assert got["tasks"]["vision"] == ["opus"]
     assert got["tasks"]["default"] == ["ollama"]        # untouched
     assert not got["warnings"]                           # and the warning clears
@@ -1249,13 +1317,13 @@ def test_one_task_can_be_changed_without_resending_the_rest(unlocked) -> None:
 def test_a_task_can_be_unset_so_it_inherits_again(unlocked) -> None:
     """An empty chain means "give this task no route of its own" — the only way
     back for a route that should never have existed."""
-    unlocked.put("/api/settings/llm", json={"endpoints": [
+    put_llm(unlocked, {"endpoints": [
         {"name": "opus", "kind": "anthropic", "vision": True},
     ]})
-    unlocked.put("/api/settings/llm", json={"tasks": {"default": ["opus"], "chat": ["opus"]}})
-    unlocked.put("/api/settings/llm", json={"tasks": {"chat": []}})
+    put_llm(unlocked, {"tasks": {"default": ["opus"], "chat": ["opus"]}})
+    put_llm(unlocked, {"tasks": {"chat": []}})
 
-    got = unlocked.get("/api/settings").json()
+    got = llm_settings(unlocked)
     assert "chat" not in got["tasks"]
     assert got["effective"]["chat"] == ["opus"]
 
@@ -1732,9 +1800,7 @@ def test_a_pipeline_range_carries_a_chain_for_each_stage_it_will_run(client):
     import json as _json
 
     sign_in(client)
-    client.put(
-        "/api/settings/llm",
-        json={
+    put_llm(client, {
             "endpoints": [
                 {"name": "cheap", "kind": "openai"},
                 {"name": "dear", "kind": "anthropic"},
@@ -1746,8 +1812,8 @@ def test_a_pipeline_range_carries_a_chain_for_each_stage_it_will_run(client):
             },
         },
     )
-    client.put("/api/settings/secrets/cheap", json={"value": "sk-cheap"})
-    client.put("/api/settings/secrets/dear", json={"value": "sk-dear"})
+    client.put(key_url("cheap"), json={"value": "sk-cheap"})
+    client.put(key_url("dear"), json={"value": "sk-dear"})
     client.post("/api/projects/init", json=init_body("routed"))
 
     enqueue_only(client, "/api/projects/routed/pipeline?from_stage=stage0&to_stage=stage8")
@@ -1757,23 +1823,21 @@ def test_a_pipeline_range_carries_a_chain_for_each_stage_it_will_run(client):
     assert [c["endpoint"] for c in chains["stage0"]] == ["cheap"]
     assert [c["endpoint"] for c in chains["stage1"]] == ["dear"]
     # Both stages' keys travel, because both stages run in this one child.
-    assert env["BLPL_LLM_KEY__CHEAP"] == "sk-cheap"
-    assert env["BLPL_LLM_KEY__DEAR"] == "sk-dear"
+    assert env[key_var("cheap")] == "sk-cheap"
+    assert env[key_var("dear")] == "sk-dear"
 
 
 def test_a_range_that_stops_before_stage1_carries_only_stage0s_route(client):
     import json as _json
 
     sign_in(client)
-    client.put(
-        "/api/settings/llm",
-        json={
+    put_llm(client, {
             "endpoints": [{"name": "cheap", "kind": "openai"}, {"name": "dear", "kind": "anthropic"}],
             "tasks": {"default": ["dear"], "stage0": ["cheap"], "stage1": ["dear"]},
         },
     )
-    client.put("/api/settings/secrets/cheap", json={"value": "sk-cheap"})
-    client.put("/api/settings/secrets/dear", json={"value": "sk-dear"})
+    client.put(key_url("cheap"), json={"value": "sk-cheap"})
+    client.put(key_url("dear"), json={"value": "sk-dear"})
     client.post("/api/projects/init", json=init_body("shortrange"))
 
     enqueue_only(client, "/api/projects/shortrange/pipeline?from_stage=stage0&to_stage=stage0")
@@ -1787,14 +1851,12 @@ def test_a_range_runs_when_only_the_stage_it_reaches_is_routable(client):
     import json as _json
 
     sign_in(client)
-    client.put(
-        "/api/settings/llm",
-        json={
+    put_llm(client, {
             "endpoints": [{"name": "dear", "kind": "anthropic"}],
             "tasks": {"default": [], "stage1": ["dear"]},
         },
     )
-    client.put("/api/settings/secrets/dear", json={"value": "sk-dear"})
+    client.put(key_url("dear"), json={"value": "sk-dear"})
     client.post("/api/projects/init", json=init_body("onlystage1"))
 
     enqueue_only(client, "/api/projects/onlystage1/pipeline?from_stage=stage1&to_stage=stage8")

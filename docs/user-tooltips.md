@@ -128,7 +128,10 @@ These are the places a new user is most likely to lose data or get stuck.
 | `IdleSealPanel.tsx:82` | Save auto-lock | The project is encrypted again after this many idle minutes, never during a run. |
 | `LibraryPolicy.tsx:63` | Radio options | (The option text is already explanatory; add `title` only if the text is shortened.) |
 | `Settings.tsx:77` | Section tabs | One title per tab, matching the user guide's Settings table. |
-| `Settings.tsx:230` | + Endpoint | Add a named model connection. Tasks are routed to endpoints by name. |
+| `Settings.tsx` | + Endpoint | Add a named model connection; task routing chooses among your endpoints. |
+| `Settings.tsx` | Endpoint name (new) | A name of your choosing, shown wherever this endpoint is listed. It can be changed later. |
+| `Settings.tsx` | rename (endpoint) | Change what this endpoint is called. Its key and the tasks routed to it stay as they are. |
+| `Settings.tsx` | Save name | Save the new name. Disabled, with the reason as its title, while the name is empty or another endpoint has it. |
 | `Settings.tsx` | list models | Ask this endpoint which models it offers. |
 | `Settings.tsx` | Remove (endpoint) | Remove this endpoint and its stored key. Tasks routed only to it will need another. |
 | `Settings.tsx:730` | reset to default | Restore this task's endpoint order to the default. |

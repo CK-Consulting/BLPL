@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from conftest import enqueue_only, queued_env, sign_in, init_body
+from conftest import enqueue_only, key_url, put_llm, queued_env, sign_in, init_body
 
 
 def test_the_panel_route_dispatches_every_routed_endpoint(client, monkeypatch) -> None:
@@ -20,9 +20,7 @@ def test_the_panel_route_dispatches_every_routed_endpoint(client, monkeypatch) -
 
 
     sign_in(client)
-    client.put(
-        "/api/settings/llm",
-        json={
+    put_llm(client, {
             "endpoints": [
                 {"name": "anthropic", "kind": "anthropic"},
                 {"name": "openai", "kind": "openai"},
@@ -30,8 +28,8 @@ def test_the_panel_route_dispatches_every_routed_endpoint(client, monkeypatch) -
             "tasks": {"default": ["anthropic", "openai"], "review_panel": ["anthropic", "openai"]},
         },
     )
-    client.put("/api/settings/secrets/anthropic", json={"value": "sk-ant-KEY"})
-    client.put("/api/settings/secrets/openai", json={"value": "sk-oai-KEY"})
+    client.put(key_url("anthropic"), json={"value": "sk-ant-KEY"})
+    client.put(key_url("openai"), json={"value": "sk-oai-KEY"})
     client.post("/api/projects/init", json=init_body("scratch"))
 
     enqueue_only(client, "/api/projects/scratch/review-panel")

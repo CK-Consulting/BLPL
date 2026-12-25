@@ -19,7 +19,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app import llmconfig
-from app.models import LlmEndpoint, LlmTaskRoute
+from app.models import LlmEndpoint, LlmTaskRoute, ProviderKey
 
 
 @pytest.fixture()
@@ -27,6 +27,7 @@ def session():
     engine = create_engine("sqlite://")
     LlmEndpoint.__table__.create(engine)
     LlmTaskRoute.__table__.create(engine)
+    ProviderKey.__table__.create(engine)
     with sessionmaker(bind=engine)() as s:
         yield s
 
@@ -36,8 +37,11 @@ class _User:
 
 
 def _endpoints(session, *names):
+    """Endpoints whose id is their name, so a chain in a test reads as what it
+    routes to. In the app the id is a UUID and the name is only a label; the
+    routing here never looks at either's spelling."""
     for n in names:
-        session.add(LlmEndpoint(user_id=1, name=n, kind="anthropic", model="m"))
+        session.add(LlmEndpoint(uid=n, user_id=1, name=n, kind="anthropic", model="m"))
     session.flush()
 
 

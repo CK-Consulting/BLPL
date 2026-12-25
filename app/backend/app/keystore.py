@@ -16,9 +16,14 @@ but not the key that opens these rows. It also means a key can only be read
 while its owner has an unlocked session — a background job cannot quietly reach
 into someone's credentials.
 
-The endpoint name is the AES-GCM associated data, so a ciphertext is bound to the
+The endpoint's id is the AES-GCM associated data, so a ciphertext is bound to the
 row it belongs to and cannot be replayed into another endpoint or another user.
 The plaintext exists only inside a request, on its way to a stage subprocess.
+
+``endpoint`` is LlmEndpoint.uid throughout, never the endpoint's name. The name
+was the identity once, and a key stored then is still sealed with that name as
+its associated data: ``ProviderKey.sealed_as`` records it, so the key opens
+under the id it is now filed by, and storing it again seals it to the id.
 """
 
 from __future__ import annotations
@@ -62,6 +67,9 @@ def put(session: Session, master_key: bytes, user: User, endpoint: str, value: s
         # Replace in place so the row's identity — and anything referencing it —
         # survives a key rotation.
         existing.nonce, existing.ciphertext = nonce, ciphertext
+        # Sealed just now, as the id: whatever name an older ciphertext was
+        # bound to no longer applies.
+        existing.sealed_as = None
 
 
 def get(session: Session, master_key: bytes, user: User, endpoint: str) -> str | None:
@@ -77,7 +85,7 @@ def get(session: Session, master_key: bytes, user: User, endpoint: str) -> str |
     )
     if row is None:
         return None
-    return vault.decrypt_secret(master_key, endpoint, row.nonce, row.ciphertext)
+    return vault.decrypt_secret(master_key, row.sealed_as or endpoint, row.nonce, row.ciphertext)
 
 
 def endpoints_with_keys(session: Session, user: User) -> set[str]:

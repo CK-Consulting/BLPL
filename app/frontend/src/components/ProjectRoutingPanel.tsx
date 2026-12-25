@@ -65,6 +65,11 @@ export function ProjectRoutingPanel({ projectId }: { projectId: string }) {
     }
   };
 
+  // A chain holds endpoint ids. The name is looked up to show it, and an id
+  // with no endpoint behind it is shown as it is, so that a stale entry is
+  // something to see and replace, not a blank.
+  const nameOf = (id: string) => data.endpoints.find((e) => e.id === id)?.name ?? id;
+
   return (
     <section className="proj-routing">
       <h3>Task routing</h3>
@@ -91,7 +96,7 @@ export function ProjectRoutingPanel({ projectId }: { projectId: string }) {
                 <td>
                   <code>{task}</code>
                 </td>
-                <td className="muted">{def.length ? def.join(" → ") : "—"}</td>
+                <td className="muted">{def.length ? def.map(nameOf).join(" → ") : "—"}</td>
                 <td>
                   <select
                     aria-label={`${task} override`}
@@ -108,9 +113,9 @@ export function ProjectRoutingPanel({ projectId }: { projectId: string }) {
                     }}
                   >
                     <option value="">use account default</option>
-                    {data.endpoints.map((n) => (
-                      <option key={n} value={n}>
-                        {n}
+                    {data.endpoints.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name}
                       </option>
                     ))}
                   </select>
