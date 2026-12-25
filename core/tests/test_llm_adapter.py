@@ -111,12 +111,25 @@ def _answer():
     return [_chunk('{"ro'), _chunk('ws": '), _chunk("[1]}", finish="stop")]
 
 
+def _as_a_whole(chunks):
+    """The same reply as it comes when it is not streamed: one object."""
+    import types
+
+    choices = [c for chunk in chunks for c in chunk.choices]
+    message = types.SimpleNamespace(content="".join(c.delta.content or "" for c in choices))
+    finish = next((c.finish_reason for c in choices if c.finish_reason), None)
+    usage = next((chunk.usage for chunk in chunks if chunk.usage is not None), None)
+    choice = types.SimpleNamespace(message=message, finish_reason=finish)
+    return types.SimpleNamespace(choices=[choice], usage=usage)
+
+
 def _provider(monkeypatch: pytest.MonkeyPatch, refuse, reply=_answer) -> list[dict]:
     """Stand in for the ``openai`` package, and record each request made.
 
     ``refuse`` is given a request's arguments and returns the message to refuse
     it with, or None to answer it. ``reply`` makes the chunks of an answer, or
-    the stream itself. The streams handed out are kept on the returned list as
+    the stream itself; a request that does not ask for a stream is given the
+    same answer whole. The streams handed out are kept on the returned list as
     ``.streams``, and the arguments each client was built with as ``.clients``.
     """
     import sys
@@ -137,6 +150,8 @@ def _provider(monkeypatch: pytest.MonkeyPatch, refuse, reply=_answer) -> list[di
             if said:
                 raise _Refusal(said)
             made = reply()
+            if not kwargs.get("stream"):
+                return _as_a_whole(made)
             stream = made if isinstance(made, _Stream) else _Stream(made)
             requests.streams.append(stream)
             return stream
@@ -472,3 +487,58 @@ def test_the_shape_is_said_once_however_often_the_request_is_made(monkeypatch) -
     assert second[:2] == first
     assert second[0]["content"].count(json.dumps(_SCHEMA)) == 1
     assert len(second) == 3 and "could not be parsed as JSON" in second[2]["content"]
+
+
+# ---------------------------------------------------------------------------
+# A provider that will not stream
+# ---------------------------------------------------------------------------
+
+_OPENAI_SAYS_NOT_VERIFIED = (
+    "Error code: 400 - {'error': {'message': 'Your organization must be verified to "
+    "stream this model. Please go to: https://platform.openai.com/settings/organization/"
+    "general and click on Verify Organization. If you just verified, it can take up to 15 "
+    "minutes for access to propagate.', 'type': 'invalid_request_error', 'param': "
+    "'stream', 'code': 'unsupported_value'}}"
+)
+
+
+def test_a_provider_that_will_not_stream_is_asked_for_the_reply_whole(monkeypatch) -> None:
+    """OpenAI does not stream some of its reasoning models to an organisation it
+    has not verified, and answers the same request whole. Asking for a stream
+    must not cost a reviewer that used to answer."""
+    requests = _provider(monkeypatch, lambda r: _OPENAI_SAYS_NOT_VERIFIED if r.get("stream") else None)
+    adapter = la._OpenAIAdapter("gpt-reasoning")
+
+    assert adapter.complete_json("s", "u", _SCHEMA) == {"rows": [1]}
+    assert [r.get("stream") for r in requests] == [True, None]
+    # ``stream_options`` is refused without ``stream``, so it goes too.
+    assert "stream_options" not in requests[1]
+    assert requests.streams == []
+
+    adapter.complete_json("s", "u", _SCHEMA)
+    assert "stream" not in requests[2]  # learned once
+
+
+def test_a_whole_reply_that_is_empty_still_says_why(monkeypatch) -> None:
+    """The reason a reply had nothing in it is read off a whole reply as it is
+    off a streamed one."""
+    import types
+
+    def reply():
+        details = types.SimpleNamespace(reasoning_tokens=16384)
+        usage = types.SimpleNamespace(completion_tokens=16384, completion_tokens_details=details)
+        return [_chunk(finish="length"), _chunk(usage=usage)]
+
+    _provider(monkeypatch, lambda r: _OPENAI_SAYS_NOT_VERIFIED if r.get("stream") else None, reply)
+
+    with pytest.raises(RuntimeError, match="16384 of 16384 completion tokens went to reasoning"):
+        la._OpenAIAdapter("gpt-reasoning").complete_json("s", "u", _SCHEMA)
+
+
+def test_an_error_that_mentions_upstream_is_not_a_refusal_to_stream(monkeypatch) -> None:
+    said = "Error code: 400 - the upstream provider rejected the request"
+    requests = _provider(monkeypatch, lambda r: said)
+
+    with pytest.raises(_Refusal, match="upstream provider"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+    assert len(requests) == 1

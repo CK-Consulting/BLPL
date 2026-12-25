@@ -412,6 +412,23 @@ def _refuses_stream_options(exc: Exception) -> bool:
     return _is_bad_request(exc) and "stream_options" in str(exc)
 
 
+# A provider saying it will not stream: the word itself, and not "upstream" or
+# the name of the ``stream_options`` field.
+_SAYS_STREAM = re.compile(r"\bstream(?:ing)?\b", re.IGNORECASE)
+
+
+def _refuses_stream(exc: Exception) -> bool:
+    """Whether the provider refused to stream the reply at all.
+
+    OpenAI will not stream some of its reasoning models to an organisation it
+    has not verified: "Your organization must be verified to stream this
+    model", a 400 whose ``param`` is ``stream``. It answers the same request
+    whole, which is how every request here was made until replies were
+    streamed.
+    """
+    return _is_bad_request(exc) and bool(_SAYS_STREAM.search(str(exc)))
+
+
 def _close(stream: object) -> None:
     """Close a stream, if it is one that can be."""
     close = getattr(stream, "close", None)
@@ -433,6 +450,16 @@ def _shape_in_words(output_schema: dict) -> str:
         "Reply with one JSON object and nothing else: no Markdown, no code fences, "
         "no commentary before or after it. The object must be valid against this "
         "JSON Schema:\n" + json.dumps(output_schema)
+    )
+
+
+def _whole(resp: object) -> _Reply:
+    """A reply that came whole, as the same thing a streamed one comes to."""
+    choice = resp.choices[0]
+    return _Reply(
+        content=choice.message.content or "",
+        finish_reason=choice.finish_reason,
+        usage=getattr(resp, "usage", None),
     )
 
 
@@ -458,6 +485,7 @@ class _OpenAIAdapter:
         self._limit_name = self._first_limit_name()
         self._strict = True
         self._usage = True
+        self._stream = True
 
     def _first_limit_name(self) -> str:
         """The name to try first for the output limit.
@@ -483,13 +511,13 @@ class _OpenAIAdapter:
     ) -> _Reply:
         """One request, re-asked when the refusal is about how it was phrased.
 
-        Three refusals are about the request rather than the model's answer,
+        Four refusals are about the request rather than the model's answer,
         and each has one other way to ask: the output limit under its other
-        name, the schema without strict mode, and the reply without a usage
-        count. Each is tried once, and what worked is remembered. Any other
-        error is the caller's.
+        name, the schema without strict mode, the reply without a usage
+        count, and the reply whole instead of streamed. Each is tried once,
+        and what worked is remembered. Any other error is the caller's.
         """
-        for _ in range(4):
+        for _ in range(5):
             request = {
                 "model": model,
                 "messages": messages,
@@ -508,24 +536,30 @@ class _OpenAIAdapter:
                         "strict": self._strict,
                     },
                 },
+            }
+            if self._stream:
                 # Read as it is written, so that the wait is for silence and
                 # not for the whole answer. See ``_read``.
-                "stream": True,
-            }
-            if self._usage:
-                # Without this a streamed reply carries no usage, and "the
-                # budget went to reasoning" could no longer be told from
-                # "nothing came back".
-                request["stream_options"] = {"include_usage": True}
+                request["stream"] = True
+                if self._usage:
+                    # Without this a streamed reply carries no usage, and "the
+                    # budget went to reasoning" could no longer be told from
+                    # "nothing came back".
+                    request["stream_options"] = {"include_usage": True}
             try:
-                return self._read(client.chat.completions.create(**request), model)
-            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the three
+                made = client.chat.completions.create(**request)
+                return self._read(made, model) if self._stream else _whole(made)
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the four
                 other = _other_limit_name(exc, self._limit_name)
                 if other and self._limit_name == self._first_limit_name():
                     self._limit_name = other
                     continue
                 if self._usage and _refuses_stream_options(exc):
                     self._usage = False
+                    continue
+                if self._stream and _refuses_stream(exc):
+                    # Asked whole, the ten minutes bound the whole reply again.
+                    self._stream = False
                     continue
                 if self._strict and _refuses_strict_schema(exc):
                     self._strict = False
