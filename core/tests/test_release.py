@@ -636,6 +636,66 @@ def test_a_3d_export_that_failed_says_why(tmp_path, monkeypatch) -> None:
     assert not step.ok and "kicad-cli not found" in step.detail
 
 
+def _fake_detailed(monkeypatch, body: bytes | None, *, reason: str = ""):
+    """board_models.export_step with kicad-cli taken out, for the detailed file."""
+    from blpl.core import board_models
+    seen: dict = {}
+
+    def export(pcb, out, *, models=None, origin=None, timeout=600, detailed=False):
+        seen.update(out=out, origin=origin, timeout=timeout, detailed=detailed)
+        if body is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(body)
+        return {"ok": not reason, "skipped": False, "step": str(out), "bytes": len(body or b""),
+                "left_out": [], "reason": reason}
+    monkeypatch.setattr(board_models, "export_step", export)
+    return seen
+
+
+def test_the_detailed_3d_file_sits_beside_the_plain_one_with_the_copper_asked_for(
+    tmp_path, monkeypatch
+) -> None:
+    """A second file, never the plain one overwritten: the enclosure's CAD
+    still gets the light assembly, and this one is asked for with the copper,
+    from the same origin, and given longer to finish."""
+    seen = _fake_detailed(monkeypatch, _STEP)
+    step = release.export_step_detailed(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert step.ok and step.name == "step-detailed" and step.outputs == ["dev04-detailed.step"]
+    assert str(seen["out"]).endswith("3d/dev04-detailed.step")
+    assert seen["detailed"] is True and seen["origin"] == (12.5, 12.5)
+    assert seen["timeout"] > 600
+
+
+def test_a_detailed_3d_export_that_failed_or_wrote_no_step_is_a_failed_step(
+    tmp_path, monkeypatch
+) -> None:
+    _fake_detailed(monkeypatch, None, reason="kicad-cli did not finish the STEP export in 1200 s")
+    step = release.export_step_detailed(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "did not finish" in step.detail
+    _fake_detailed(monkeypatch, None)
+    step = release.export_step_detailed(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "wrote no dev04-detailed.step" in step.detail
+    _fake_detailed(monkeypatch, b"not step")
+    step = release.export_step_detailed(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "not a STEP file" in step.detail
+
+
+def test_asking_for_the_3d_file_puts_both_in_the_package(project, monkeypatch) -> None:
+    """One option, two files: 3d/<project>.step and 3d/<project>-detailed.step."""
+    _fake_step(monkeypatch, _STEP, parts={"U1": "ok"})
+    _fake_detailed(monkeypatch, _STEP)
+    monkeypatch.setattr(release, "find_kicad_cli", lambda: "kicad-cli")
+    monkeypatch.setattr(release, "_tool_version", lambda cli: "test")
+    manifest = release.build(project, now="2026-08-12_120000Z", step=True)
+    ran = {s["step"]: s for s in manifest["steps"]}
+    assert ran["step"]["ok"] and ran["step-detailed"]["ok"]
+    with zipfile.ZipFile(manifest["archive"]) as zf:
+        names = zf.namelist()
+    assert "3d/dev04.step" in names and "3d/dev04-detailed.step" in names
+    plain = release.build(project, now="2026-08-12_130000Z")
+    assert not any(s["step"].startswith("step") for s in plain["steps"])
+
+
 def test_the_3d_board_file_is_only_exported_when_asked_for(project, monkeypatch) -> None:
     """Off by default; asked for with no way to make it, it is a failed step
     and the package says it is incomplete, rather than leaving it out quietly."""

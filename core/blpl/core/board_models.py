@@ -136,9 +136,21 @@ def audit(pcb_path: Path, *, models: str | None = None) -> dict:
             "summary": {"parts": len(parts), **counts}, "parts": parts}
 
 
+# What turns the plain assembly (board body and parts) into a picture of the
+# board: tracks and vias, pads, zones, the inner layers, and the silkscreen
+# and solder mask as flat faces. KiCad's own manual calls the copper options
+# time consuming, and the file is several times the size, so they are asked
+# for and never the default: the enclosure's CAD wants the light one.
+_DETAIL = ("--include-tracks", "--include-pads", "--include-zones", "--include-inner-copper",
+           "--include-silkscreen", "--include-soldermask")
+
+
 def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
-                origin: tuple[float, float] | None = None, timeout: int = 600) -> dict:
+                origin: tuple[float, float] | None = None, timeout: int = 600,
+                detailed: bool = False) -> dict:
     """Write the populated board to ``out`` with kicad-cli.
+
+    ``detailed`` adds the copper, silkscreen and solder mask (``_DETAIL``).
 
     Returns ``{"ok", "step", "bytes", "left_out": [{"ref", "model"}], "reason"}``.
     ``left_out`` is what the exporter said it could not add: it exits 0 and
@@ -155,6 +167,7 @@ def export_step(pcb_path: Path, out: Path, *, models: str | None = None,
     out.unlink(missing_ok=True)
     where = models or model_dir()
     cmd = [cli, "pcb", "export", "step", "--force", "--subst-models", "--no-dnp",
+           *(_DETAIL if detailed else ()),
            *[f"--define-var=KICAD{n}_3DMODEL_DIR={where}" for n in (8, 9, 10)],
            # Where the design's own 0, 0 is on the sheet, so the STEP is
            # measured from the same corner as project.yaml and mech.json.
