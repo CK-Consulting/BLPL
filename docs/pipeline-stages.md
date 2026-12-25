@@ -469,7 +469,7 @@ That classification is the whole point. kicad-happy assumes a human drew the boa
 | `RT-001` unrouted net | the autoroute report says routing was not attempted (no jar, no java) | Freerouting ran — an open net is then a fact about the board |
 | `LC-007` lifecycle audit not run | no distributor credentials are configured (the reason names the variables) | credentials exist, or `--lifecycle` is passed; the audit runs and the finding does not appear |
 | `TE-001` test-point coverage | never — it is a design issue whose recommendation names `test_points.policy` | always |
-| `RS-001` undriven rail | the rail carries a PWR_FLAG and the kicad-happy checkout predates the fix that lets its rail audit see one | otherwise it is an emitter defect |
+| `RS-001` undriven rail | the rail carries a PWR_FLAG and the kicad-happy checkout predates the fix that lets its rail audit see one | the net is a rail by its name alone: no power input pin on it and not classed `Power_Bulk`, so the emitter had nothing to flag (`VBAT_SENSE`, a divider tap). Otherwise it is an emitter defect |
 
 Cross-checks invisible to the analyzers, because they compare against artifacts the analyzers never see:
 

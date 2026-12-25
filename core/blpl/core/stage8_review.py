@@ -271,8 +271,12 @@ class _Context:
         lifecycle_reason: str | None,
         emitter_evidence: dict,
         hinted: set[str] | None = None,
+        bulk_power_nets: set[str] | None = None,
     ) -> None:
         self.pwr_flag_nets = pwr_flag_nets
+        #: Nets Stage 4 classed as power rails, which the emitter flags whether
+        #: or not a power input sits on them.
+        self.bulk_power_nets = bulk_power_nets or set()
         self.autoroute = autoroute or {}
         self.test_points = test_points or {}
         self.lifecycle_reason = lifecycle_reason
@@ -351,6 +355,20 @@ def _classify(finding: dict, ctx: _Context) -> tuple[str, str | None]:
                     "checkout predates the fix that lets its rail audit see the flag "
                     "(git submodule update kicad-happy).",
                 )
+        # RS-001 on a net that is a rail by its name alone. kicad-happy audits
+        # a net when it is named like a rail or carries a power input, and
+        # lists the power inputs it found in `pins`. The emitter flags a rail
+        # when Stage 4 classed it as one or a power input sits on it
+        # (emitter/sch.py _undriven_power_nets). So a finding with no power
+        # input, on a net Stage 4 did not class as a rail, names a net the
+        # emitter had nothing to flag: VBAT_SENSE, the tap of a divider that
+        # measures the battery, gated a board as BLPL's defect on its name.
+        # Whether such a net is a rail missing its source or a signal with a
+        # rail's name is the designer's to say. A finding with no `pins` at
+        # all is from a checkout that does not report them, and is left alone.
+        if rule == "RS-001" and "pins" in finding and not finding["pins"]:
+            if not set(finding.get("nets") or []) & ctx.bulk_power_nets:
+                return "design", None
         return "emitter", owner
     return "design", None
 
@@ -1195,8 +1213,14 @@ def run(
     crosschecks += geometry_emitter
     emitter_evidence = {c["check"]: True for c in crosschecks}
 
+    bulk_power_nets = {
+        name for name, net in ((hdm.get("nets") or {}) if isinstance(hdm, dict) else {}).items()
+        if isinstance(net, dict) and net.get("class") == "Power_Bulk"
+    }
+
     ctx = _Context(
         pwr_flag_nets=pwr_flag_nets,
+        bulk_power_nets=bulk_power_nets,
         autoroute=autoroute,
         test_points=test_points,
         lifecycle_reason=lifecycle_reason,
@@ -1245,6 +1269,16 @@ def run(
                     record["recommendation"] = (
                         "Freerouting left this net open. Route it interactively; if it is one "
                         "of many, the board is congested where it sits."
+                    )
+                if f.get("rule_id") == "RS-001":
+                    # kicad-happy's own advice is to add a PWR_FLAG, which is
+                    # the wrong fix for a net that is not a rail.
+                    record["recommendation"] = (
+                        "This net is named like a power rail, but no power input pin is on "
+                        "it and it is not classed as a rail, so nothing here needs a source. "
+                        "If it is a signal (the tap of a divider that measures a rail, say), "
+                        "accept the finding in review.accept with that reason, or rename the "
+                        "net. If it is meant to be a rail, check what feeds it."
                     )
                 # Info-level findings are detections ("Ethernet PHY U3 found"),
                 # not problems. Keep them out of the actionable list.
