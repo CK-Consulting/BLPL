@@ -143,6 +143,60 @@ def test_a_malformed_finding_is_dropped_but_a_partial_one_is_kept(monkeypatch, t
     assert next(f for f in report["findings"] if f["summary"] == "just a summary")["rule_id"] == (
         "unclassified"
     )
+    # The two that were dropped are counted, and the report says the reviewer
+    # is short by them. It still answered: its other findings are here.
+    assert report["panel"][0]["unread"] == 2 and not report["panel"][0]["error"]
+    assert report["summary"]["answered"] == 1
+    assert report["trust_summary"] == "c: 2 of 4 findings had no summary and were left out"
+
+
+def _reviewer_saying(monkeypatch, tmp_path, reply) -> dict:
+    """A one-member panel whose member's reply is ``reply``."""
+
+    class Says:
+        def complete_json(self, *a, **kw):
+            return reply
+
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **kw: Says())
+    (tmp_path / "nets.json").write_text("{}", encoding="utf-8")
+    return rp.run(tmp_path, entries=[{"provider": "openai", "endpoint": "local", "model": "m"}])
+
+
+def test_findings_nobody_could_read_are_not_a_clean_review(monkeypatch, tmp_path) -> None:
+    """A local model that was never shown the schema sent two findings with
+    fields of its own. Both were dropped for want of a summary, and the
+    reviewer read as one that had answered and found nothing: the panel
+    vouching for a board on the strength of a reply it had thrown away."""
+    theirs = {
+        "kind": "info", "severity": "warning", "refdes": ["U2"],
+        "finding": "The MCU has no ground connection.", "evidence": "nets.json", "impact": "",
+    }
+    report = _reviewer_saying(monkeypatch, tmp_path, {"findings": [theirs, dict(theirs)]})
+
+    member = report["panel"][0]
+    assert member["findings"] == 0 and member["unread"] == 2
+    assert "2 finding(s) came back and none could be read" in member["error"]
+    assert "evidence, finding, impact, kind, refdes, severity" in member["error"]
+    assert report["summary"]["answered"] == 0 and report["summary"]["failed"] == 1
+    assert "1 of 1 panelists did not answer" in report["trust_summary"]
+
+
+def test_a_reply_without_a_list_of_findings_is_not_a_clean_review(monkeypatch, tmp_path) -> None:
+    report = _reviewer_saying(monkeypatch, tmp_path, {"issues": [_finding()], "verdict": "ok"})
+    assert report["panel"][0]["error"] == "the reply had no list of findings; it had issues, verdict"
+    assert report["summary"]["answered"] == 0
+
+    report = _reviewer_saying(monkeypatch, tmp_path, [_finding()])
+    assert report["panel"][0]["error"] == "the reply had no list of findings; it was a list"
+
+
+def test_a_reviewer_that_found_nothing_has_still_answered(monkeypatch, tmp_path) -> None:
+    """An empty list is an answer. Only a reply that could not be read is not."""
+    report = _reviewer_saying(monkeypatch, tmp_path, {"findings": []})
+    assert report["panel"][0] == {
+        "endpoint": "local", "model_id": "local/m", "findings": 0, "unread": 0, "error": "",
+    }
+    assert report["summary"]["answered"] == 1 and "trust_summary" not in report
 
 
 # -- the merge ----------------------------------------------------------------

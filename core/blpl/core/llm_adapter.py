@@ -419,6 +419,23 @@ def _close(stream: object) -> None:
         close()
 
 
+def _shape_in_words(output_schema: dict) -> str:
+    """The shape of the reply, said in the prompt as well as in the request.
+
+    ``response_format`` carries the schema, and a server that enforces it needs
+    no more. A server that only speaks the API may take the field and do
+    nothing with it, and then the model has never seen the schema. The local
+    one that prompted this answered a review panel in Markdown; asked again for
+    JSON it wrote JSON, with keys of its own invention (``finding``, ``kind``,
+    ``refdes``), and every finding in it was unreadable to the panel.
+    """
+    return (
+        "Reply with one JSON object and nothing else: no Markdown, no code fences, "
+        "no commentary before or after it. The object must be valid against this "
+        "JSON Schema:\n" + json.dumps(output_schema)
+    )
+
+
 def _reasoning_piece(delta: object) -> str:
     """A streamed piece of a model's thinking, under either name servers give
     it. The SDK does not model the field, and passes it through as it came."""
@@ -454,8 +471,12 @@ class _OpenAIAdapter:
         sent the one it is likelier to take, and ``_create`` swaps on a
         refusal.
         """
+        return "max_completion_tokens" if self._is_openai_itself() else "max_tokens"
+
+    def _is_openai_itself(self) -> bool:
+        """Whether this is OpenAI, and not a server that only speaks its API."""
         host = urllib.parse.urlparse(self.base_url or "").hostname
-        return "max_completion_tokens" if host in (None, "api.openai.com") else "max_tokens"
+        return host in (None, "api.openai.com")
 
     def _create(
         self, client, *, model: str, messages: list[dict], output_schema: dict
@@ -625,6 +646,10 @@ class _OpenAIAdapter:
         # failure observed here, where batch one came back as 6.6 kB of clean
         # JSON and a later one did not. These are not the errors the SDK
         # retries: the HTTP call succeeded, and what is wrong is the body.
+        if not self._is_openai_itself():
+            # In the system message, where it is the same for every attempt and
+            # a server that keeps what it has read does not read it again.
+            system = f"{system}\n\n{_shape_in_words(output_schema)}"
         last: str = ""
         for attempt in range(1, _JSON_ATTEMPTS + 1):
             messages = [

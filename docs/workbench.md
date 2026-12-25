@@ -125,6 +125,12 @@ raised is kept and labelled single-source, which is usually the one the others
 missed. Grouping is deterministic code; only near-duplicates go to a cheap
 adjudicator, which may fold two findings together or decline, and cannot delete.
 
+A reviewer whose reply cannot be read has not answered. A finding needs a
+summary; one without is left out and counted, and the report says how many each
+reviewer is short by. If none of a reviewer's findings can be read, or the reply
+has no list of findings at all, that reviewer is reported as not having answered,
+with what came back, and never as one that found nothing.
+
 Output lands in `.pipeline/review_panel.json` and renders in the Reports tab.
 The run is recorded in `.pipeline/runs/` like a pipeline run, so the report can
 be traced to the run that wrote it.
