@@ -30,6 +30,7 @@ def _ctx(evidence: dict | None = None, pwr_flag_nets: set[str] | None = None, **
         test_points=kw.get("test_points"),
         lifecycle_reason=kw.get("lifecycle_reason"),
         emitter_evidence=evidence or {},
+        bulk_power_nets=kw.get("bulk_power_nets"),
     )
 
 
@@ -317,6 +318,28 @@ def test_rs001_is_excused_only_on_a_rail_we_actually_flagged() -> None:
 
     # And with no evidence file at all, nothing is excused.
     assert s8._classify({"rule_id": "RS-001", "nets": ["VCC_3V3"]}, _ctx())[0] == "emitter"
+
+
+def test_rs001_on_a_net_that_is_a_rail_by_name_alone_is_not_the_emitters() -> None:
+    """VBAT_SENSE is the tap of the divider that measures the battery: two
+    resistors, a capacitor and an ADC input. kicad-happy audits it because its
+    name starts like a rail's, finds no source, and lists no power input on it.
+    The emitter flags a rail when a power input sits on it or Stage 4 classed
+    it as one, so there was nothing here for it to flag, and calling the
+    finding an emitter defect gated a real board on a net's name."""
+    by_name = {"rule_id": "RS-001", "nets": ["VBAT_SENSE"], "pins": []}
+    assert s8._classify(by_name, _ctx(pwr_flag_nets={"VBAT_RAW", "GND"}))[0] == "design"
+
+    # A power input with no source is what the emitter exists to flag.
+    with_input = {"rule_id": "RS-001", "nets": ["VDD_UNSOURCED"], "pins": ["U1.7"]}
+    assert s8._classify(with_input, _ctx(pwr_flag_nets={"VBAT_RAW", "GND"}))[0] == "emitter"
+
+    # So is a net Stage 4 classed as a rail, power input or not.
+    classed = {"rule_id": "RS-001", "nets": ["VBUS_OUT"], "pins": []}
+    assert s8._classify(classed, _ctx(bulk_power_nets={"VBUS_OUT"}))[0] == "emitter"
+
+    # A checkout that does not report the pins gives no evidence either way.
+    assert s8._classify({"rule_id": "RS-001", "nets": ["VBAT_SENSE"]}, _ctx())[0] == "emitter"
 
 
 def test_an_autoroute_record_for_another_compile_does_not_count(tmp_path: Path, monkeypatch) -> None:
