@@ -126,6 +126,98 @@ def test_an_unrecognised_gate_shape_defaults_to_not_passed() -> None:
     assert not release._gate_passed({"checks": [{"status": "pass"}, {"status": "fail"}]})
 
 
+_CHALLENGING = {
+    "check_id": "fab_capability", "status": "warn", "category": "dfm",
+    "message": "Design requires challenging process — verify fab house capability",
+    "details": {"dfm_tier": "challenging", "violations": [
+        {"parameter": "annular_ring", "actual_mm": 0.075, "limit_mm": 0.1},
+        {"parameter": "TB-001", "actual_mm": None, "limit_mm": None},
+    ]},
+}
+
+
+@pytest.fixture
+def gated(tmp_path: Path, monkeypatch):
+    """A project whose every export step succeeds, behind a gate the test names."""
+    proj = tmp_path / "dev"
+    (proj / ".pipeline").mkdir(parents=True)
+    (proj / "kicad").mkdir()
+    (proj / "kicad" / "dev.kicad_pcb").write_text("(kicad_pcb)\n")
+    (proj / ".pipeline" / "bom_resolved.json").write_text(json.dumps([]))
+    (proj / ".pipeline" / "hdm.yaml").write_text("net_classes: {}\nnets: {}\n")
+    monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
+
+    def with_gate(checks: list[dict]) -> Path:
+        gate = {"checks": checks}
+        gate["ok"] = release._gate_passed(gate)
+        monkeypatch.setattr(release, "run_gate", lambda *_a, **_k: dict(gate))
+        return proj
+    return with_gate
+
+
+def test_a_gate_that_only_warned_clears_the_package_and_carries_the_question(gated) -> None:
+    """"Confirm this with the fab" is not a failed board. Refusing it taught the
+    reader to ignore NOT CLEARED; passing it in silence would lose the question,
+    so it goes where the refusal would have: inside the zip."""
+    proj = gated([{"check_id": "routing_completeness", "status": "pass"}, _CHALLENGING])
+    manifest = release.build(proj, now="2026-12-25_120000Z")
+
+    assert manifest["quotable"]
+    assert [w["check_id"] for w in manifest["warnings"]] == ["fab_capability"]
+    with zipfile.ZipFile(manifest["archive"]) as zf:
+        names = zf.namelist()
+        note = zf.read("CONFIRM-WITH-FAB.txt").decode()
+    assert "READ-ME-FIRST.txt" not in names
+    assert "CLEARED FOR QUOTING" in note and "verify fab house capability" in note
+    assert "annular_ring: 0.075 mm (the gate's limit is 0.1 mm)" in note
+    # A violation with no measurement has nothing to print, and is not printed as None.
+    assert "None" not in note
+
+
+def test_a_warned_release_exits_zero_and_says_what_to_confirm(gated, capsys) -> None:
+    proj = gated([_CHALLENGING])
+    assert release.main(["--project-dir", str(proj)]) == 0
+    out = capsys.readouterr()
+    assert "gate passed with 1 point(s) to confirm with the fab" in out.out
+    assert "NOT cleared" not in out.err
+    assert "fab_capability" in out.err and "annular_ring: 0.075 mm" in out.err
+
+
+def test_a_clean_gate_adds_no_note_and_a_refusal_keeps_its_own(gated) -> None:
+    clean = release.build(gated([{"check_id": "x", "status": "pass"}]), now="2026-12-25_120000Z")
+    assert clean["quotable"] and clean["warnings"] == []
+    assert "CONFIRM-WITH-FAB.txt" not in [f["path"] for f in clean["files"]]
+
+    refused = release.build(
+        gated([{"check_id": "routing_completeness", "status": "fail", "message": "2 unrouted"},
+               _CHALLENGING]), now="2026-12-25_130000Z")
+    paths = [f["path"] for f in refused["files"]]
+    assert not refused["quotable"] and refused["warnings"] == []
+    assert "READ-ME-FIRST.txt" in paths and "CONFIRM-WITH-FAB.txt" not in paths
+
+
+def test_the_real_gate_passes_a_challenging_board_with_a_warning(tmp_path) -> None:
+    """Through kicad-happy itself: its gate used to fail the "challenging" tier
+    with a message that only asked for the fab to be consulted."""
+    from blpl.agent.kicad_happy import find_kicad_happy
+    if find_kicad_happy() is None:
+        pytest.skip("kicad-happy is not checked out")
+    review = tmp_path / ".pipeline" / "review"
+    review.mkdir(parents=True)
+    (review / "schematic.json").write_text(json.dumps({"components": [], "nets": {}}))
+    (review / "pcb.json").write_text(json.dumps({
+        "dfm_summary": {"dfm_tier": "challenging", "metrics": {"min_annular_ring_mm": 0.075}},
+        "findings": [{"category": "dfm", "parameter": "annular_ring", "actual_mm": 0.075,
+                      "advanced_limit_mm": 0.1}],
+    }))
+    gate = release.run_gate(tmp_path / ".pipeline", tmp_path)
+    dfm = next(c for c in gate["checks"] if c["check_id"] == "fab_capability")
+    assert dfm["status"] == "warn"
+    assert all(c["status"] != "fail" for c in gate["checks"]), gate["checks"]
+    assert gate["ok"] and not gate["skipped"]
+    assert release._gate_warnings(gate)[0]["check_id"] == "fab_capability"
+
+
 # -- the package --------------------------------------------------------------
 
 
