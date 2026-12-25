@@ -63,7 +63,9 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      {/* Its own width: the tab row is wider than the 640px every other
+          dialog is, and a modal clips what overflows it. */}
+      <div className="modal settings" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Settings</h2>
           {/* Tabs, not one long scroll. Everything here was reachable before,
