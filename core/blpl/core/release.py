@@ -301,14 +301,9 @@ def export_step(pcb: Path, out_dir: Path, name: str) -> Step:
         report = board_models.run(pcb, dest, origin=(_pcb._ORIGIN_X, _pcb._ORIGIN_Y))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return Step("step", False, f"could not export: {exc}")
-    export = report["export"]
-    if not export.get("ok"):
-        return Step("step", False, (export.get("reason") or "kicad-cli wrote no STEP file")[-400:])
-    if not dest.is_file():
-        return Step("step", False, f"kicad-cli reported success but wrote no {dest.name}")
-    with dest.open("rb") as fh:
-        if not fh.read(64).lstrip().startswith(b"ISO-10303-21"):
-            return Step("step", False, f"{dest.name} is not a STEP file")
+    problem = _step_file_problem(report["export"], dest)
+    if problem:
+        return Step("step", False, problem)
     natural = lambda r: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", r)]
     said = []
     for state, why in (("missing_file", "model file not found"),
@@ -318,6 +313,60 @@ def export_step(pcb: Path, out_dir: Path, name: str) -> Step:
             said.append(f"{why} for {len(refs)} part(s): {', '.join(refs)}")
     detail = "; ".join(said) + "; they are absent from the STEP" if said else ""
     return Step("step", True, detail, [dest.name])
+
+
+def _step_file_problem(export: dict, dest: Path) -> str:
+    """Why ``dest`` is not the STEP file ``export`` claims, or "" when it is.
+
+    kicad-cli's exit code is not a file: the export has to have said ok, left
+    a file, and the file has to open as STEP.
+    """
+    if not export.get("ok"):
+        return (export.get("reason") or "kicad-cli wrote no STEP file")[-400:]
+    if not dest.is_file():
+        return f"kicad-cli reported success but wrote no {dest.name}"
+    with dest.open("rb") as fh:
+        if not fh.read(64).lstrip().startswith(b"ISO-10303-21"):
+            return f"{dest.name} is not a STEP file"
+    return ""
+
+
+# The detailed model draws every track, pad and zone on every layer. On the
+# board this was first measured on (58 parts, six layers) it took 23 s against
+# 4 s for the plain one and came to 26 MB against 5; a dense board takes
+# minutes, so it gets twice the plain export's time before it is given up on.
+_DETAILED_STEP_TIMEOUT = 1200
+
+
+def export_step_detailed(pcb: Path, out_dir: Path, name: str) -> Step:
+    """The same assembly with its copper, silkscreen and solder mask drawn in.
+
+    ``3d/<name>-detailed.step``, beside the plain file and never in place of
+    it. The plain one is for the enclosure's CAD, which wants the board as a
+    body with parts on it and nothing else. This one is for looking at the
+    board: tracks, vias, pads and zones on every copper layer, with the
+    silkscreen and solder mask as flat faces, in any CAD that opens STEP.
+    Until it existed the only way to see the copper in a mechanical tool was
+    to import the KiCad project there and attach every part's model by hand.
+
+    The inner layers are inside the board's body, so a viewer shows them
+    only with the body hidden or made transparent. The parts are the plain
+    file's parts; what is absent there is absent here and is said on that
+    step, not repeated on this one.
+    """
+    from . import board_models
+    from ..emitter import pcb as _pcb
+
+    dest = out_dir / "3d" / f"{name}-detailed.step"
+    try:
+        export = board_models.export_step(pcb, dest, origin=(_pcb._ORIGIN_X, _pcb._ORIGIN_Y),
+                                          timeout=_DETAILED_STEP_TIMEOUT, detailed=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return Step("step-detailed", False, f"could not export: {exc}")
+    problem = _step_file_problem(export, dest)
+    if problem:
+        return Step("step-detailed", False, problem)
+    return Step("step-detailed", True, "", [dest.name])
 
 
 # The column names CircuitHub's BOM import recognises
@@ -1080,6 +1129,7 @@ def build(
             steps.append(export_odb(pcb, out_dir, name, kicad_cli=kicad_cli))
         if step:
             steps.append(export_step(pcb, out_dir, name))
+            steps.append(export_step_detailed(pcb, out_dir, name))
     else:
         steps.append(Step("fabrication", False, "no board for this project yet: run the pipeline "
                                                 "through Stage 6 (Build PCB), and Stage 6a to route it"))
@@ -1291,7 +1341,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--step",
         action="store_true",
-        help="Also export the assembled board as a 3D STEP file, 3d/<project>.step in the package.",
+        help="Also export the assembled board as 3D STEP files in the package: 3d/<project>.step, "
+             "and 3d/<project>-detailed.step with the copper, silkscreen and solder mask drawn in.",
     )
     parser.add_argument(
         "--circuithub",

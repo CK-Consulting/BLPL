@@ -111,6 +111,23 @@ def test_the_export_reports_what_kicad_left_out_of_a_file_it_called_a_success(
     assert "--subst-models" in calls[0] and "--no-dnp" in calls[0]
 
 
+def test_the_copper_silkscreen_and_mask_are_drawn_only_when_asked_for(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The plain file is the enclosure's: a body with parts on it. The copper
+    # options multiply the export's time and size, so they are never implied.
+    pcb = _board(tmp_path)
+    calls = _fake_cli(monkeypatch)
+    detail = {"--include-tracks", "--include-pads", "--include-zones",
+              "--include-inner-copper", "--include-silkscreen", "--include-soldermask"}
+    assert board_models.export_step(pcb, tmp_path / "plain.step")["ok"]
+    assert not detail & set(calls[0])
+    assert board_models.export_step(pcb, tmp_path / "detailed.step", detailed=True)["ok"]
+    assert detail <= set(calls[1])
+    # The parts and the origin are asked for the same way in both.
+    assert "--subst-models" in calls[1] and "--no-dnp" in calls[1]
+
+
 def test_a_success_exit_with_no_file_is_not_an_export(tmp_path: Path, monkeypatch) -> None:
     pcb = _board(tmp_path)
     _fake_cli(monkeypatch, write=False)
