@@ -90,6 +90,7 @@ import {
   type TreeNode,
 } from "./components/FileTree";
 import { useResizable } from "./useResizable";
+import { useRunsEnded } from "./runwatch";
 import { Project, getJSON } from "./api";
 import { boardArtifact } from "./board";
 
@@ -244,6 +245,13 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   }, []);
 
   const bump = () => setReloadToken((n) => n + 1);
+  // A run can end without this tab having started it: from run history, the
+  // Release tab, another tab or a teammate. Whatever shows a run's results
+  // re-fetches then too, not only after a run started from the stage runner.
+  const runSeen = useRunsEnded(selected, () => {
+    bump();
+    refresh();
+  });
   // The git strip and the settings panel each fetch status on their own, so
   // a remote saved in one never reached the other: the strip kept saying
   // "local only" and disabled the push the new remote was waiting for.
@@ -424,7 +432,9 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
     <StageRunner
       projectId={selected}
       board={board}
-      onFinished={() => {
+      onFinished={(_label, _exitCode, runId) => {
+        // Told at once, so the run watcher need not report this run again.
+        runSeen(runId);
         bump();
         refresh();
       }}

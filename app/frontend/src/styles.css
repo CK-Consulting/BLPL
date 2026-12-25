@@ -180,6 +180,14 @@ button.danger { background: var(--danger-soft); border-color: var(--danger-edge)
 .fab-banner.danger { background: var(--danger-soft); border: 1px solid var(--danger-edge); color: var(--danger-pale); }
 .fab-banner.danger strong { color: var(--danger); letter-spacing: .02em; }
 .fab-banner.ok { background: var(--good-soft); border: 1px solid var(--good-edge); color: var(--good-pale); }
+/* Which run a part of the Reports tab is from. Quiet when it is the board's
+   own run; a banner when the board has been rebuilt since. */
+.report-run { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.report-run strong { color: var(--ink-soft); font-weight: 600; }
+.report-run .run-stamp { font-size: 12px; }
+.report-run.behind { padding: .55rem .7rem; border-radius: 8px; font-size: 13px;
+  background: var(--warn-soft); border: 1px solid var(--warn-edge); color: var(--warn-pale); }
+.report-run.behind strong { color: var(--warn); }
 .report-block { display: flex; flex-direction: column; gap: .5rem; }
 .report-block h3 { margin: 0; font-size: 14px; }
 .danger-h { color: var(--danger); }

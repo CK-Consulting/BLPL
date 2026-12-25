@@ -350,7 +350,7 @@ Every run, newest first, with board, start time, duration and status (`running`,
 | **BOM** | `bom.json`: Ref, MPN, manufacturer, package, pins, symbol and footprint hints, Stage 1 confidence. | Filter. **Export BOM to CSV** (every part). **Export BOM for purchasing / quotes** for N **Boards** (MPN, MFG, QTY, attrition, order quantity; bought parts only). |
 | **Lifecycle** | Each part's lifecycle status from distributor data, and your own finding. | **edit** a row: what you found, when, a reference someone else can check, notes. **Acknowledge** accepts a part whose lifecycle could not be established. A finding without a reference is not counted. |
 | **Modules** | Modules available to this project, with their ports. | Ask the chat to read a KiCad design and plan an extraction. |
-| **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, and the review panel. | Expand a design-issue group to read it. |
+| **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, the design rules review and the review panel, each with the run it is from. | Expand a design-issue group to read it. A part the board has been rebuilt since says so. |
 | **Release** | The release builder and the latest package. | **Build release package**, **Look up LCSC part numbers**, **Include ODB++ package as a .zip file**, **Export CircuitHub design package**, and **Download latest package: release_<date-time>.zip**, with a line under it saying which options that package was built with. |
 | **Artifacts** | Every file in `.pipeline/`, with a readable view for the main ones (design artifact, nets with a filter, coverage). | Files over 1.5 MB open raw. |
 | **Incoming files** | Every upload and fetched datasheet: what was checked, whether it was released or held and why. Below it, the files the assistant does not read. | Open a row for the detail. *Let the assistant read it* takes a file off the list. |
@@ -841,6 +841,27 @@ The fab banner on the Reports tab is computed from placeholders and emitter defe
 ### The review panel
 
 If several endpoints are routed to `review_panel`, each reviews the same evidence pack and the findings are merged with attribution. Agreement ranks a finding; it never suppresses one. A finding raised by only one reviewer is kept and labelled single-source, and it is often the one the others missed.
+
+The panel is not the design rules review. It is asked what is wrong with the board and is not given the design rules, so a panel run leaves the rules review as it was.
+
+### Which run each part of Reports is from
+
+The Reports tab is put together from files written at different times: two by the pipeline, one by the panel, one by a reviewer. Each part names the run it is from by the time that run started, written the way the run list writes it (`2026-12-25_051312Z`), so the run can be found there.
+
+| Line | What it names |
+|---|---|
+| **Board built by the run of ...** | The newest run that generated or routed the board. Everything below should be about that board. |
+| **Checks (Stage 7)**, **Review (Stage 8)** | The run that left each report as it is now. |
+| **Panel** | The panel's own run (a panel run is in the run list like any other), and the run whose reports it read. |
+| **Design rules** | When the review was written, and the run whose board it says it read. |
+
+A part the board has moved on from is marked, with the run that rebuilt the board and what to run again. For the checks, the review and the rules review, only a run that wrote the board does that; checking or reviewing the same board again does not. The panel is also behind once a later run rewrites the reports it read.
+
+The design rules review is written by a reviewer (a person, or an agent following the `rules-review` skill), never by a run. No run refreshes it: after a rebuild it describes the earlier board until someone redoes it, and the tab says so. A review that records a date and no time, on the day the board was last built, cannot be placed before or after that build, and is marked the same way.
+
+A report no recorded run wrote (one from before runs were recorded, or one written by hand) is shown with the file's own time.
+
+The tab reloads when any run of the project ends, whoever started it: the stage runner, run history, the Release tab, another browser tab or a teammate.
 
 ---
 

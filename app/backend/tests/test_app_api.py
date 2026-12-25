@@ -251,6 +251,56 @@ def test_a_run_from_the_app_is_listed_with_the_files_it_wrote(client) -> None:
     assert out["unrecorded"] == []
 
 
+def test_the_reports_tab_is_told_which_run_each_part_is_from(client) -> None:
+    """One run through the worker, then the files the Reports tab reads: each
+    is named by that run, with the start time the run list shows for it, and a
+    rules review that names the run is matched to it."""
+    import app.main as main
+
+    sign_in(client)
+    client.post("/api/projects/init", json=init_body("scratch"))
+    client.put("/api/projects/scratch/files/board.md", json={"content": (
+        "# T\n\n## BOM\n\n| Ref | MPN | Manufacturer | Package | Qty |\n|---|---|---|---|---|\n"
+        "| R1 | RC0402FR-0710KL | Yageo | 0402 | 1 |\n")})
+    empty = client.get("/api/projects/scratch/report-runs").json()
+    assert empty["built"] is None and not empty["checks"]["present"]
+    assert not empty["panel"]["present"] and not empty["rules"]["present"]
+
+    with running_worker():
+        with client.stream("POST", "/api/projects/scratch/stages/stage0-det") as r:
+            assert r.status_code == 200
+            "".join(r.iter_text())
+    (run_row,) = client.get("/api/projects/scratch/runs").json()
+
+    # Stage 0 builds no board. Stand in for the stages that do by adding their
+    # files to the run's own manifest, exactly as it would have recorded them.
+    proj = main.PROJECTS_ROOT / "scratch"
+    pipeline = proj / ".pipeline"
+    manifest = pipeline / "runs" / f"{run_row['id']}.json"
+    record = json.loads(manifest.read_text())
+    files = []
+    for name in ("emitter_report.json", "validation_report.json", "review_report.json"):
+        (pipeline / name).write_text("{}")
+        st = (pipeline / name).stat()
+        files.append({"path": name, "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                      "modified": "2027-01-01T00:00:00Z"})
+    record["steps"].append({"step": "stage6", "board": None, "exit_code": 0, "files": files})
+    manifest.write_text(json.dumps(record))
+    notes = proj / "design-notes"
+    notes.mkdir(exist_ok=True)
+    (notes / "rules-review.json").write_text(json.dumps(
+        {"project": "scratch", "boards": ["single"], "rules": [],
+         "run": {"run_id": str(run_row["id"])}}))
+
+    out = client.get("/api/projects/scratch/report-runs").json()
+    assert out["built"]["run_id"] == str(run_row["id"])
+    assert out["built"]["started"] == run_row["started_at"] and out["built"]["kind"] == run_row["kind"]
+    for part in ("checks", "review"):
+        assert out[part]["run"]["run_id"] == str(run_row["id"]) and out[part]["behind"] is None
+    assert out["rules"]["run"]["started"] == run_row["started_at"]
+    assert out["rules"]["behind"] is None and not out["panel"]["present"]
+
+
 # -- file editing -----------------------------------------------------------
 
 
