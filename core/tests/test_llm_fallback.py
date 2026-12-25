@@ -69,6 +69,20 @@ def test_all_providers_failing_raises_an_aggregate_naming_each() -> None:
     assert len(exc.value.errors) == 2
 
 
+def test_the_aggregate_carries_what_each_provider_said_beside_its_message() -> None:
+    """A stage that fails on every provider reports through this one line."""
+    refused = RuntimeError("Error code: 402 - This request requires more credits")
+    refused.body = {"metadata": {"limit_source": "openrouter_key_limit"}}
+    fb = la._FallbackAdapter(
+        [_Fake("openai", error=refused), _Fake("ollama", error=ConnectionError("network"))]
+    )
+    with pytest.raises(la.AllProvidersFailed) as exc:
+        fb.complete_json("s", "u", {})
+    msg = str(exc.value)
+    assert "openai → RuntimeError (limit_source=openrouter_key_limit): Error code: 402" in msg
+    assert "ollama → ConnectionError: network" in msg
+
+
 def test_an_empty_chain_is_rejected() -> None:
     with pytest.raises(ValueError):
         la._FallbackAdapter([])

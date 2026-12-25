@@ -238,7 +238,7 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
         )
         result = adapter.complete_json(SYSTEM, evidence, FINDINGS_SCHEMA)
     except Exception as exc:  # noqa: BLE001 — any failure is one absent panelist
-        panelist.error = f"{type(exc).__name__}: {exc}"
+        panelist.error = llm_adapter.error_text(exc)
         return panelist
 
     raw = result.get("findings") if isinstance(result, dict) else None

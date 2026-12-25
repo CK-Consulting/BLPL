@@ -225,6 +225,8 @@ Implementation per provider:
 
 Strict JSON mode means the schema in each stage module must avoid features OpenAI rejects (no `minimum`/`maximum`, no `format`, etc.). That's why the Stage 1 LLM output schema deliberately requires every optional field as `"type": ["string", "null"]`. A schema OpenAI still refuses is asked again with `strict: false`, so the request is answered, without the guarantee that the reply fits the schema.
 
+A provider's error is reported with what it sent beside its message. OpenRouter names the limit that refused a request in `error.metadata` (`limit_source`, `reason`, `remedy_hint`), and the client library puts only the message in the exception's text, so `llm_adapter.error_text` reads the rest from the exception: one-word values go after the error's name, sentences after the message. The review panel and the fallback chain both report through it.
+
 ## Deterministic vs LLM
 
 Stage 0 offers both paths intentionally. The deterministic parser is fast, free, and reliable when markdown follows the conventions in the hardware-design skill. The LLM parser is a fallback for messy or ambiguous markdown, and a second opinion for `stage0-compare` to catch what determinism misses.

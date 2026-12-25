@@ -542,3 +542,96 @@ def test_an_error_that_mentions_upstream_is_not_a_refusal_to_stream(monkeypatch)
     with pytest.raises(_Refusal, match="upstream provider"):
         la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
     assert len(requests) == 1
+
+
+# ---------------------------------------------------------------------------
+# What a provider said beside its message
+# ---------------------------------------------------------------------------
+
+
+class _Refused(Exception):
+    """A refusal as the client library raises it: the provider's message is the
+    exception's text, and the rest of the error body is kept on ``body``."""
+
+    def __init__(self, message: str, body: object) -> None:
+        super().__init__(message)
+        self.body = body
+
+
+_OPENROUTER_SAYS_NO_CREDIT = (
+    "Error code: 402 - This request requires more credits, or fewer max_tokens. "
+    "You requested up to 16384 tokens, but can only afford 5333. To increase, "
+    "visit https://openrouter.ai/settings/credits and upgrade to a paid account"
+)
+_OPENROUTER_HINT = (
+    "Lower max_tokens or the prompt size, or add credits at "
+    "https://openrouter.ai/settings/credits."
+)
+
+
+def _refused_for_one_request() -> _Refused:
+    return _Refused(
+        _OPENROUTER_SAYS_NO_CREDIT,
+        {
+            "code": 402,
+            "message": _OPENROUTER_SAYS_NO_CREDIT.split(" - ", 1)[1],
+            "metadata": {
+                "reason": "weight_exceeds_budget",
+                "limit_source": "openrouter_credits",
+                "remedy_hint": _OPENROUTER_HINT,
+            },
+        },
+    )
+
+
+def test_a_refusal_says_which_limit_refused_it() -> None:
+    """The message reads the same for an empty account and for one request
+    priced above what the account may have in flight. The field beside it is
+    what tells them apart, and it was being dropped."""
+    text = la.error_text(_refused_for_one_request())
+
+    # The words that name the limit come first, so a summary that keeps only
+    # the start of the line still has them.
+    assert text.startswith(
+        "_Refused (reason=weight_exceeds_budget, limit_source=openrouter_credits): "
+        "Error code: 402 - This request requires more credits"
+    )
+    assert text.endswith(f"[remedy_hint: {_OPENROUTER_HINT}]")
+
+
+def test_the_whole_error_body_is_read_as_well_as_the_error_inside_it() -> None:
+    inner = _refused_for_one_request().body
+    assert "limit_source=openrouter_credits" in la.error_text(
+        _Refused("Error code: 402 - no", {"error": inner})
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        "upstream said no",
+        {"code": 400, "message": "no"},
+        {"code": 400, "message": "no", "metadata": None},
+        {"code": 400, "message": "no", "metadata": {}},
+        {"code": 400, "message": "no", "metadata": {"reasons": ["a", "b"], "detail": {"x": 1}}},
+    ],
+)
+def test_an_error_with_nothing_beside_its_message_reads_as_it_did(body) -> None:
+    assert la.error_text(_Refused("Error code: 400 - no", body)) == "_Refused: Error code: 400 - no"
+    assert la.error_text(RuntimeError("connection refused")) == "RuntimeError: connection refused"
+
+
+def test_a_page_of_upstream_detail_is_cut_to_a_line() -> None:
+    """A router forwards the upstream provider's own payload, which can be a
+    page of HTML. One line of it is evidence; the page buries the message."""
+    text = la.error_text(
+        _Refused(
+            "Error code: 502 - Provider returned error",
+            {"metadata": {"provider_name": "Upstream", "raw": "<html>\n  gateway  timeout " * 200}},
+        )
+    )
+
+    assert text.startswith("_Refused (provider_name=Upstream): Error code: 502")
+    assert "\n" not in text
+    assert text.endswith("…]") and len(text) < 420
