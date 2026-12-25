@@ -270,12 +270,16 @@ def give_endpoint(
     vision=None,
     tasks: dict | None = None,
 ):
-    """Configure one endpoint for a user, where the app now keeps them.
+    """Configure one endpoint for a user, where the app now keeps them, and
+    return its id.
 
     Tests used to write blpl.toml for this. That file no longer carries the LLM
     registry — it was install-wide, which is precisely the bug — so writing it
     configures nothing and the test fails for a reason unrelated to what it is
     checking.
+
+    ``tasks`` names endpoints the way a test reads best, by name; they are
+    stored the way the app stores them, by id (see ``endpoint_id``).
     """
     from sqlalchemy import select
 
@@ -284,20 +288,94 @@ def give_endpoint(
 
     with app.db.SessionFactory() as s:
         user = s.scalar(select(User).where(User.clerk_user_id == clerk_id))
-        s.add(
-            LlmEndpoint(
-                user_id=user.id,
-                name=name,
-                kind=kind,
-                model=model,
-                base_url=base_url,
-                auth=auth,
-                vision=vision,
-            )
+        row = LlmEndpoint(
+            user_id=user.id,
+            name=name,
+            kind=kind,
+            model=model,
+            base_url=base_url,
+            auth=auth,
+            vision=vision,
         )
+        s.add(row)
+        s.flush()
+        ids = {
+            n: uid for n, uid in s.execute(
+                select(LlmEndpoint.name, LlmEndpoint.uid).where(LlmEndpoint.user_id == user.id)
+            )
+        }
         for task, chain in (tasks or {"default": [name]}).items():
-            s.add(LlmTaskRoute(user_id=user.id, task=task, endpoints=list(chain)))
+            s.add(LlmTaskRoute(user_id=user.id, task=task,
+                               endpoints=[ids.get(n, n) for n in chain]))
+        uid = row.uid
         s.commit()
+    return uid
+
+
+def put_llm(client, body: dict):
+    """PUT /api/settings/llm the way the settings screen does, from a body a
+    test wrote by name.
+
+    The API names an endpoint by its id: one already saved keeps the id it
+    has, a new one arrives with a fresh one, and a chain is a list of ids. A
+    test reads better saying ``{"default": ["cheap", "dear"]}``, so that is
+    what it writes, and the names become ids here. A name in a chain that is
+    no endpoint's is sent as it is, which is how a test says "an id that does
+    not exist".
+    """
+    import uuid
+
+    current = client.get("/api/settings").json()
+    ids = {e["name"]: e["id"] for e in current.get("endpoints", [])}
+    out = dict(body)
+    if body.get("endpoints") is not None:
+        out["endpoints"] = []
+        for e in body["endpoints"]:
+            e = dict(e)
+            e.setdefault("id", ids.get(e["name"]) or str(uuid.uuid4()))
+            ids[e["name"]] = e["id"]
+            out["endpoints"].append(e)
+    if body.get("tasks") is not None:
+        out["tasks"] = {t: [ids.get(n, n) for n in chain] for t, chain in body["tasks"].items()}
+    return client.put("/api/settings/llm", json=out)
+
+
+def llm_settings(client) -> dict:
+    """GET /api/settings with the ids in every chain turned back into the
+    names a test wrote, so it can be compared with what was put."""
+    s = client.get("/api/settings").json()
+    name = {e["id"]: e["name"] for e in s["endpoints"]}
+    for field in ("tasks", "effective"):
+        s[field] = {t: [name.get(i, i) for i in chain] for t, chain in s[field].items()}
+    return s
+
+
+def key_url(name: str = "anthropic", clerk_id: str = "user_test") -> str:
+    """Where the key of the endpoint a user calls ``name`` is stored and
+    deleted. The route takes the endpoint's id."""
+    return f"/api/settings/secrets/{endpoint_id(name, clerk_id)}"
+
+
+def key_var(name: str = "anthropic", clerk_id: str = "user_test") -> str:
+    """The variable a run reads that endpoint's key from, named after its id."""
+    from app import llm_resolver
+
+    return llm_resolver.key_env_var(endpoint_id(name, clerk_id))
+
+
+def endpoint_id(name: str, clerk_id: str = "user_test") -> str:
+    """The id of the endpoint a user calls ``name``: what every request about
+    an endpoint, and every stored chain and key, refers to it by."""
+    from sqlalchemy import select
+
+    import app.db
+    from app.models import LlmEndpoint, User
+
+    with app.db.SessionFactory() as s:
+        user = s.scalar(select(User).where(User.clerk_user_id == clerk_id))
+        return s.scalar(
+            select(LlmEndpoint.uid).where(LlmEndpoint.user_id == user.id, LlmEndpoint.name == name)
+        )
 
 
 def own_project(name: str, clerk_id: str = "user_test"):

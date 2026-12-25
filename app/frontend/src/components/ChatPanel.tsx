@@ -186,8 +186,10 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
   // configuration — persisting it is how a frontier model ends up billed for a
   // week of small talk.
   const [endpoints, setEndpoints] = useState<
-    { name: string; model: string; capabilities: string[]; default: boolean }[]
+    { id: string; name: string; model: string; capabilities: string[]; default: boolean }[]
   >([]);
+  // The chosen endpoint's id, or "" for the routed one. The id is what a turn
+  // is sent with; the name is only what the picker shows.
   const [chosenEndpoint, setChosenEndpoint] = useState("");
   const endpointRef = useRef(chosenEndpoint);
   endpointRef.current = chosenEndpoint;
@@ -1124,7 +1126,9 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
           disabled={endpoints.length === 0}
           title={
             chosenEndpoint
-              ? `Answering with ${chosenEndpoint}`
+              ? `Answering with ${
+                  endpoints.find((e) => e.id === chosenEndpoint)?.name ?? "the chosen endpoint"
+                }`
               : "Which model answers — for this turn, not saved"
           }
           onChange={(e) => setChosenEndpoint(e.target.value)}
@@ -1135,7 +1139,7 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
               : "routed"}
           </option>
           {endpoints.map((e) => (
-            <option key={e.name} value={e.name}>
+            <option key={e.id} value={e.id}>
               {e.name}
               {e.capabilities.includes("vision") ? " · sees" : ""}
               {e.capabilities.includes("thinking") ? " · reasons" : ""}

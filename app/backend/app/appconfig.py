@@ -49,6 +49,9 @@ KNOWN_PROVIDERS = ("anthropic", "openai", "ollama")
 # an endpoint may also declare ``auth = "none"`` to say so explicitly.
 KEYLESS_KINDS = frozenset({"ollama"})
 
+# The width of LlmEndpoint.name.
+ENDPOINT_NAME_MAX = 128
+
 _DEFAULT_MODELS = {
     "anthropic": "claude-opus-5",
     "openai": "gpt-4o-2024-08-06",
@@ -119,6 +122,9 @@ _CONTEXT_DEFAULT = 128_000
 
 @dataclass
 class Endpoint:
+    #: What a person calls it. Shown wherever an endpoint is shown, and unique
+    #: among one person's endpoints so they can tell two apart. Not an identity:
+    #: see ``id``.
     name: str
     kind: str
     model: str = ""
@@ -140,6 +146,10 @@ class Endpoint:
     # and half a pinout, and because it is a deployment choice as often as a
     # model property.
     max_output_tokens: int | None = None
+    #: The endpoint's identity: LlmEndpoint.uid for one loaded from the
+    #: database, and the key it is filed under in ``AppConfig.endpoints``.
+    #: Empty in a file config, where the key is the name.
+    id: str = ""
 
     @property
     def needs_key(self) -> bool:
@@ -187,9 +197,13 @@ class McpServer:
 
 @dataclass
 class AppConfig:
+    # endpoint id → endpoint. The id is the key everywhere an endpoint is
+    # referred to: a chain below, the keystore, the API. An endpoint's name is
+    # for people (``label``). A config read from a file has no ids and is keyed
+    # by name, which is the one place the two are the same thing.
     endpoints: dict[str, Endpoint] = field(default_factory=dict)
     mcp: dict[str, McpServer] = field(default_factory=dict)
-    # task → ordered endpoint names. Index 0 is tried first; the rest are
+    # task → ordered endpoint ids. Index 0 is tried first; the rest are
     # fallbacks, except for panel-style tasks where every entry runs.
     tasks: dict[str, list[str]] = field(default_factory=dict)
     projects: dict[str, ProjectEntry] = field(default_factory=dict)
@@ -197,7 +211,7 @@ class AppConfig:
     # -- lookups -------------------------------------------------------------
 
     def chain_for(self, task: str = "default") -> list[str]:
-        """Endpoint names for a task, falling back to the default chain, then to
+        """Endpoint ids for a task, falling back to the default chain, then to
         every declared endpoint in order. A task nobody configured still runs."""
         if task in self.tasks and self.tasks[task]:
             return list(self.tasks[task])
@@ -205,8 +219,18 @@ class AppConfig:
             return list(self.tasks["default"])
         return list(self.endpoints)
 
-    def endpoint(self, name: str) -> Endpoint | None:
-        return self.endpoints.get(name)
+    def endpoint(self, endpoint_id: str) -> Endpoint | None:
+        return self.endpoints.get(endpoint_id)
+
+    def label(self, endpoint_id: str) -> str:
+        """What to call an endpoint in a sentence a person will read: its
+        name. An id that is not one of these endpoints is shown as it is,
+        because that is the only thing known about it."""
+        ep = self.endpoints.get(endpoint_id)
+        return (ep.name or endpoint_id) if ep is not None else endpoint_id
+
+    def labels(self, endpoint_ids) -> list[str]:
+        return [self.label(i) for i in endpoint_ids]
 
     # -- validation ----------------------------------------------------------
 
@@ -226,7 +250,28 @@ class AppConfig:
         if require_endpoints and not self.endpoints:
             raise ValueError("no LLM endpoints configured — declare at least one")
 
-        for name, ep in self.endpoints.items():
+        # Names are how a person tells their endpoints apart, in every list
+        # and every sentence that mentions one, so each needs one and no two
+        # may share it. Nothing else rests on a name.
+        seen: set[str] = set()
+        for ep in self.endpoints.values():
+            name = ep.name or ""
+            if not name.strip():
+                raise ValueError("an endpoint has no name — give each endpoint a name")
+            if name != name.strip() or len(name) > ENDPOINT_NAME_MAX:
+                raise ValueError(
+                    f"endpoint name {name!r} must be at most {ENDPOINT_NAME_MAX} "
+                    "characters, with no space at either end"
+                )
+            if name in seen:
+                raise ValueError(
+                    f"two endpoints are both named {name!r} — an endpoint's name must be "
+                    "unique among your endpoints"
+                )
+            seen.add(name)
+
+        for ep in self.endpoints.values():
+            name = ep.name
             if ep.kind not in KNOWN_KINDS:
                 raise ValueError(
                     f"endpoint {name!r} has unknown kind {ep.kind!r}. "
@@ -247,7 +292,7 @@ class AppConfig:
             if unknown:
                 raise ValueError(
                     f"task {task!r} routes to undeclared endpoint(s) {unknown}. "
-                    f"Declared endpoints: {sorted(self.endpoints)}"
+                    f"Declared endpoints: {sorted(self.labels(self.endpoints))}"
                 )
         if "default" in self.tasks and not self.tasks["default"]:
             raise ValueError("the default task chain must name at least one endpoint")
@@ -281,6 +326,7 @@ class AppConfig:
             inherited = "" if self.tasks.get(task) else " (inherited from default)"
             blind = [n for n in chain if n in self.endpoints and not self.endpoints[n].can_see]
             seeing = [n for n in chain if n in self.endpoints and self.endpoints[n].can_see]
+            blind, seeing = self.labels(blind), self.labels(seeing)
             if blind and seeing:
                 out.append(
                     f"{task}{inherited}: {', '.join(blind)} cannot read images, so this task "

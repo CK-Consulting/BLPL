@@ -8,6 +8,7 @@ import {
   postJSON,
   putJSON,
 } from "../api";
+import { endpointNameProblem, newEndpointId } from "../endpointId";
 import { PasskeyInfo, enrolPasskey, passkeysAvailable } from "../passkey";
 import { CommitIdentitySettings } from "./GitSetup";
 import { HelpHeading } from "./Help";
@@ -159,21 +160,29 @@ function Endpoints({
     }
   };
 
-  const setModel = async (name: string, model: string) => {
+  // Every one of these names its endpoint by id. The name is what is shown,
+  // and the one thing here that can be edited without anything else moving.
+  const setModel = async (id: string, model: string) => {
     if (!model) return;
-    await save(data.endpoints.map((e) => (e.name === name ? { ...e, model } : e)));
+    await save(data.endpoints.map((e) => (e.id === id ? { ...e, model } : e)));
   };
 
-  const setVision = async (name: string, vision: boolean) => {
+  // The same endpoint under a new name: its key and every route to it stay,
+  // because neither was ever filed under the name.
+  const rename = async (id: string, name: string) => {
+    await save(data.endpoints.map((e) => (e.id === id ? { ...e, name } : e)));
+  };
+
+  const setVision = async (id: string, vision: boolean) => {
     // Clearing the flag on an endpoint a vision task still routes to would be
     // refused server-side; drop it from those routes here so the message is
     // about what you did rather than a reference you cannot see.
-    const endpoints = data.endpoints.map((e) => (e.name === name ? { ...e, vision } : e));
+    const endpoints = data.endpoints.map((e) => (e.id === id ? { ...e, vision } : e));
     if (!vision) {
       const tasks = Object.fromEntries(
         Object.entries(data.tasks)
           .filter(([t]) => data.vision_tasks.includes(t))
-          .map(([t, chain]) => [t, chain.filter((n) => n !== name)]),
+          .map(([t, chain]) => [t, chain.filter((i) => i !== id)]),
       );
       try {
         await putJSON("/api/settings/llm", { endpoints, tasks });
@@ -186,17 +195,18 @@ function Endpoints({
     await save(endpoints);
   };
 
-  const remove = async (name: string) => {
+  const remove = async (id: string) => {
     // Dropping an endpoint that a task still routes to would fail validation
     // server-side; clear it from the routes here so the message is about what
-    // you did, not about a stale reference you cannot see.
-    const endpoints = data.endpoints.filter((e) => e.name !== name);
+    // you did, not about a stale reference you cannot see. Its stored key and
+    // its place in any project's routes go with it, on the server: neither is
+    // something this screen holds to send.
+    const endpoints = data.endpoints.filter((e) => e.id !== id);
     const tasks = Object.fromEntries(
-      Object.entries(data.tasks).map(([t, chain]) => [t, chain.filter((n) => n !== name)]),
+      Object.entries(data.tasks).map(([t, chain]) => [t, chain.filter((i) => i !== id)]),
     );
     try {
       await putJSON("/api/settings/llm", { endpoints, tasks });
-      await del(`/api/settings/secrets/${name}`).catch(() => {});
       onChanged();
     } catch (e) {
       onError((e as Error).message);
@@ -214,14 +224,16 @@ function Endpoints({
       </p>
       {data.endpoints.map((ep) => (
         <EndpointRow
-          key={ep.name}
+          key={ep.id}
           endpoint={ep}
-          keyedAt={data.secrets.find((s) => s.provider === ep.name)?.updated_at}
-          onRemove={() => remove(ep.name)}
+          otherNames={data.endpoints.filter((e) => e.id !== ep.id).map((e) => e.name)}
+          keyedAt={data.secrets.find((s) => s.endpoint === ep.id)?.updated_at}
+          onRemove={() => remove(ep.id)}
           onChanged={onChanged}
           onError={onError}
           onModel={setModel}
           onVision={setVision}
+          onRename={rename}
         />
       ))}
       {adding ? (
@@ -232,12 +244,13 @@ function Endpoints({
           onAdd={async (ep, apiKey) => {
             await save([...data.endpoints, ep]);
             // Saved after the endpoint exists, because the secret is stored
-            // under the endpoint's name. A key typed to list models would
-            // otherwise be discarded on Add, and the endpoint would arrive
-            // unusable for the same reason it was unusable before.
+            // under the endpoint's id and refused for one that is not saved.
+            // A key typed to list models would otherwise be discarded on Add,
+            // and the endpoint would arrive unusable for the same reason it
+            // was unusable before.
             if (apiKey) {
               try {
-                await putJSON(`/api/settings/secrets/${ep.name}`, { value: apiKey });
+                await putJSON(`/api/settings/secrets/${ep.id}`, { value: apiKey });
                 onChanged();
               } catch (e) {
                 onError((e as Error).message);
@@ -247,7 +260,7 @@ function Endpoints({
           }}
         />
       ) : (
-        <button className="link" onClick={() => setAdding(true)} title="Add a named model connection; tasks are routed to endpoints by name">
+        <button className="link" onClick={() => setAdding(true)} title="Add a named model connection; task routing chooses among your endpoints">
           + Endpoint
         </button>
       )}
@@ -257,23 +270,32 @@ function Endpoints({
 
 function EndpointRow({
   endpoint,
+  otherNames,
   keyedAt,
   onRemove,
   onChanged,
   onError,
   onModel,
   onVision,
+  onRename,
 }: {
   endpoint: EndpointConfig;
+  /** The names of this person's other endpoints, which a new name may not repeat. */
+  otherNames: string[];
   keyedAt?: string;
   onRemove: () => void;
   onChanged: () => void;
   onError: (m: string) => void;
-  onModel: (name: string, model: string) => Promise<void>;
-  onVision: (name: string, vision: boolean) => Promise<void>;
+  onModel: (id: string, model: string) => Promise<void>;
+  onVision: (id: string, vision: boolean) => Promise<void>;
+  onRename: (id: string, name: string) => Promise<void>;
 }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  // null while the name is only being shown; the text of the box while it is
+  // being changed.
+  const [newName, setNewName] = useState<string | null>(null);
+  const nameProblem = newName === null ? null : endpointNameProblem(newName, otherNames);
   const [models, setModels] = useState<string[]>([]);
   // id → human label. Shown in the list; never what gets stored. A router
   // publishes "Google: Gemini 3.7 Flash" beside "google/gemini-3.7-flash", and
@@ -296,7 +318,8 @@ function EndpointRow({
       }>("/api/settings/llm/models", {
         kind: endpoint.kind,
         base_url: endpoint.base_url,
-        name: endpoint.name,
+        // A saved endpoint is asked with its stored key, found by its id.
+        id: endpoint.id,
       });
       setModels(r.models);
       setLabels(r.labels ?? {});
@@ -312,7 +335,7 @@ function EndpointRow({
   const setKey = async () => {
     setBusy(true);
     try {
-      await putJSON(`/api/settings/secrets/${endpoint.name}`, { value });
+      await putJSON(`/api/settings/secrets/${endpoint.id}`, { value });
       setValue("");
       onChanged();
     } catch (e) {
@@ -325,7 +348,41 @@ function EndpointRow({
   return (
     <div className="endpoint-row">
       <div className="endpoint-top">
-        <strong className="mono">{endpoint.name}</strong>
+        {newName === null ? (
+          <>
+            <strong className="mono">{endpoint.name}</strong>
+            <button
+              className="link"
+              onClick={() => setNewName(endpoint.name)}
+              title="Change what this endpoint is called. Its key and the tasks routed to it stay as they are."
+            >
+              rename
+            </button>
+          </>
+        ) : (
+          <form
+            className="row"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (nameProblem) return;
+              if (newName !== endpoint.name) await onRename(endpoint.id, newName);
+              setNewName(null);
+            }}
+          >
+            <input
+              autoFocus
+              aria-label={`New name for ${endpoint.name}`}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <button type="submit" disabled={Boolean(nameProblem)} title={nameProblem ?? "Save the new name"}>
+              Save name
+            </button>
+            <button type="button" className="link" onClick={() => setNewName(null)}>
+              Cancel
+            </button>
+          </form>
+        )}
         <span className="chip">
           <span className="mono">{endpoint.kind}</span>
         </span>
@@ -333,7 +390,7 @@ function EndpointRow({
           <select
             title="The model this endpoint uses"
             value={models.includes(endpoint.model) ? endpoint.model : ""}
-            onChange={(e) => onModel(endpoint.name, e.target.value)}
+            onChange={(e) => onModel(endpoint.id, e.target.value)}
           >
             <option value="">
               {endpoint.model ? `${endpoint.model} (not offered)` : "choose a model…"}
@@ -358,7 +415,7 @@ function EndpointRow({
           <input
             type="checkbox"
             checked={endpoint.vision}
-            onChange={(e) => onVision(endpoint.name, e.target.checked)}
+            onChange={(e) => onVision(endpoint.id, e.target.checked)}
           />{" "}
           reads images
         </label>
@@ -371,6 +428,9 @@ function EndpointRow({
           Remove
         </button>
       </div>
+      {newName !== null && nameProblem && newName !== endpoint.name && (
+        <div className="gate-error">{nameProblem}</div>
+      )}
       {endpoint.base_url && (
         // Shown prominently on purpose: a custom base URL is where your design
         // documents actually go, and that is worth seeing at a glance.
@@ -402,7 +462,7 @@ function EndpointRow({
           <div className="muted small">
             {endpoint.model} {canSee ? "can" : "cannot"} read images, but this
             endpoint is marked {endpoint.vision ? "vision-capable" : "text-only"}.{" "}
-            <button className="link" onClick={() => onVision(endpoint.name, canSee)}>
+            <button className="link" onClick={() => onVision(endpoint.id, canSee)}>
               mark it {canSee ? "vision-capable" : "text-only"}
             </button>
           </div>
@@ -457,8 +517,9 @@ function NewEndpoint({
   const [apiKey, setApiKey] = useState("");
 
   const compatible = kind === "openai-compatible";
-  const clash = existing.includes(name);
-  const ok = name && !clash && (!compatible || baseUrl);
+  // Said only once something has been typed: an empty box is not yet a mistake.
+  const nameProblem = name ? endpointNameProblem(name, existing) : null;
+  const ok = name && !nameProblem && (!compatible || baseUrl);
 
   // Ollama needs no key, so it is the one kind that cannot be locked out of
   // its own model list by an auth setting that does not apply to it.
@@ -478,7 +539,7 @@ function NewEndpoint({
         detail?: string;
       }>(
         "/api/settings/llm/models",
-        { kind, base_url: baseUrl, name, api_key: apiKey },
+        { kind, base_url: baseUrl, api_key: apiKey },
       );
       setModels(r.models);
       setLabels(r.labels ?? {});
@@ -501,7 +562,7 @@ function NewEndpoint({
         <input
           placeholder="name (e.g. local-qwen)"
           aria-label="Endpoint name"
-          title="A name of your choosing; task routing refers to it"
+          title="A name of your choosing, shown wherever this endpoint is listed. It can be changed later."
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -587,7 +648,7 @@ function NewEndpoint({
         <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} /> can read
         images and PDF pages
       </label>
-      {clash && <div className="gate-error">an endpoint named {name} already exists</div>}
+      {nameProblem && <div className="gate-error">{nameProblem}</div>}
       <div className="row">
         <button
           disabled={!ok}
@@ -595,6 +656,7 @@ function NewEndpoint({
           onClick={() =>
             onAdd(
               {
+                id: newEndpointId(),
                 name,
                 kind,
                 model,
@@ -668,8 +730,9 @@ function Routing({
   // again — and it put "revert this task to the default" one accidental click
   // away, since removing the last endpoint is indistinguishable from clearing
   // the route.
-  const setRank = (task: string, name: string, rank: number) => {
-    const chain = chainOf(task).filter((n) => n !== name);
+  // A chain is a list of endpoint ids; the names are looked up to show them.
+  const setRank = (task: string, id: string, rank: number) => {
+    const chain = chainOf(task).filter((i) => i !== id);
     if (rank <= 0) {
       // Explicit removal, and never silently a reset: a task keeps its own
       // route until the last endpoint is taken out of it, and that case is
@@ -683,7 +746,7 @@ function Routing({
       save({ [task]: chain });
       return;
     }
-    chain.splice(Math.min(rank, chain.length + 1) - 1, 0, name);
+    chain.splice(Math.min(rank, chain.length + 1) - 1, 0, id);
     save({ [task]: chain });
   };
 
@@ -719,7 +782,7 @@ function Routing({
         // an error whose only fix was an edit the screen had removed.
         const inChain = new Set(chain);
         const offered = data.endpoints.filter(
-          (e) => !visionTask || e.vision || inChain.has(e.name),
+          (e) => !visionTask || e.vision || inChain.has(e.id),
         );
         const hidden = data.endpoints.length - offered.length;
         return (
@@ -735,14 +798,14 @@ function Routing({
             <div className="muted small">{TASK_HELP[task]}</div>
             <div className="rank-list">
               {offered.map((ep) => {
-                const at = chain.indexOf(ep.name);
+                const at = chain.indexOf(ep.id);
                 const used = at >= 0;
                 return (
-                  <div className={`rank-row ${used ? "on" : ""}`} key={ep.name}>
+                  <div className={`rank-row ${used ? "on" : ""}`} key={ep.id}>
                     <select
                       aria-label={`priority of ${ep.name} for ${task}`}
                       value={used ? String(at + 1) : "0"}
-                      onChange={(e) => setRank(task, ep.name, Number(e.target.value))}
+                      onChange={(e) => setRank(task, ep.id, Number(e.target.value))}
                     >
                       <option value="0">not used</option>
                       {Array.from({ length: used ? chain.length : chain.length + 1 }, (_, i) => (
@@ -759,7 +822,7 @@ function Routing({
                         cannot see
                       </span>
                     )}
-                    {(data.endpoint_capabilities?.[ep.name] ?? []).map((c) => (
+                    {(data.endpoint_capabilities?.[ep.id] ?? []).map((c) => (
                       <span
                         className={`cap ${CAP_CLASS[c] ?? ""}`}
                         key={c}

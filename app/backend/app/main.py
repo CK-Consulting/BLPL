@@ -886,22 +886,27 @@ def complete_onboarding(
     endpoint_name = body.provider
     _check_egress([egress.Target(endpoint_name, info.kind, body.base_url.strip() or info.base_url)])
     cfg = llmconfig.load(session, user)
-    cfg.endpoints[endpoint_name] = appconfig.Endpoint(
+    # The name is what the person sees; everything below refers to the
+    # endpoint by its id. One of this name left by a setup that did not
+    # finish is this endpoint again, not a second one.
+    endpoint_id = llmconfig.id_named(cfg, endpoint_name) or llmconfig.new_id()
+    cfg.endpoints[endpoint_id] = appconfig.Endpoint(
         name=endpoint_name,
         kind=info.kind,
         model=body.model.strip() or info.default_model,
         base_url=body.base_url.strip() or info.base_url,
         auth="vault" if info.needs_key else "none",
         vision=info.vision,
+        id=endpoint_id,
     )
     # Route everything here for now. One provider is the whole point of the
     # setup screen; splitting tasks across several is a Settings decision made
     # once there is more than one to split between.
-    cfg.tasks["default"] = [endpoint_name]
+    cfg.tasks["default"] = [endpoint_id]
     llmconfig.save(session, user, cfg)
 
     if info.needs_key:
-        keystore.put(session, master_key, user, endpoint_name, body.api_key)
+        keystore.put(session, master_key, user, endpoint_id, body.api_key)
 
     # The address other people seal project keys to. Made here rather than on
     # first use because "has finished setting up" and "can be shared with"
@@ -1199,8 +1204,12 @@ def get_settings(
         # has_key answers "will a run on this endpoint start", and it is about
         # THIS user: another user having a key for the same endpoint tells you
         # nothing about whether yours will run.
+        #
+        # `id` is the endpoint: every chain below, every key and every request
+        # about an endpoint names it by that. `name` is what to show.
         "endpoints": [
             {
+                "id": endpoint_id,
                 "name": ep.name,
                 "kind": ep.kind,
                 "model": ep.resolved_model(),
@@ -1213,9 +1222,9 @@ def get_settings(
                 "context_tokens": ep.context_tokens,
                 "max_output_tokens": ep.max_output_tokens,
                 "needs_key": ep.needs_key,
-                "has_key": not ep.needs_key or ep.name in with_keys,
+                "has_key": not ep.needs_key or endpoint_id in with_keys,
             }
-            for ep in cfg.endpoints.values()
+            for endpoint_id, ep in cfg.endpoints.items()
         ],
         # Two maps, because they answer different questions and conflating them
         # deadlocked the settings screen.
@@ -1251,8 +1260,11 @@ def get_settings(
         # Presence and timestamps only, and only this user's. The values never
         # leave the database except into a subprocess environment.
         "secrets": [
-            {"provider": m.endpoint, "updated_at": m.updated_at}
+            {"endpoint": m.endpoint, "updated_at": m.updated_at}
             for m in keystore.list_meta(session, user)
+            # A key whose endpoint is gone is not one the screen can show
+            # against anything.
+            if m.endpoint in cfg.endpoints
         ],
         # Shows Settings -> Admin; every admin route checks for itself.
         "is_admin": instanceroles.is_admin(session, user),
@@ -1280,7 +1292,9 @@ class ProbeBody(BaseModel):
 
     kind: str
     base_url: str = ""
-    name: str = ""
+    #: The saved endpoint being edited, if there is one: its stored key is
+    #: used when none is typed, and its kind and URL when those are left out.
+    id: str = ""
     api_key: str = ""
 
 
@@ -1309,9 +1323,9 @@ def probe_models(
     empty list. A server that is down still has models; it just is not saying
     which, and those two answers must not look the same in a dropdown.
     """
-    kind, base_url, name = body.kind, body.base_url, body.name
-    if name:
-        saved = llmconfig.load(session, user).endpoints.get(name)
+    kind, base_url, endpoint_id = body.kind, body.base_url, body.id
+    if endpoint_id:
+        saved = llmconfig.load(session, user).endpoints.get(endpoint_id)
         if saved is not None:
             kind = kind or saved.kind
             base_url = base_url or saved.base_url
@@ -1320,7 +1334,7 @@ def probe_models(
     # before it is committed — and a replacement can be verified before it
     # replaces one that currently works.
     key = body.api_key or (
-        keystore.get(session, master_key, user, name) if name else None
+        keystore.get(session, master_key, user, endpoint_id) if endpoint_id else None
     )
     headers: dict[str, str] = {}
     field = "data"
@@ -1414,10 +1428,11 @@ def _endpoint_capabilities(cfg) -> dict[str, list[str]]:
     against a server on the same host or LAN. Hosted providers are skipped —
     probing them is a billable call and their catalogues are documented.
 
-    An endpoint missing from the result is *unknown*, not incapable.
+    An endpoint missing from the result is *unknown*, not incapable. Keyed by
+    endpoint id, as the config is.
     """
     out: dict[str, list[str]] = {}
-    for name, ep in cfg.endpoints.items():
+    for endpoint_id, ep in cfg.endpoints.items():
         if ep.kind not in ("ollama", "openai-compatible"):
             continue
         model = ep.resolved_model()
@@ -1433,7 +1448,7 @@ def _endpoint_capabilities(cfg) -> dict[str, list[str]]:
                 url = _normalise_base(ep.base_url).rstrip("/") + "/models"
             caps = _model_capabilities(ep.kind, url, [model], {})
             if caps.get(model):
-                out[name] = caps[model]
+                out[endpoint_id] = caps[model]
         except Exception:
             continue
     return out
@@ -1533,6 +1548,11 @@ def _normalise_base(base: str) -> str:
 
 
 class EndpointBody(BaseModel):
+    #: Which endpoint this is. The id of a saved endpoint edits that endpoint,
+    #: whatever else changed, its name included. A new endpoint carries the id
+    #: its creator chose for it (a UUID), so that the task chains in the same
+    #: request can refer to it; left empty, one is made here.
+    id: str = ""
     name: str
     kind: str
     model: str = ""
@@ -1555,6 +1575,7 @@ class LlmSettingsBody(BaseModel):
     """
 
     endpoints: list[EndpointBody] | None = None
+    #: task → endpoint ids, first tried first.
     tasks: dict[str, list[str]] | None = None
 
 
@@ -1568,8 +1589,14 @@ def put_llm_settings(
 
     if body.endpoints is not None:
         _check_egress([egress.Target(e.name, e.kind, e.base_url or "") for e in body.endpoints])
-        cfg.endpoints = {
-            e.name: appconfig.Endpoint(
+        endpoints: dict[str, appconfig.Endpoint] = {}
+        for e in body.endpoints:
+            endpoint_id = e.id or llmconfig.new_id()
+            if endpoint_id in endpoints:
+                raise HTTPException(
+                    status_code=400, detail=f"endpoint id {endpoint_id!r} appears twice"
+                )
+            endpoints[endpoint_id] = appconfig.Endpoint(
                 name=e.name,
                 kind=e.kind,
                 model=e.model,
@@ -1578,8 +1605,15 @@ def put_llm_settings(
                 vision=e.vision,
                 context_tokens=e.context_tokens,
                 max_output_tokens=e.max_output_tokens,
+                id=endpoint_id,
             )
-            for e in body.endpoints
+        cfg.endpoints = endpoints
+        # A chain is not sent with every save. An endpoint deleted here is
+        # taken out of the chains that were not, or the save would be refused
+        # for routing to an endpoint the same request removed.
+        cfg.tasks = {
+            t: kept for t, chain in cfg.tasks.items()
+            if (kept := [i for i in chain if i in endpoints])
         }
     if body.tasks is not None:
         # Merge. An empty chain means "unset this task, let it inherit again",
@@ -2161,29 +2195,37 @@ def remove_admin_egress_host(host: str,
                                             f"{host}: no longer allowed for every run")}
 
 
-@app.put("/api/settings/secrets/{provider}")
+@app.put("/api/settings/secrets/{endpoint_id}")
 def put_secret(
-    provider: str,
+    endpoint_id: str,
     body: SecretBody,
     user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope),
     master_key: bytes = Depends(require_master_key),
 ) -> dict:
-    """Store one of *this user's* keys. The path parameter is an endpoint name."""
+    """Store one of *this user's* keys. The path parameter is an endpoint id.
+
+    The endpoint has to be one of theirs and saved already. A key filed under
+    anything else is a key nothing will ever read: it used to be filed under
+    whatever name the path carried, and a name that did not match an endpoint
+    exactly was stored without complaint and never used.
+    """
+    if endpoint_id not in llmconfig.load(session, user).endpoints:
+        raise HTTPException(status_code=404, detail="no such endpoint; save it before its key")
     try:
-        keystore.put(session, master_key, user, provider, body.value)
+        keystore.put(session, master_key, user, endpoint_id, body.value)
     except (ValueError, keystore.KeystoreError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"ok": True, "provider": provider}
+    return {"ok": True, "endpoint": endpoint_id}
 
 
-@app.delete("/api/settings/secrets/{provider}")
+@app.delete("/api/settings/secrets/{endpoint_id}")
 def delete_secret(
-    provider: str,
+    endpoint_id: str,
     user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope),
 ) -> dict:
-    return {"ok": True, "removed": keystore.delete(session, user, provider)}
+    return {"ok": True, "removed": keystore.delete(session, user, endpoint_id)}
 
 
 @app.get("/api/library-policy")
@@ -4611,7 +4653,11 @@ def get_project_routing(
     return {
         "project_id": project_id,
         "tasks": list(appconfig.KNOWN_TASKS),
-        "endpoints": sorted(defaults.endpoints),
+        # Chains below are lists of endpoint ids; this says what to call each.
+        "endpoints": sorted(
+            ({"id": i, "name": ep.name} for i, ep in defaults.endpoints.items()),
+            key=lambda e: e["name"],
+        ),
         "defaults": {t: list(c) for t, c in defaults.tasks.items()},
         "overrides": llmconfig.project_overrides(session, user, project.id),
     }
@@ -7521,18 +7567,24 @@ def chat_endpoints(project_id: str, user: User = Depends(require_onboarded),
     Named separately from /api/settings because the picker beside the
     conversation list is asking a narrower question — not "what exists" but
     "what could answer this" — and an endpoint with no key cannot.
+
+    Resolved for this project, as a turn is. Read from the account's routes
+    alone, the picker offered a project that routes chat elsewhere the
+    endpoints its turns would then refuse.
     """
-    cfg = llmconfig.load(session, user)
+    cfg = llmconfig.load(session, user, _project_or_404(session, user, project_id).id)
     with_keys = keystore.endpoints_with_keys(session, user)
     chain = llm_resolver.resolve_chain(cfg, with_keys, "chat")
     caps = _endpoint_capabilities(cfg)
     return {
         "endpoints": [
             {
+                # What a turn names its endpoint by; `name` is what to show.
+                "id": rp.id,
                 "name": rp.name,
                 "model": rp.model,
                 "kind": rp.provider,
-                "capabilities": caps.get(rp.name, []),
+                "capabilities": caps.get(rp.id, []),
                 "default": i == 0,
             }
             for i, rp in enumerate(chain)
@@ -7859,14 +7911,14 @@ def _chat_chain(
     with_keys = keystore.endpoints_with_keys(session, user)
     out: list[chat_mod.Endpoint] = []
     for rp in llm_resolver.resolve_chain(cfg, with_keys, task):
-        name = rp.name or rp.provider
         out.append(
             chat_mod.Endpoint(
-                name=name,
+                name=rp.name or rp.provider,
                 kind=rp.provider,  # type: ignore[arg-type]
                 model=rp.model,
-                api_key=keystore.get(session, master_key, user, name) if rp.needs_key else None,
+                api_key=keystore.get(session, master_key, user, rp.id) if rp.needs_key else None,
                 base_url=rp.base_url or None,
+                id=rp.id,
             )
         )
     return out
@@ -7891,7 +7943,7 @@ def _chat_endpoint(
     except llm_resolver.NoUsableProvider as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     key = (
-        keystore.get(session, master_key, user, primary.name or primary.provider)
+        keystore.get(session, master_key, user, primary.id)
         if primary.needs_key
         else None
     )
@@ -7901,6 +7953,7 @@ def _chat_endpoint(
         model=primary.model,
         api_key=key,
         base_url=primary.base_url or None,
+        id=primary.id,
     )
 
 
@@ -7921,13 +7974,14 @@ def _cred_resolver():
     return CredResolver()
 
 
-# Windows discovered from a server, by endpoint name. A window does not change
+# Windows discovered from a server, by endpoint id. A window does not change
 # while a server is up, and asking again per turn would pay a round trip to
-# learn the same number.
+# learn the same number. By id, not by name: this dict is the whole process's,
+# and two people who each called an endpoint "local" read each other's window.
 _DISCOVERED_CONTEXT: dict[str, int] = {}
 
 
-def _context_of(session: Session, user: User, master_key: bytes, endpoint_name: str) -> int:
+def _context_of(session: Session, user: User, master_key: bytes, endpoint_id: str) -> int:
     """This endpoint's context window: declared, discovered, or inferred.
 
     Discovery happens here rather than on the Endpoint itself, because this is a
@@ -7936,23 +7990,23 @@ def _context_of(session: Session, user: User, master_key: bytes, endpoint_name: 
     one thing and a router lists thousands, and pulling a catalogue to find a
     single row is not a way to learn a number that does not change.
     """
-    declared = llmconfig.load(session, user).endpoint(endpoint_name)
+    declared = llmconfig.load(session, user).endpoint(endpoint_id)
     if declared is None:
         return 0
     if declared.context_tokens:
         return int(declared.context_tokens)
-    if endpoint_name in _DISCOVERED_CONTEXT:
-        return _DISCOVERED_CONTEXT[endpoint_name]
+    if endpoint_id in _DISCOVERED_CONTEXT:
+        return _DISCOVERED_CONTEXT[endpoint_id]
     if declared.kind in ("openai-compatible", "vllm") and declared.base_url:
         found, _ = limits.describe(
             declared.base_url,
-            keystore.get(session, master_key, user, endpoint_name)
+            keystore.get(session, master_key, user, endpoint_id)
             if declared.needs_key
             else None,
             declared.resolved_model(),
         )
         if found:
-            _DISCOVERED_CONTEXT[endpoint_name] = int(found)
+            _DISCOVERED_CONTEXT[endpoint_id] = int(found)
             return int(found)
     return declared.context
 
@@ -7976,20 +8030,20 @@ def _task_endpoints(
     cfg = llmconfig.load(session, user)
 
     def build(rp) -> chat_mod.Endpoint:
-        name = rp.name or rp.provider
         # Carry the declared cap across. Without it the limits module fell
         # straight back to inference for every endpoint, so an override nobody
         # could set was also an override nobody would have felt.
-        declared = cfg.endpoint(name)
+        declared = cfg.endpoint(rp.id)
         return chat_mod.Endpoint(
-            name=name,
+            name=rp.name or rp.provider,
             kind=rp.provider,  # type: ignore[arg-type]
             model=rp.model,
             api_key=(
-                keystore.get(session, master_key, user, name) if rp.needs_key else None
+                keystore.get(session, master_key, user, rp.id) if rp.needs_key else None
             ),
             base_url=rp.base_url or None,
             max_output_tokens=declared.max_output_tokens if declared else None,
+            id=rp.id,
         )
 
     chain = [
@@ -8007,7 +8061,7 @@ def _task_endpoints(
     if task in appconfig.VISION_TASKS:
         seeing = []
         for ep in _chat_chain(session, user, master_key, project_row_id=project_row_id):
-            declared = cfg.endpoint(ep.name)
+            declared = cfg.endpoint(ep.id)
             if declared is not None and declared.can_see:
                 seeing.append(ep)
         return seeing
@@ -8306,7 +8360,8 @@ class ChatInput(BaseModel):
     # than trusted from the client, so the transcript cannot be made to claim a
     # file is something it is not.
     attachments: list[str] = []
-    # Which endpoint should answer, overriding the routed order for this turn.
+    # Which endpoint should answer, by its id as /chat/endpoints lists it,
+    # overriding the routed order for this turn.
     # A per-turn choice rather than a stored setting: "ask the big model about
     # this one" is a decision about a question, not a change of configuration,
     # and having it silently persist is how people end up billing a frontier
@@ -8386,18 +8441,19 @@ async def start_chat_turn(
     chain = _chat_chain(session, user, master_key, project_row_id=_chat_project)
     endpoint = _chat_endpoint(session, user, master_key, _chat_project)
     if payload.endpoint:
-        chosen = next((e for e in chain if e.name == payload.endpoint), None)
+        # An endpoint id, as /chat/endpoints lists them.
+        chosen = next((e for e in chain if e.id == payload.endpoint), None)
         if chosen is None:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"{payload.endpoint!r} is not routed to chat, or has no key. "
-                    f"Available: {[e.name for e in chain]}"
+                    "the endpoint chosen for this turn is not routed to chat, or has no "
+                    f"key. Available: {[e.name for e in chain]}"
                 ),
             )
         endpoint = chosen
     # The rest of the chain still backs it up, in its configured order.
-    fallbacks = tuple(e for e in chain if e.name != endpoint.name)
+    fallbacks = tuple(e for e in chain if e.id != endpoint.id)
     conv.append("user", payload.content, {"blocks": blocks})
     try:
         turn_id = chat_sessions.start(
@@ -8411,7 +8467,7 @@ async def start_chat_turn(
                 # the declared config rather than guessed from the wire name,
                 # so a self-hosted model started with a 1M window is treated as
                 # having one.
-                context=_context_of(session, user, master_key, endpoint.name),
+                context=_context_of(session, user, master_key, endpoint.id),
                 sandbox=_sandbox_for(session, user, project_id),
                 usage_ledger=_blpl_dir(session, user, project_id) / "llm_usage.jsonl",
                 creds=_cred_resolver(),
@@ -8442,7 +8498,8 @@ async def start_chat_turn(
         )
     except chat_mod.ProposalError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {"turn_id": turn_id, "model": endpoint.model, "endpoint": endpoint.name}
+    return {"turn_id": turn_id, "model": endpoint.model, "endpoint": endpoint.name,
+            "endpoint_id": endpoint.id}
 
 
 @app.get("/api/projects/{project_id}/chat/{turn_id}/events")
@@ -8739,7 +8796,7 @@ def _inject_llm_env(
     """Add the resolved LLM fallback chain and its keys to an environment.
 
     Each endpoint's key goes into its *own* variable, named by the chain entry
-    (``BLPL_LLM_KEY__<NAME>``). One shared ANTHROPIC_API_KEY could not express
+    (``BLPL_LLM_KEY__<ID>``). One shared ANTHROPIC_API_KEY could not express
     two Anthropic endpoints on different accounts, which is exactly what the
     endpoint registry exists to allow. The provider-wide variables are still set
     from the primary so anything reading the SDK defaults keeps working.
@@ -8761,7 +8818,7 @@ def _inject_llm_env(
     for rp in chain:
         if not rp.needs_key:
             continue
-        key = keystore.get(session, master_key, user, rp.name or rp.provider)
+        key = keystore.get(session, master_key, user, rp.id)
         if key is None:
             continue
         env[rp.key_env] = key
@@ -8775,7 +8832,11 @@ def _inject_llm_env(
         [
             {
                 "provider": rp.provider,
+                # The name, for a log line or a report someone will read; the
+                # id is what the endpoint is, and what its key variable is
+                # named after.
                 "endpoint": rp.name,
+                "id": rp.id,
                 "model": rp.model,
                 "base_url": rp.base_url,
                 "key_env": rp.key_env if rp.needs_key else "",

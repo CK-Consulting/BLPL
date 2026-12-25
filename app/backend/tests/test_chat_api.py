@@ -35,7 +35,7 @@ from blpl.core.llm_chat import (
     ToolResultBlock,
     ToolUseBlock,
 )
-from conftest import give_endpoint, sign_in, init_body
+from conftest import give_endpoint, key_url, sign_in, init_body
 
 
 # -- fixtures -----------------------------------------------------------------
@@ -458,7 +458,7 @@ def chat_client(client):
 def _ready(chat_client) -> None:
     sign_in(chat_client)
     give_endpoint()
-    chat_client.put("/api/settings/secrets/anthropic", json={"value": "sk-test"})
+    chat_client.put(key_url("anthropic"), json={"value": "sk-test"})
     chat_client.post("/api/projects/init", json=init_body("scratch"))
     chat_client.put("/api/projects/scratch/files/overview.md", json={"content": "# Board\n"})
 
@@ -495,6 +495,47 @@ def test_a_chat_turn_streams_and_persists_both_sides(chat_client, monkeypatch) -
     roles = [e["role"] for e in convo["events"]]
     assert roles == ["user", "assistant"]
     assert convo["events"][1]["content"] == "Use a 10uF bulk cap."
+
+
+def test_the_picker_lists_endpoints_by_id_and_a_turn_asks_for_one_by_it(
+    chat_client, monkeypatch
+) -> None:
+    """The picker beside the conversation shows names and sends an id. A name
+    is not accepted in its place: it is a label its owner can change between
+    the list being read and the turn being sent."""
+    _script(monkeypatch, [[TextDelta("ok"), Done("end_turn", Msg.assistant("ok"))]])
+    _ready(chat_client)
+    big = give_endpoint(name="big", kind="openai", tasks={"chat": ["anthropic", "big"]})
+    chat_client.put(key_url("big"), json={"value": "sk-big"})
+
+    listed = chat_client.get("/api/projects/scratch/chat/endpoints").json()["endpoints"]
+    assert [(e["name"], e["default"]) for e in listed] == [("anthropic", True), ("big", False)]
+    assert listed[1]["id"] == big and listed[0]["id"] not in ("anthropic", big)
+
+    filename = _new_conversation(chat_client)
+    url = f"/api/projects/scratch/conversations/{filename}/chat"
+    by_name = chat_client.post(url, json={"content": "hello", "endpoint": "big"})
+    assert by_name.status_code == 400 and "['anthropic', 'big']" in by_name.json()["detail"]
+
+    started = chat_client.post(url, json={"content": "hello", "endpoint": big})
+    assert started.status_code == 200, started.text
+    assert (started.json()["endpoint"], started.json()["endpoint_id"]) == ("big", big)
+    _drain(chat_client, started.json()["turn_id"])
+
+
+def test_the_picker_offers_what_this_project_routes_chat_to(chat_client) -> None:
+    """A turn is resolved with the project's routes. The picker read the
+    account's alone, so a project that routes chat elsewhere was offered
+    endpoints its turns would refuse, and not the one they would use."""
+    _ready(chat_client)
+    big = give_endpoint(name="big", kind="openai", tasks={})
+    chat_client.put(key_url("big"), json={"value": "sk-big"})
+    assert chat_client.put(
+        "/api/projects/scratch/routing", json={"tasks": {"chat": [big]}}
+    ).status_code == 200
+
+    listed = chat_client.get("/api/projects/scratch/chat/endpoints").json()["endpoints"]
+    assert [e["name"] for e in listed] == ["big"]
 
 
 def test_the_question_survives_a_failing_turn(chat_client, monkeypatch) -> None:
@@ -686,7 +727,7 @@ def test_chat_needs_a_provider_key_and_a_real_conversation(chat_client, monkeypa
     )
     assert r.status_code == 400 and "key" in r.json()["detail"].lower()
 
-    chat_client.put("/api/settings/secrets/anthropic", json={"value": "sk-test"})
+    chat_client.put(key_url("anthropic"), json={"value": "sk-test"})
     assert (
         chat_client.post(
             "/api/projects/scratch/conversations/does-not-exist.jsonl/chat", json={"content": "hi"}

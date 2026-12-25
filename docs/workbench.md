@@ -23,33 +23,30 @@ Each tool carries its own approval rule (`approval` in `app/backend/app/agent/re
 
 ## Endpoints and per-task routing
 
-`blpl.toml` declares named **endpoints** — a kind (`anthropic`, `openai`,
-`openai-compatible`, `ollama`), a model, optionally a base URL — and routes
-**tasks** to them in fallback order:
+An **endpoint** is a place to send a model request: a kind (`anthropic`,
+`openai`, `openai-compatible`, `ollama`), a model, optionally a base URL. Each
+person adds their own in **Settings → AI model providers/endpoints** and routes
+**tasks** to them, in fallback order, in **Settings → Task routing**. A project
+can route a task somewhere else in its own settings. One person's setup might
+read:
 
-```toml
-[llm.endpoints.claude-main]
-kind = "anthropic"
-model = "claude-opus-5"
+| Task | Tried first | Then |
+|---|---|---|
+| `chat` | `claude-main` | |
+| `stage0` | `local-qwen` | `claude-main` |
+| `vision` | `claude-main` | |
+| `review_panel` | `claude-main` | `local-qwen` |
 
-[llm.endpoints.local-qwen]
-kind = "openai-compatible"
-base_url = "http://127.0.0.1:8080/v1"
-model = "qwen3-coder-30b"
-auth = "none"
-
-[llm.tasks]
-chat = ["claude-main"]
-stage0 = ["local-qwen", "claude-main"]
-vision = ["claude-main"]
-review_panel = ["claude-main", "local-qwen"]
-```
-
-Names matter because there can be several endpoints of one kind — two accounts,
-three local servers — and each carries its own key in the vault under its own
-name. Keys are never in this file. A task that reads images cannot be routed to
-an endpoint that cannot see; the config refuses to load rather than silently
-extracting nothing.
+An endpoint is known by an id it is given when it is added. Its name is what
+you call it, and nothing else: routes and keys refer to the id, so **rename**
+changes the label and leaves the key and every route where they were. Names
+have to differ within your own endpoints, because a list of two called `local`
+cannot be read. There can be several endpoints of one kind, two accounts or
+three local servers, and each has its own key, stored encrypted and never
+shown again. Removing an endpoint removes its key and takes it out of every
+route, the per-project ones included. A task that reads images cannot be
+routed to an endpoint that cannot see; the save is refused rather than
+silently extracting nothing.
 
 `review_panel` is the exception to fallback order: every entry runs.
 

@@ -48,8 +48,9 @@ class VaultError(RuntimeError):
 def encrypt_secret(key: bytes, endpoint: str, value: str) -> tuple[bytes, bytes]:
     """Seal one secret. Returns (nonce, ciphertext).
 
-    The endpoint name is the associated data: authenticated but not encrypted, so
-    the ciphertext is cryptographically bound to the row it belongs to.
+    ``endpoint`` is the associated data: authenticated but not encrypted, so
+    the ciphertext is cryptographically bound to the row it belongs to. It is
+    the endpoint's id (see keystore), or a git endpoint's name (gitstore).
     """
     _check_key(key)
     nonce = os.urandom(_NONCE_LEN)
@@ -59,7 +60,7 @@ def encrypt_secret(key: bytes, endpoint: str, value: str) -> tuple[bytes, bytes]
 
 def decrypt_secret(key: bytes, endpoint: str, nonce: bytes, ciphertext: bytes) -> str:
     """Open one secret. Raises VaultError if the key is wrong, the data is
-    corrupt, or the endpoint name does not match what was sealed in."""
+    corrupt, or ``endpoint`` is not what was sealed in."""
     _check_key(key)
     try:
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, endpoint.encode("utf-8"))

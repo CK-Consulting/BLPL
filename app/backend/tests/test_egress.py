@@ -338,18 +338,18 @@ CUSTOM = {"endpoints": [{"name": "mine", "kind": "openai-compatible",
 
 
 def test_saving_a_members_own_endpoint_needs_nobody_else(client, monkeypatch):
-    from conftest import enqueue_only, init_body, queued_env, sign_in
+    from conftest import enqueue_only, init_body, put_llm, queued_env, sign_in
 
     sign_in(client)
     monkeypatch.setenv("BLPL_RUNS_IN_WORKSPACE", "1")
     monkeypatch.setattr(egress.socket, "getaddrinfo", lambda *a, **k: _public(None))
-    assert client.put("/api/settings/llm", json=CUSTOM).status_code == 200
+    assert put_llm(client, CUSTOM).status_code == 200
     client.post("/api/projects/init", json=init_body("scratch"))
     enqueue_only(client, "/api/projects/scratch/stages/stage1")
     assert "llm.example.net" in queued_env("scratch")["HDM_LLM_CHAIN"]
     bad = {**CUSTOM, "endpoints": [{**CUSTOM["endpoints"][0],
                                     "base_url": "http://llm.example.net/v1"}]}
-    r = client.put("/api/settings/llm", json=bad)
+    r = put_llm(client, bad)
     assert r.status_code == 400 and "HTTPS on port 443" in r.json()["detail"]
     assert "ask the operator" not in r.text
 

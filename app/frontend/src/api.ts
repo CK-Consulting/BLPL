@@ -327,11 +327,18 @@ export type LockState = { unlocked: boolean; has_passphrase: boolean };
  *  token from another Clerk instance, or a misconfigured issuer. */
 export type Me = { id: number; clerk_user_id: string; email: string };
 
-export type SecretMeta = { provider: string; updated_at: string };
+/** A stored key: which endpoint it is for, by the endpoint's id, and when it
+ *  last changed. Never the key. */
+export type SecretMeta = { endpoint: string; updated_at: string };
 
 /** A named place to send an LLM request. Several of one kind is normal — each
- *  keeps its own key, under its own name. */
+ *  keeps its own key. */
 export type EndpointConfig = {
+  /** What the endpoint is. Routes, keys and every request about it use this;
+   *  it never changes. */
+  id: string;
+  /** What its owner calls it. Shown, and nothing more: it can be changed
+   *  without touching a route or a key. Unique among one person's endpoints. */
   name: string;
   kind: string;
   model: string;
@@ -352,13 +359,15 @@ export type Settings = {
    * own and inherits `default` — which is a different statement from routing it
    * explicitly, and the distinction is load-bearing: echoing an inherited value
    * back as an explicit route is what deadlocked this screen.
+   *
+   * A chain is a list of endpoint ids, here and in `effective`.
    */
   tasks: Record<string, string[]>;
   /** What each task resolves to today, fallbacks applied. For display. */
   effective: Record<string, string[]>;
   /** Configurations that are legal but will fail at request time. */
   warnings: string[];
-  /** endpoint name → what its chosen model can do, where the server will say. */
+  /** endpoint id → what its chosen model can do, where the server will say. */
   endpoint_capabilities: Record<string, string[]>;
   known_kinds: string[];
   known_tasks: string[];
@@ -839,9 +848,11 @@ export type RunOption = {
 export type ProjectRouting = {
   project_id: string;
   tasks: string[];
-  endpoints: string[];
-  /** task -> chain, from the account settings. */
+  /** Your endpoints: the id a chain holds, and the name to show for it. */
+  endpoints: { id: string; name: string }[];
+  /** task -> chain of endpoint ids, from the account settings. */
   defaults: Record<string, string[]>;
-  /** task -> chain, for this project only. A task absent here is not overridden. */
+  /** task -> chain of endpoint ids, for this project only. A task absent here
+   *  is not overridden. */
   overrides: Record<string, string[]>;
 };

@@ -118,9 +118,11 @@ def test_setup_registers_the_chosen_provider(client):
     client.post("/api/onboarding", json=_SETUP)
 
     settings = client.get("/api/settings").json()
-    names = [e["name"] for e in settings["endpoints"]]
-    assert "ollama" in names
-    assert settings["tasks"]["default"] == ["ollama"]
+    endpoint = next(e for e in settings["endpoints"] if e["name"] == "ollama")
+    # Named for the provider it is, and routed to by its id: the name is what
+    # the person reads, and can change without the route noticing.
+    assert settings["tasks"]["default"] == [endpoint["id"]]
+    assert endpoint["id"] != "ollama"
 
 
 def test_setup_cannot_run_twice(client):

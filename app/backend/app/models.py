@@ -7,6 +7,7 @@ to go. Everything else here is bookkeeping.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -32,6 +33,11 @@ class Base(DeclarativeBase):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def new_uid() -> str:
+    """A fresh identity for a row that is named by one outside its table."""
+    return str(uuid.uuid4())
 
 
 class User(Base):
@@ -155,7 +161,7 @@ class ProviderKey(Base):
     environment. There is deliberately no column that could hold a key in the
     clear, so a stray SELECT or a pg_dump cannot leak one.
 
-    The endpoint name is the AES-GCM associated data (see vault.encrypt_secret),
+    The endpoint's id is the AES-GCM associated data (see vault.encrypt_secret),
     so a ciphertext is bound to the row it belongs to: moving the bytes from one
     endpoint to another fails authentication instead of quietly handing back the
     wrong key.
@@ -172,10 +178,17 @@ class ProviderKey(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    # The endpoint's name from blpl.toml, not a provider kind — two Anthropic
-    # endpoints on different accounts are different rows, which is the whole
-    # point of the endpoint registry.
+    # Which endpoint: LlmEndpoint.uid, not its name and not a provider kind.
+    # Two Anthropic endpoints on different accounts are different rows, which
+    # is the whole point of the endpoint registry, and a key stays with its
+    # endpoint when the endpoint is renamed.
     endpoint: Mapped[str] = mapped_column(String(128))
+    # What the ciphertext was sealed as, when that is not ``endpoint``. Keys
+    # stored while an endpoint's name was its identity are bound to that name,
+    # and only their owner's master key can re-seal them, which a migration
+    # does not have. The name is kept here so they still open; storing the
+    # key again binds it to the id and clears this.
+    sealed_as: Mapped[str | None] = mapped_column(String(128), nullable=True, default=None)
     nonce: Mapped[bytes] = mapped_column(LargeBinary(12))
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     updated_at: Mapped[datetime] = mapped_column(
@@ -370,15 +383,26 @@ class LlmEndpoint(Base):
     The columns mirror appconfig.Endpoint exactly, so the resolver and every
     validation rule keep working on rows loaded from here — the storage moved,
     the model did not.
+
+    ``uid`` is what an endpoint is called by everything that is not a person:
+    task routes, the stored key, the API, the variable a run reads the key
+    from. ``name`` is the label a person gave it, unique among their own so
+    they can tell two apart, and shown wherever an endpoint is shown. The name
+    was the identity once, and every reference to it was a string that a
+    rename silently broke: the key stayed sealed under the old name, project
+    routes pointed at nothing, and "my-ep" and "my.ep" read their keys from
+    the same variable.
     """
 
     __tablename__ = "llm_endpoint"
     __table_args__ = (
         UniqueConstraint("user_id", "name", name="uq_llm_endpoint_user_name"),
+        UniqueConstraint("uid", name="uq_llm_endpoint_uid"),
         Index("ix_llm_endpoint_user", "user_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(36), default=new_uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(128))
     kind: Mapped[str] = mapped_column(String(32))
@@ -442,6 +466,7 @@ class LlmTaskRoute(Base):
         ForeignKey("project.id", ondelete="CASCADE"), nullable=True
     )
     task: Mapped[str] = mapped_column(String(64))
+    #: LlmEndpoint.uid values, first tried first.
     endpoints: Mapped[list] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now

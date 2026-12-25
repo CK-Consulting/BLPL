@@ -16,7 +16,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import enqueue_only, give_endpoint, queued_env, sign_in, init_body
+from conftest import (
+    enqueue_only, give_endpoint, init_body, key_url, key_var, queued_env, sign_in,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -34,9 +36,12 @@ def configured(client):
 def test_a_key_is_visible_only_to_the_user_who_stored_it(configured, second_user):
     """The property the vault could not have. Two users, one endpoint name, two
     different keys, and neither can see the other's."""
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-mine"})
+    configured.put(key_url("anthropic"), json={"value": "sk-mine"})
 
-    assert [s["provider"] for s in configured.get("/api/settings").json()["secrets"]] == ["anthropic"]
+    mine = configured.get("/api/settings").json()
+    # A key is listed against the endpoint it belongs to, by the endpoint's id.
+    assert [s["endpoint"] for s in mine["secrets"]] == [e["id"] for e in mine["endpoints"]]
+    assert [e["name"] for e in mine["endpoints"]] == ["anthropic"]
     # The other user sees nothing of this at all — not the key, and not even the
     # endpoint. That is stronger than it was: while the registry lived in the
     # shared blpl.toml they saw the same endpoint with has_key false, which
@@ -54,7 +59,7 @@ def test_one_users_key_does_not_let_another_user_run(configured, second_user):
     firmly: the other user is not a member of the project, so it is 404 rather
     than "you have no key". Both are refusals; the 404 is the better one,
     because it does not confirm the project exists."""
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-mine"})
+    configured.put(key_url("anthropic"), json={"value": "sk-mine"})
     configured.post("/api/projects/init", json=init_body("scratch"))
 
     assert second_user.post("/api/projects/scratch/stages/stage1").status_code == 404
@@ -65,7 +70,7 @@ def test_the_servers_environment_is_not_a_fallback(configured, monkeypatch):
     A key in the server's environment must NOT quietly authorise a user who has
     not brought their own."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-operators-key")
-    monkeypatch.setenv("BLPL_LLM_KEY__ANTHROPIC", "sk-operators-key")
+    monkeypatch.setenv(key_var("anthropic"), "sk-operators-key")
     configured.post("/api/projects/init", json=init_body("scratch"))
 
     refused = configured.post("/api/projects/scratch/stages/stage1")
@@ -78,19 +83,19 @@ def test_a_stored_key_reaches_the_stage_subprocess(configured, monkeypatch):
     import app.main as main
 
 
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-mine"})
+    configured.put(key_url("anthropic"), json={"value": "sk-mine"})
     configured.post("/api/projects/init", json=init_body("scratch"))
 
     enqueue_only(configured, "/api/projects/scratch/stages/stage1")
 
-    assert queued_env("scratch")["BLPL_LLM_KEY__ANTHROPIC"] == "sk-mine"
+    assert queued_env("scratch")[key_var("anthropic")] == "sk-mine"
 
 
 def test_a_key_is_never_returned_by_the_api(configured):
     """Write-only by design: you can see that a key exists and when it changed,
     never what it is. A settings screen that could echo it back would put the
     plaintext in every browser cache and proxy log along the way."""
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-VERY-SECRET"})
+    configured.put(key_url("anthropic"), json={"value": "sk-VERY-SECRET"})
 
     assert "sk-VERY-SECRET" not in configured.get("/api/settings").text
 
@@ -100,7 +105,7 @@ def test_the_stored_form_is_ciphertext(configured, tmp_path):
     import app.db
     from app.models import ProviderKey
 
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-VERY-SECRET"})
+    configured.put(key_url("anthropic"), json={"value": "sk-VERY-SECRET"})
 
     with app.db.SessionFactory() as s:
         row = s.query(ProviderKey).one()
@@ -109,12 +114,30 @@ def test_the_stored_form_is_ciphertext(configured, tmp_path):
 
 
 def test_deleting_a_key_only_deletes_your_own(configured, second_user):
-    configured.put("/api/settings/secrets/anthropic", json={"value": "sk-mine"})
-    second_user.put("/api/settings/secrets/anthropic", json={"value": "sk-theirs"})
+    """Two people, each with an endpoint they call "anthropic". The name is
+    the same and the endpoints are not: each has its own id, and a key is
+    stored and deleted by that."""
+    give_endpoint("user_other")
+    theirs = key_url("anthropic", "user_other")
+    assert theirs != key_url("anthropic")
+    configured.put(key_url("anthropic"), json={"value": "sk-mine"})
+    second_user.put(theirs, json={"value": "sk-theirs"})
 
-    second_user.delete("/api/settings/secrets/anthropic")
+    second_user.delete(theirs)
 
-    assert [s["provider"] for s in configured.get("/api/settings").json()["secrets"]] == ["anthropic"]
+    assert len(configured.get("/api/settings").json()["secrets"]) == 1
+    assert second_user.get("/api/settings").json()["secrets"] == []
+
+
+def test_another_users_endpoint_id_is_not_somewhere_to_put_a_key(configured, second_user):
+    """Knowing an endpoint's id is not owning the endpoint. A key sent to
+    someone else's is refused, and theirs is neither replaced nor removed."""
+    configured.put(key_url("anthropic"), json={"value": "sk-mine"})
+    mine = key_url("anthropic")
+
+    assert second_user.put(mine, json={"value": "sk-planted"}).status_code == 404
+    assert second_user.delete(mine).json()["removed"] is False
+    assert len(configured.get("/api/settings").json()["secrets"]) == 1
     assert second_user.get("/api/settings").json()["secrets"] == []
 
 
