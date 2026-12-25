@@ -16,7 +16,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import urllib.parse
+from dataclasses import dataclass
 from typing import Protocol
 
 
@@ -97,6 +99,11 @@ def _no_content_reason(resp: object, choice: object) -> str:
     why = f"no content (finish_reason={finish!r}"
     if reasoning:
         why += f", {reasoning} of {getattr(usage, 'completion_tokens', 0)} completion tokens went to reasoning"
+    elif thought := int(getattr(resp, "reasoning_chars", 0) or 0):
+        # A server that streams its model's thinking without counting it in
+        # the usage. The local one that prompted this reported 16,384
+        # completion tokens and no detail; every one of them was thinking.
+        why += f", {thought} characters of reasoning arrived and no answer"
     why += ")"
     if finish == "length":
         why += (
@@ -326,6 +333,29 @@ class _AnthropicAdapter:
 # ---------------------------------------------------------------------------
 
 
+# How long an OpenAI-style endpoint may say nothing, in seconds. Ten minutes is
+# enough for a large local model to load and to read a long prompt.
+_SILENCE_S = 600
+
+# How long one reply may take in all, however steadily it arrives. A backstop
+# for a stream that never ends, set past the slowest whole reply there has been
+# a reason to wait for: a local model writing the full output limit at 5.3
+# tokens a second takes 52 minutes, and three more to read a long prompt first.
+_REPLY_DEADLINE_S = 5400
+
+
+@dataclass
+class _Reply:
+    """What a streamed reply came to: the text, why it stopped, what it cost."""
+
+    content: str
+    finish_reason: str | None
+    usage: object | None
+    # Characters of thinking that arrived beside the content. Counted here
+    # because not every server reports reasoning in its usage.
+    reasoning_chars: int = 0
+
+
 # The two names an OpenAI-style server may take its output limit under.
 _LIMIT_NAMES = ("max_tokens", "max_completion_tokens")
 
@@ -376,6 +406,29 @@ def _refuses_strict_schema(exc: Exception) -> bool:
     return "invalid schema" in said or "response_format" in said or "json_schema" in said
 
 
+def _refuses_stream_options(exc: Exception) -> bool:
+    """Whether the provider refused ``stream_options``, which is newer than
+    streaming itself and which an older server may not know."""
+    return _is_bad_request(exc) and "stream_options" in str(exc)
+
+
+def _close(stream: object) -> None:
+    """Close a stream, if it is one that can be."""
+    close = getattr(stream, "close", None)
+    if callable(close):
+        close()
+
+
+def _reasoning_piece(delta: object) -> str:
+    """A streamed piece of a model's thinking, under either name servers give
+    it. The SDK does not model the field, and passes it through as it came."""
+    for name in ("reasoning_content", "reasoning"):
+        piece = getattr(delta, name, None)
+        if isinstance(piece, str):
+            return piece
+    return ""
+
+
 class _OpenAIAdapter:
     provider = "openai"
 
@@ -387,6 +440,7 @@ class _OpenAIAdapter:
         # life so that a stage sending twelve batches learns it once.
         self._limit_name = self._first_limit_name()
         self._strict = True
+        self._usage = True
 
     def _first_limit_name(self) -> str:
         """The name to try first for the output limit.
@@ -403,45 +457,138 @@ class _OpenAIAdapter:
         host = urllib.parse.urlparse(self.base_url or "").hostname
         return "max_completion_tokens" if host in (None, "api.openai.com") else "max_tokens"
 
-    def _create(self, client, *, model: str, messages: list[dict], output_schema: dict):
+    def _create(
+        self, client, *, model: str, messages: list[dict], output_schema: dict
+    ) -> _Reply:
         """One request, re-asked when the refusal is about how it was phrased.
 
-        Two refusals are about the request rather than the model's answer, and
-        each has one other way to ask: the output limit under its other name,
-        and the schema without strict mode. Either is tried once, and what
-        worked is remembered. Any other error is the caller's.
+        Three refusals are about the request rather than the model's answer,
+        and each has one other way to ask: the output limit under its other
+        name, the schema without strict mode, and the reply without a usage
+        count. Each is tried once, and what worked is remembered. Any other
+        error is the caller's.
         """
-        for _ in range(3):
-            try:
-                return client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    # Stated rather than left to the provider. A reasoning model
-                    # spends this budget on thinking *before* it writes anything, so
-                    # a default that is comfortable for a plain completion can be
-                    # consumed entirely, and what comes back is a well-formed
-                    # response whose content is null. Stage 1 asks for ~250 tokens
-                    # per component and batches twelve, so the answer alone is ~3k.
-                    **{self._limit_name: _DEFAULT_MAX_TOKENS},
-                    response_format={
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "structured_output",
-                            "schema": output_schema,
-                            "strict": self._strict,
-                        },
+        for _ in range(4):
+            request = {
+                "model": model,
+                "messages": messages,
+                # Stated rather than left to the provider. A reasoning model
+                # spends this budget on thinking *before* it writes anything, so
+                # a default that is comfortable for a plain completion can be
+                # consumed entirely, and what comes back is a well-formed
+                # response whose content is null. Stage 1 asks for ~250 tokens
+                # per component and batches twelve, so the answer alone is ~3k.
+                self._limit_name: _DEFAULT_MAX_TOKENS,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "structured_output",
+                        "schema": output_schema,
+                        "strict": self._strict,
                     },
-                )
-            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the two
+                },
+                # Read as it is written, so that the wait is for silence and
+                # not for the whole answer. See ``_read``.
+                "stream": True,
+            }
+            if self._usage:
+                # Without this a streamed reply carries no usage, and "the
+                # budget went to reasoning" could no longer be told from
+                # "nothing came back".
+                request["stream_options"] = {"include_usage": True}
+            try:
+                return self._read(client.chat.completions.create(**request), model)
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the three
                 other = _other_limit_name(exc, self._limit_name)
                 if other and self._limit_name == self._first_limit_name():
                     self._limit_name = other
+                    continue
+                if self._usage and _refuses_stream_options(exc):
+                    self._usage = False
                     continue
                 if self._strict and _refuses_strict_schema(exc):
                     self._strict = False
                     continue
                 raise
         raise RuntimeError("unreachable: each way of asking is tried once")
+
+    @staticmethod
+    def _read(stream, model: str) -> _Reply:
+        """Gather a streamed reply into the text it came to.
+
+        The reply used to be asked for whole, and a whole reply sends nothing
+        until it is finished, so the ten-minute wait covered reading the prompt
+        and writing the answer together. A review panel's local member read
+        its 50,382-token evidence in three minutes at 292 tokens a second and
+        was still thinking, at five, when the ten minutes ran out. The SDK
+        retries a timeout twice, so that happened three times: half an hour,
+        and nothing kept.
+
+        Streamed, the same ten minutes bounds a silence instead. A model that
+        is writing is waited for; one that has stopped is still an error a run
+        can report. ``_REPLY_DEADLINE_S`` bounds the whole, for a stream that
+        never ends.
+
+        That bound is kept by a timer, and not by a look at the clock between
+        chunks. A server can hold a stream open with keep-alive comments and
+        send no chunk at all: bytes arrive, so the silence limit never trips,
+        and nothing comes out of the SDK, so a check between chunks never
+        runs. The timer hangs up from outside, and the read that was waiting
+        fails. A stream with no bytes at all is not woken by that; the silence
+        limit ends it, at most ten minutes later.
+
+        Only ``content`` is kept. A reasoning model's thinking arrives as
+        deltas of its own, which keep the stream alive and are not the answer;
+        how much of it there was is counted, for the error that has to say
+        where a budget went.
+        """
+        parts: list[str] = []
+        thought = 0
+        finish: str | None = None
+        usage: object | None = None
+        overdue = threading.Event()
+
+        def hang_up() -> None:
+            overdue.set()
+            _close(stream)
+
+        def too_long() -> TimeoutError:
+            return TimeoutError(
+                f"{model} had not finished its reply after {_REPLY_DEADLINE_S / 60:g} "
+                f"minutes, with {len(''.join(parts))} characters of it written; the "
+                "request was stopped"
+            )
+
+        timer = threading.Timer(_REPLY_DEADLINE_S, hang_up)
+        timer.daemon = True
+        timer.start()
+        try:
+            for chunk in stream:
+                if getattr(chunk, "usage", None) is not None:
+                    usage = chunk.usage
+                for choice in getattr(chunk, "choices", None) or []:
+                    delta = getattr(choice, "delta", None)
+                    piece = getattr(delta, "content", None)
+                    if piece:
+                        parts.append(piece)
+                    thought += len(_reasoning_piece(delta))
+                    if getattr(choice, "finish_reason", None):
+                        finish = choice.finish_reason
+        except Exception:
+            if not overdue.is_set():
+                raise
+            # Otherwise the error is the hanging up, not a fault of its own.
+        finally:
+            timer.cancel()
+            # Hang up, so that a server still generating for a reader who has
+            # gone stops doing so.
+            _close(stream)
+        if overdue.is_set() and finish is None:
+            raise too_long()
+        # With a finish reason the reply was whole, whatever came after it.
+        return _Reply(
+            content="".join(parts), finish_reason=finish, usage=usage, reasoning_chars=thought
+        )
 
     def complete_json(
         self, system: str, user: str, output_schema: dict, model: str | None = None
@@ -460,10 +607,12 @@ class _OpenAIAdapter:
         # A bounded wait, everywhere. The run that forced this sat inside an
         # unbounded request to a wedged local model while the worker's stop
         # signal had no process to land on — ten minutes is enough for a large
-        # local model to load and generate, and "the endpoint is not answering"
-        # must become an error a run can report, not a hang a person has to
-        # diagnose from a frozen heartbeat.
-        kwargs.setdefault("timeout", 600)
+        # local model to load and to read its prompt, and "the endpoint is not
+        # answering" must become an error a run can report, not a hang a
+        # person has to diagnose from a frozen heartbeat. The reply is
+        # streamed, so this is how long the endpoint may say nothing, not how
+        # long the answer may take.
+        kwargs.setdefault("timeout", _SILENCE_S)
         client = OpenAI(**kwargs)  # falls back to OPENAI_API_KEY
         # OpenAI strict mode requires all properties be in `required` and no open
         # unions. The schema is passed as it is; one outside that subset is
@@ -498,14 +647,13 @@ class _OpenAIAdapter:
                         "code fences, no commentary before or after it."
                     ),
                 })
-            resp = self._create(
+            reply = self._create(
                 client,
                 model=model or self.model,
                 messages=messages,
                 output_schema=output_schema,
             )
-            choice = resp.choices[0]
-            content = choice.message.content
+            content = reply.content
             # Empty counts as missing. A reasoning model that runs out of budget
             # mid-thought returns "" rather than None, which sailed past an
             # `is None` check and died in json.loads with "Expecting value: line
@@ -520,7 +668,7 @@ class _OpenAIAdapter:
                         f"it begins {content.strip()[:70]!r}"
                     )
                     continue
-            last = f"attempt {attempt}: {_no_content_reason(resp, choice)}"
+            last = f"attempt {attempt}: {_no_content_reason(reply, reply)}"
 
         raise RuntimeError(
             f"{model or self.model} gave no usable JSON in {_JSON_ATTEMPTS} attempts. {last}"
