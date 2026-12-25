@@ -47,6 +47,49 @@ def test_the_ceiling_the_caller_wants_is_never_exceeded() -> None:
     assert limits.output_limit(Ep(), ceiling=4_000) == 4_000
 
 
+def test_two_endpoints_with_one_name_do_not_share_what_was_learned() -> None:
+    """In the app one process serves everyone, and a name is what a person
+    typed: two people each have a "local" that is a different machine. What a
+    provider said about one was remembered under the name and applied to the
+    other. An endpoint that carries an id is remembered under the id."""
+    from blpl.core import llm_chat
+
+    mine = llm_chat.Endpoint(name="local", kind="openai-compatible", model="m", id="id-mine")
+    theirs = llm_chat.Endpoint(name="local", kind="openai-compatible", model="m", id="id-theirs")
+    assert mine.ident == "id-mine" and limits.ident_of(mine) == "id-mine"
+    limits.learn(limits.ident_of(mine), 8_192)
+    assert limits.output_limit(mine) == 8_192
+    assert "id-theirs" not in limits._LEARNED and "local" not in limits._LEARNED
+
+    # With no id (the CLI, one person's own names) the name is the identity.
+    cli = llm_chat.Endpoint(name="local", kind="anthropic", model="m")
+    assert cli.ident == "local" and limits.ident_of(cli) == "local"
+    limits.learn(limits.ident_of(cli), 4_096)
+    assert limits.output_limit(cli) == 4_096 and limits.output_limit(mine) == 8_192
+
+
+def test_the_endpoint_a_batch_task_rebuilds_keeps_the_id_the_app_gave_it(monkeypatch) -> None:
+    """The app sends a task its endpoint as a chain entry: the id it knows the
+    endpoint by, and the name for the log. The task remembers limits under the
+    id, like the app's own process does."""
+    import json
+
+    from blpl.agent import dispatch
+
+    monkeypatch.setenv("BLPL_LLM_KEY__X", "k")
+    monkeypatch.setenv("HDM_LLM_CHAIN", json.dumps([{
+        "provider": "openai-compatible", "endpoint": "local", "id": "id-mine",
+        "model": "m", "base_url": "http://h/v1", "key_env": "BLPL_LLM_KEY__X"}]))
+    ep = dispatch._endpoint_from_env()
+    assert (ep.name, ep.id, ep.ident, ep.api_key) == ("local", "id-mine", "id-mine", "k")
+
+    # A chain from before ids, or from a shell: the name is all there is.
+    monkeypatch.setenv("HDM_LLM_CHAIN", json.dumps([{
+        "provider": "anthropic", "endpoint": "claude", "model": "m"}]))
+    ep = dispatch._endpoint_from_env()
+    assert (ep.name, ep.id, ep.ident) == ("claude", "", "claude")
+
+
 # -- learning from the provider ----------------------------------------------
 
 

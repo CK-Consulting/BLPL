@@ -568,7 +568,7 @@ async def _one_task(
         # remembered and the call retried rather than reported as a failure —
         # the first call to an unfamiliar model should not have to be a
         # sacrifice.
-        learned = limits.learn_from_error(endpoint.name, exc)
+        learned = limits.learn_from_error(limits.ident_of(endpoint), exc)
         if learned is None or learned >= want:
             return None, f"{type(exc).__name__}: {exc}", usage_in, usage_out
         text_parts.clear()
@@ -593,7 +593,7 @@ async def _one_task(
         try:
             await attempt(bigger)
         except Exception as exc:  # noqa: BLE001
-            learned = limits.learn_from_error(endpoint.name, exc)
+            learned = limits.learn_from_error(limits.ident_of(endpoint), exc)
             if learned is not None:
                 # It said no and named the real number, which is worth having
                 # even though this attempt is lost.
@@ -603,7 +603,7 @@ async def _one_task(
         raw = "\n".join(t for t in text_parts if t).strip()
         payload, err = first_json_value(raw)
         if not err:
-            limits.learn(endpoint.name, bigger)
+            limits.learn(limits.ident_of(endpoint), bigger)
 
     if err:
         return None, err, usage_in, usage_out
