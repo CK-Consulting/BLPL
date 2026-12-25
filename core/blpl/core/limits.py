@@ -66,15 +66,25 @@ _REFUSALS: tuple[re.Pattern[str], ...] = (
     re.compile(r"max(?:imum)?[_ ](?:completion[_ ])?tokens[^0-9]{0,24}(\d+)"),
 )
 
-# name → limit, for the life of the process. Endpoints are stable within a run
-# and a wrong entry costs one extra round trip on the next call, not a failure.
+# endpoint → limit, for the life of the process. Endpoints are stable within a
+# run and a wrong entry costs one extra round trip on the next call, not a
+# failure. Keyed by ``ident_of``, not by name: in the app this process serves
+# everyone, and two people who each call an endpoint "local" were sharing one
+# entry, so one's model was asked for the other's ceiling.
 _LEARNED: dict[str, int] = {}
 
 
-def learn(endpoint_name: str, limit: int) -> None:
-    """Remember a limit a provider told us about."""
+def ident_of(endpoint) -> str:
+    """What to remember an endpoint under: its id when it has one, else its
+    name. Takes anything shaped like llm_chat.Endpoint."""
+    return getattr(endpoint, "id", "") or getattr(endpoint, "name", "") or ""
+
+
+def learn(endpoint_ident: str, limit: int) -> None:
+    """Remember a limit a provider told us about, under ``ident_of`` the
+    endpoint."""
     if limit > 0:
-        _LEARNED[endpoint_name] = limit
+        _LEARNED[endpoint_ident] = limit
 
 
 def limit_in(message: str) -> int | None:
@@ -92,11 +102,11 @@ def limit_in(message: str) -> int | None:
     return None
 
 
-def learn_from_error(endpoint_name: str, exc: BaseException) -> int | None:
+def learn_from_error(endpoint_ident: str, exc: BaseException) -> int | None:
     """Read a limit out of a failed call and remember it. None if it said none."""
     found = limit_in(str(exc))
     if found is not None:
-        learn(endpoint_name, found)
+        learn(endpoint_ident, found)
     return found
 
 
@@ -196,7 +206,7 @@ def output_limit(endpoint, ceiling: int = 0) -> int:
     task that only ever needs 4k does not ask for 200k and make a provider
     reserve it.
     """
-    name = getattr(endpoint, "name", "") or ""
+    name = ident_of(endpoint)
     declared = getattr(endpoint, "max_output_tokens", None)
     model = (getattr(endpoint, "model", "") or "").lower()
 

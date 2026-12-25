@@ -39,6 +39,8 @@ def _endpoint_from_env() -> Endpoint:
         model=first.get("model", ""),
         api_key=os.environ.get(key_env) if key_env else None,
         base_url=first.get("base_url") or None,
+        # The app names an endpoint by an id and sends its name for the log.
+        id=str(first.get("id") or ""),
     )
 
 

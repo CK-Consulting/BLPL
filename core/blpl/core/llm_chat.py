@@ -414,6 +414,18 @@ class Endpoint:
     # None means "work it out" — see blpl/core/limits.py, which discovers it
     # from the server or learns it from the provider's own refusal.
     max_output_tokens: int | None = None
+    # What identifies this endpoint to whoever configured it, when that is not
+    # its name. ``name`` is what a person called it, and two people on one
+    # server can both have a "local" that is a different machine. Anything
+    # remembered about an endpoint is remembered under ``ident``, and anything
+    # shown to a person shows ``name``.
+    id: str = ""
+
+    @property
+    def ident(self) -> str:
+        """The key to remember this endpoint by: its id, or its name when the
+        caller gave it none (the CLI, where one person's names are the ids)."""
+        return self.id or self.name
 
     @staticmethod
     def of(kind: str, model: str | None = None, **kw: Any) -> Endpoint:
