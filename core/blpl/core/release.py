@@ -1125,9 +1125,16 @@ def build(
     gate_ok = bool(gate.get("ok")) and not gate.get("skipped")
     quotable = gate_ok and z_step.ok
 
+    warnings = _gate_warnings(gate) if quotable else []
     if not quotable:
         (out_dir / "READ-ME-FIRST.txt").write_text(
             _refusal_text(gate, steps, gate_ok=gate_ok), encoding="utf-8")
+    elif warnings:
+        # Inside the zip for the same reason the refusal is: the zip is what
+        # reaches the board house, and a question only the log asked is one
+        # nobody puts to them.
+        (out_dir / "CONFIRM-WITH-FAB.txt").write_text(
+            _warning_text(warnings), encoding="utf-8")
 
     files: list[dict] = []
     for path in sorted(p for p in out_dir.rglob("*") if p.is_file()):
@@ -1145,6 +1152,10 @@ def build(
         "schema_version": 1,
         "created": stamp,
         "quotable": quotable,
+        # Checks the gate passed with a question attached (a process tier to
+        # confirm with the fab). Empty when the gate refused: its failures and
+        # warnings are then in READ-ME-FIRST.txt together.
+        "warnings": warnings,
         "gate": gate,
         "steps": [s.to_dict() for s in steps],
         "tools": {"kicad_cli": _tool_version(cli) if cli else "not found"},
@@ -1182,6 +1193,50 @@ def release_dir(project_dir: Path, board: str | None = None) -> Path:
     each other's ``latest``."""
     root = Path(project_dir) / "release"
     return root if board is None else root / board
+
+
+def _gate_warnings(gate: dict) -> list[dict]:
+    """The checks a passing gate warned on: cleared, with something to settle.
+
+    A warning is the middle ground between the two verdicts the release used
+    to have. A board in a process tier its fab has to confirm (a 0.075 mm
+    annular ring, say) is not a failed board, and refusing it taught the
+    reader that "NOT cleared" may be ignored; passing it silently would lose
+    the question.
+    """
+    return [
+        {"check_id": str(c.get("check_id", "")), "message": str(c.get("message", "")),
+         "details": c.get("details")}
+        for c in gate.get("checks") or []
+        if isinstance(c, dict) and str(c.get("status", "")).lower() == "warn"
+    ]
+
+
+def _warning_lines(warnings: list[dict]) -> list[str]:
+    lines: list[str] = []
+    for w in warnings:
+        lines.append(f"  [warn] {w['check_id']}: {w['message']}")
+        details = w.get("details") if isinstance(w.get("details"), dict) else {}
+        for v in details.get("violations") or []:
+            if not isinstance(v, dict) or v.get("actual_mm") is None:
+                continue
+            limit = f" (the gate's limit is {v['limit_mm']} mm)" if v.get("limit_mm") is not None else ""
+            lines.append(f"      {v.get('parameter', '?')}: {v['actual_mm']} mm{limit}")
+    return lines
+
+
+def _warning_text(warnings: list[dict]) -> str:
+    return "\n".join([
+        "CLEARED FOR QUOTING, WITH POINTS TO CONFIRM WITH THE FAB.",
+        "",
+        "The release gate passed. These checks did not fail, and each is a question for",
+        "the board house before the order is placed:",
+        "",
+        *_warning_lines(warnings),
+        "",
+        "The limits are a typical fab's published bands, not this fab's. A figure outside",
+        "them is built by many houses, some at a surcharge: ask yours, or widen the figure.",
+    ]) + "\n"
 
 
 def _refusal_text(gate: dict, steps: list[Step], *, gate_ok: bool = False) -> str:
@@ -1272,6 +1327,18 @@ def main(argv: list[str] | None = None) -> int:
 
     gate = manifest["gate"]
     if manifest["quotable"]:
+        warnings = manifest.get("warnings") or []
+        if warnings:
+            # Exit 0: a warning is not a failure. Said on stderr beside the
+            # verdict so it is on the line a reader of the run actually sees.
+            print(
+                f"release: gate passed with {len(warnings)} point(s) to confirm with the fab "
+                f"(CONFIRM-WITH-FAB.txt in the package) → {manifest['archive']}",
+                flush=True,
+            )
+            for line in _warning_lines(warnings):
+                print(line, file=sys.stderr, flush=True)
+            return 0
         print(f"release: gate passed → {manifest['archive']}", flush=True)
         return 0
     if gate.get("ok") and not gate.get("skipped"):
