@@ -61,16 +61,55 @@ _OPENAI_SAYS_NOT_STRICT = (
 )
 
 
-def _provider(monkeypatch: pytest.MonkeyPatch, refuse) -> list[dict]:
+class _Stream:
+    """A streamed reply: chunks to iterate, and whether it was hung up on."""
+
+    def __init__(self, chunks) -> None:
+        self._chunks = chunks
+        self.closed = False
+
+    def __iter__(self):
+        return iter(self._chunks)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _chunk(content=None, *, finish=None, usage=None, reasoning=None):
+    """One chunk of a streamed reply, in the shape the SDK gives it."""
+    import types
+
+    if content is None and finish is None and reasoning is None:
+        # The chunk that carries the usage has no choices at all.
+        return types.SimpleNamespace(choices=[], usage=usage)
+    delta = types.SimpleNamespace(content=content, reasoning_content=reasoning)
+    choice = types.SimpleNamespace(delta=delta, finish_reason=finish)
+    return types.SimpleNamespace(choices=[choice], usage=usage)
+
+
+def _answer():
+    """``{"rows": [1]}``, arriving in pieces as a reply does."""
+    return [_chunk('{"ro'), _chunk('ws": '), _chunk("[1]}", finish="stop")]
+
+
+def _provider(monkeypatch: pytest.MonkeyPatch, refuse, reply=_answer) -> list[dict]:
     """Stand in for the ``openai`` package, and record each request made.
 
     ``refuse`` is given a request's arguments and returns the message to refuse
-    it with, or None to answer it.
+    it with, or None to answer it. ``reply`` makes the chunks of an answer. The
+    streams handed out are kept on the returned list as ``.streams``, and the
+    arguments each client was built with as ``.clients``.
     """
     import sys
     import types
 
-    requests: list[dict] = []
+    class _Requests(list):
+        streams: list[_Stream]
+        clients: list[dict]
+
+    requests = _Requests()
+    requests.streams = []
+    requests.clients = []
 
     class _Completions:
         def create(self, **kwargs):
@@ -78,12 +117,13 @@ def _provider(monkeypatch: pytest.MonkeyPatch, refuse) -> list[dict]:
             said = refuse(kwargs)
             if said:
                 raise _Refusal(said)
-            message = types.SimpleNamespace(content='{"rows": [1]}')
-            choice = types.SimpleNamespace(message=message, finish_reason="stop")
-            return types.SimpleNamespace(choices=[choice], usage=None)
+            stream = _Stream(reply())
+            requests.streams.append(stream)
+            return stream
 
     class OpenAI:
         def __init__(self, **kwargs):
+            requests.clients.append(kwargs)
             self.chat = types.SimpleNamespace(completions=_Completions())
 
     monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=OpenAI))
@@ -221,3 +261,123 @@ def test_a_refusal_that_is_about_neither_is_raised_as_it_came(monkeypatch) -> No
         with pytest.raises(_Refusal):
             la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
         assert len(requests) == 1, said
+
+
+# ---------------------------------------------------------------------------
+# The reply is read as it is written
+# ---------------------------------------------------------------------------
+
+
+def _clock(monkeypatch: pytest.MonkeyPatch, step: float) -> None:
+    """Make every look at the clock ``step`` seconds later than the last."""
+    import itertools
+    import types
+
+    ticks = itertools.count(0, step)
+    monkeypatch.setattr(la, "time", types.SimpleNamespace(monotonic=lambda: float(next(ticks))))
+
+
+def test_a_reply_is_asked_for_as_a_stream_and_put_together(monkeypatch) -> None:
+    """The answer is the content, in order. A reasoning model's thinking and
+    the chunk that carries the usage arrive in the same stream and are not
+    part of it."""
+    def reply():
+        return [
+            _chunk(reasoning="Let me look at the rows."),
+            _chunk('{"ro'),
+            _chunk('ws": '),
+            _chunk("[1]}", finish="stop"),
+            _chunk(usage={"completion_tokens": 9}),
+        ]
+
+    requests = _provider(monkeypatch, lambda r: None, reply)
+
+    got = la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]}
+    assert requests[0]["stream"] is True
+    assert requests[0]["stream_options"] == {"include_usage": True}
+    assert requests.streams[0].closed
+
+
+def test_the_wait_is_for_silence_and_not_for_the_whole_answer(monkeypatch) -> None:
+    """A review panel's local member read its evidence in three minutes and was
+    still writing when ten minutes ran out, three times over. The ten minutes
+    are still the limit the client is built with, but a reply that takes
+    longer than that to arrive, arriving all the while, is read to its end."""
+    requests = _provider(monkeypatch, lambda r: None)
+    _clock(monkeypatch, step=la._SILENCE_S * 0.9)  # each chunk just inside the limit
+
+    got = la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]}  # three chunks: 27 minutes in all
+    assert requests.clients[0]["timeout"] == la._SILENCE_S == 600
+
+
+def test_a_reply_that_does_not_end_is_stopped_and_hung_up_on(monkeypatch) -> None:
+    """Steady output is waited for, but not for ever. Past the deadline the
+    request is stopped, the connection closed so the server stops too, and the
+    error says how far the reply had got."""
+    import itertools
+
+    requests = _provider(monkeypatch, lambda r: None, lambda: (_chunk("x") for _ in itertools.count()))
+    _clock(monkeypatch, step=la._REPLY_DEADLINE_S / 4)
+
+    with pytest.raises(TimeoutError, match="still writing its reply after 90 minutes"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+    assert len(requests) == 1  # a deadline is not a reason to ask again
+    assert requests.streams[0].closed
+
+
+def test_a_budget_spent_on_reasoning_is_still_said_to_be_that(monkeypatch) -> None:
+    """A streamed reply carries its usage only when asked to. Without it, a
+    model that thought its whole budget away reads as one that said nothing."""
+    import types
+
+    def reply():
+        details = types.SimpleNamespace(reasoning_tokens=16384)
+        usage = types.SimpleNamespace(completion_tokens=16384, completion_tokens_details=details)
+        return [_chunk(reasoning="…"), _chunk(finish="length"), _chunk(usage=usage)]
+
+    requests = _provider(monkeypatch, lambda r: None, reply)
+
+    with pytest.raises(RuntimeError, match="16384 of 16384 completion tokens went to reasoning"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+    assert len(requests) == la._JSON_ATTEMPTS
+
+
+def test_thinking_that_the_usage_does_not_count_is_counted_from_the_stream(monkeypatch) -> None:
+    """A local server streamed 16,384 tokens of its model's thinking, no
+    answer, and a usage with no reasoning in it. What arrived says where the
+    budget went even when the count does not."""
+    import types
+
+    def reply():
+        usage = types.SimpleNamespace(completion_tokens=3, completion_tokens_details=None)
+        return [
+            _chunk(reasoning="Which pin "),
+            _chunk(reasoning="is EN?"),
+            _chunk(reasoning=" Hmm.", finish="length"),
+            _chunk(usage=usage),
+        ]
+
+    _provider(monkeypatch, lambda r: None, reply)
+
+    with pytest.raises(RuntimeError, match="21 characters of reasoning arrived and no answer"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+
+def test_a_server_that_does_not_know_stream_options_is_asked_without_it(monkeypatch) -> None:
+    said = (
+        "Error code: 400 - [{'type': 'extra_forbidden', 'loc': ('body', "
+        "'stream_options'), 'msg': 'Extra inputs are not permitted'}]"
+    )
+    requests = _provider(monkeypatch, lambda r: said if "stream_options" in r else None)
+    adapter = la._OpenAIAdapter("m", base_url="http://box:8000/v1")
+
+    assert adapter.complete_json("s", "u", _SCHEMA) == {"rows": [1]}
+    assert ["stream_options" in r for r in requests] == [True, False]
+    assert all(r["stream"] is True for r in requests)
+
+    adapter.complete_json("s", "u", _SCHEMA)
+    assert "stream_options" not in requests[2]
