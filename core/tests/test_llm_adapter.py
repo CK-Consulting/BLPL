@@ -62,17 +62,34 @@ _OPENAI_SAYS_NOT_STRICT = (
 
 
 class _Stream:
-    """A streamed reply: chunks to iterate, and whether it was hung up on."""
+    """A streamed reply: chunks to iterate, and whether it was hung up on.
 
-    def __init__(self, chunks) -> None:
+    A stream that has been closed fails the read that was waiting on it, as a
+    closed connection does. ``held_open`` is the server that keeps the
+    connection alive after its chunks and sends no more of them: the read
+    waits, and only a hanging up ends it.
+    """
+
+    def __init__(self, chunks, *, held_open: bool = False) -> None:
+        import threading
+
         self._chunks = chunks
+        self._held_open = held_open
+        self._hung_up = threading.Event()
         self.closed = False
 
     def __iter__(self):
-        return iter(self._chunks)
+        for chunk in self._chunks:
+            if self.closed:
+                raise ConnectionError("the connection was closed")
+            yield chunk
+        if self._held_open:
+            self._hung_up.wait(10)
+            raise ConnectionError("the connection was closed")
 
     def close(self) -> None:
         self.closed = True
+        self._hung_up.set()
 
 
 def _chunk(content=None, *, finish=None, usage=None, reasoning=None):
@@ -96,9 +113,9 @@ def _provider(monkeypatch: pytest.MonkeyPatch, refuse, reply=_answer) -> list[di
     """Stand in for the ``openai`` package, and record each request made.
 
     ``refuse`` is given a request's arguments and returns the message to refuse
-    it with, or None to answer it. ``reply`` makes the chunks of an answer. The
-    streams handed out are kept on the returned list as ``.streams``, and the
-    arguments each client was built with as ``.clients``.
+    it with, or None to answer it. ``reply`` makes the chunks of an answer, or
+    the stream itself. The streams handed out are kept on the returned list as
+    ``.streams``, and the arguments each client was built with as ``.clients``.
     """
     import sys
     import types
@@ -117,7 +134,8 @@ def _provider(monkeypatch: pytest.MonkeyPatch, refuse, reply=_answer) -> list[di
             said = refuse(kwargs)
             if said:
                 raise _Refusal(said)
-            stream = _Stream(reply())
+            made = reply()
+            stream = made if isinstance(made, _Stream) else _Stream(made)
             requests.streams.append(stream)
             return stream
 
@@ -268,15 +286,6 @@ def test_a_refusal_that_is_about_neither_is_raised_as_it_came(monkeypatch) -> No
 # ---------------------------------------------------------------------------
 
 
-def _clock(monkeypatch: pytest.MonkeyPatch, step: float) -> None:
-    """Make every look at the clock ``step`` seconds later than the last."""
-    import itertools
-    import types
-
-    ticks = itertools.count(0, step)
-    monkeypatch.setattr(la, "time", types.SimpleNamespace(monotonic=lambda: float(next(ticks))))
-
-
 def test_a_reply_is_asked_for_as_a_stream_and_put_together(monkeypatch) -> None:
     """The answer is the content, in order. A reasoning model's thinking and
     the chunk that carries the usage arrive in the same stream and are not
@@ -302,30 +311,64 @@ def test_a_reply_is_asked_for_as_a_stream_and_put_together(monkeypatch) -> None:
 
 def test_the_wait_is_for_silence_and_not_for_the_whole_answer(monkeypatch) -> None:
     """A review panel's local member read its evidence in three minutes and was
-    still writing when ten minutes ran out, three times over. The ten minutes
-    are still the limit the client is built with, but a reply that takes
-    longer than that to arrive, arriving all the while, is read to its end."""
+    still thinking when ten minutes ran out, three times over. The ten minutes
+    are still what the client is built with. Asked for a stream, they bound
+    one silence, and the whole reply has the longer limit to itself."""
     requests = _provider(monkeypatch, lambda r: None)
-    _clock(monkeypatch, step=la._SILENCE_S * 0.9)  # each chunk just inside the limit
 
     got = la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
 
-    assert got == {"rows": [1]}  # three chunks: 27 minutes in all
+    assert got == {"rows": [1]}
+    assert requests[0]["stream"] is True
     assert requests.clients[0]["timeout"] == la._SILENCE_S == 600
+    assert la._REPLY_DEADLINE_S == 5400
+
+
+def _deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the whole-reply limit a twentieth of a second."""
+    monkeypatch.setattr(la, "_REPLY_DEADLINE_S", 0.05)
 
 
 def test_a_reply_that_does_not_end_is_stopped_and_hung_up_on(monkeypatch) -> None:
     """Steady output is waited for, but not for ever. Past the deadline the
-    request is stopped, the connection closed so the server stops too, and the
-    error says how far the reply had got."""
+    connection is closed, so the server stops too, and the error says how far
+    the reply had got."""
     import itertools
 
     requests = _provider(monkeypatch, lambda r: None, lambda: (_chunk("x") for _ in itertools.count()))
-    _clock(monkeypatch, step=la._REPLY_DEADLINE_S / 4)
+    _deadline(monkeypatch)
 
-    with pytest.raises(TimeoutError, match="still writing its reply after 90 minutes"):
+    with pytest.raises(TimeoutError, match=r"had not finished its reply after \S+ minutes, with \d+ char"):
         la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
     assert len(requests) == 1  # a deadline is not a reason to ask again
+    assert requests.streams[0].closed
+
+
+def test_a_stream_held_open_with_no_chunk_coming_is_hung_up_on_too(monkeypatch) -> None:
+    """A server can keep a connection alive with comments and send no chunk.
+    Bytes arrive, so the silence limit does not trip; nothing is handed over,
+    so nothing that waits for the next chunk ever runs. The deadline has to
+    end that from outside the read."""
+    requests = _provider(
+        monkeypatch, lambda r: None, lambda: _Stream([_chunk('{"ro')], held_open=True)
+    )
+    _deadline(monkeypatch)
+
+    with pytest.raises(TimeoutError, match="with 4 characters of it written"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+    assert len(requests) == 1
+    assert requests.streams[0].closed
+
+
+def test_a_reply_that_was_whole_is_kept_when_the_server_never_hangs_up(monkeypatch) -> None:
+    """The answer arrived with its finish reason, and then the connection was
+    left open. Hanging up on that is not a reason to throw the answer away."""
+    requests = _provider(monkeypatch, lambda r: None, lambda: _Stream(_answer(), held_open=True))
+    _deadline(monkeypatch)
+
+    got = la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]}
     assert requests.streams[0].closed
 
 

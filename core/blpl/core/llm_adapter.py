@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
+import threading
 import urllib.parse
 from dataclasses import dataclass
 from typing import Protocol
@@ -412,6 +412,13 @@ def _refuses_stream_options(exc: Exception) -> bool:
     return _is_bad_request(exc) and "stream_options" in str(exc)
 
 
+def _close(stream: object) -> None:
+    """Close a stream, if it is one that can be."""
+    close = getattr(stream, "close", None)
+    if callable(close):
+        close()
+
+
 def _reasoning_piece(delta: object) -> str:
     """A streamed piece of a model's thinking, under either name servers give
     it. The SDK does not model the field, and passes it through as it came."""
@@ -522,16 +529,39 @@ class _OpenAIAdapter:
         can report. ``_REPLY_DEADLINE_S`` bounds the whole, for a stream that
         never ends.
 
+        That bound is kept by a timer, and not by a look at the clock between
+        chunks. A server can hold a stream open with keep-alive comments and
+        send no chunk at all: bytes arrive, so the silence limit never trips,
+        and nothing comes out of the SDK, so a check between chunks never
+        runs. The timer hangs up from outside, and the read that was waiting
+        fails. A stream with no bytes at all is not woken by that; the silence
+        limit ends it, at most ten minutes later.
+
         Only ``content`` is kept. A reasoning model's thinking arrives as
         deltas of its own, which keep the stream alive and are not the answer;
         how much of it there was is counted, for the error that has to say
         where a budget went.
         """
-        started = time.monotonic()
         parts: list[str] = []
         thought = 0
         finish: str | None = None
         usage: object | None = None
+        overdue = threading.Event()
+
+        def hang_up() -> None:
+            overdue.set()
+            _close(stream)
+
+        def too_long() -> TimeoutError:
+            return TimeoutError(
+                f"{model} had not finished its reply after {_REPLY_DEADLINE_S / 60:g} "
+                f"minutes, with {len(''.join(parts))} characters of it written; the "
+                "request was stopped"
+            )
+
+        timer = threading.Timer(_REPLY_DEADLINE_S, hang_up)
+        timer.daemon = True
+        timer.start()
         try:
             for chunk in stream:
                 if getattr(chunk, "usage", None) is not None:
@@ -544,18 +574,18 @@ class _OpenAIAdapter:
                     thought += len(_reasoning_piece(delta))
                     if getattr(choice, "finish_reason", None):
                         finish = choice.finish_reason
-                if time.monotonic() - started > _REPLY_DEADLINE_S:
-                    raise TimeoutError(
-                        f"{model} was still writing its reply after "
-                        f"{_REPLY_DEADLINE_S // 60} minutes, with {len(''.join(parts))} "
-                        "characters of it written; the request was stopped"
-                    )
+        except Exception:
+            if not overdue.is_set():
+                raise
+            # Otherwise the error is the hanging up, not a fault of its own.
         finally:
+            timer.cancel()
             # Hang up, so that a server still generating for a reader who has
             # gone stops doing so.
-            close = getattr(stream, "close", None)
-            if callable(close):
-                close()
+            _close(stream)
+        if overdue.is_set() and finish is None:
+            raise too_long()
+        # With a finish reason the reply was whole, whatever came after it.
         return _Reply(
             content="".join(parts), finish_reason=finish, usage=usage, reasoning_chars=thought
         )
