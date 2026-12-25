@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import urllib.parse
 from typing import Protocol
 
 
@@ -324,6 +326,56 @@ class _AnthropicAdapter:
 # ---------------------------------------------------------------------------
 
 
+# The two names an OpenAI-style server may take its output limit under.
+_LIMIT_NAMES = ("max_tokens", "max_completion_tokens")
+
+# How a server says it will not take a parameter, as opposed to its value.
+# OpenAI: "Unsupported parameter: 'max_tokens' is not supported with this
+# model." A server built on pydantic: "Extra inputs are not permitted".
+_REFUSES_PARAMETER = re.compile(
+    r"unsupported|not supported|unrecognized|unknown|unexpected|not permitted|extra_forbidden",
+    re.IGNORECASE,
+)
+
+
+def _is_bad_request(exc: Exception) -> bool:
+    """A 400 from the provider: the request was understood and refused.
+
+    Read off the status the SDK puts on its errors rather than by its class, so
+    this holds across SDK versions and for a server that is not OpenAI's.
+    """
+    return getattr(exc, "status_code", None) == 400
+
+
+def _other_limit_name(exc: Exception, sent: str) -> str | None:
+    """The name to send the output limit under instead, if that is the refusal.
+
+    Only when the provider refused the *parameter* that was sent. A complaint
+    about its value, a limit too large for the model, names the same parameter
+    and would be refused again under the other name.
+    """
+    if not _is_bad_request(exc):
+        return None
+    said = str(exc)
+    if sent not in said or not _REFUSES_PARAMETER.search(said):
+        return None
+    return next(n for n in _LIMIT_NAMES if n != sent)
+
+
+def _refuses_strict_schema(exc: Exception) -> bool:
+    """Whether the provider refused the schema itself, before generating.
+
+    OpenAI's strict mode takes a subset of JSON Schema: every property listed
+    in ``required``, no open unions. A schema outside it is refused with
+    "Invalid schema for response_format ...", which is about the request and
+    will be said again however often it is asked.
+    """
+    if not _is_bad_request(exc):
+        return False
+    said = str(exc).lower()
+    return "invalid schema" in said or "response_format" in said or "json_schema" in said
+
+
 class _OpenAIAdapter:
     provider = "openai"
 
@@ -331,6 +383,65 @@ class _OpenAIAdapter:
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
+        # What this endpoint has been found to take, kept for the adapter's
+        # life so that a stage sending twelve batches learns it once.
+        self._limit_name = self._first_limit_name()
+        self._strict = True
+
+    def _first_limit_name(self) -> str:
+        """The name to try first for the output limit.
+
+        OpenAI renamed it: ``max_tokens`` is deprecated there, and its
+        reasoning models refuse it outright ("Unsupported parameter:
+        'max_tokens' is not supported with this model. Use
+        'max_completion_tokens' instead."), which failed a review panel's
+        OpenAI member before it had read a word. Servers that only speak the
+        API mostly still know the old name and some know no other, so each is
+        sent the one it is likelier to take, and ``_create`` swaps on a
+        refusal.
+        """
+        host = urllib.parse.urlparse(self.base_url or "").hostname
+        return "max_completion_tokens" if host in (None, "api.openai.com") else "max_tokens"
+
+    def _create(self, client, *, model: str, messages: list[dict], output_schema: dict):
+        """One request, re-asked when the refusal is about how it was phrased.
+
+        Two refusals are about the request rather than the model's answer, and
+        each has one other way to ask: the output limit under its other name,
+        and the schema without strict mode. Either is tried once, and what
+        worked is remembered. Any other error is the caller's.
+        """
+        for _ in range(3):
+            try:
+                return client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    # Stated rather than left to the provider. A reasoning model
+                    # spends this budget on thinking *before* it writes anything, so
+                    # a default that is comfortable for a plain completion can be
+                    # consumed entirely, and what comes back is a well-formed
+                    # response whose content is null. Stage 1 asks for ~250 tokens
+                    # per component and batches twelve, so the answer alone is ~3k.
+                    **{self._limit_name: _DEFAULT_MAX_TOKENS},
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "structured_output",
+                            "schema": output_schema,
+                            "strict": self._strict,
+                        },
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the two
+                other = _other_limit_name(exc, self._limit_name)
+                if other and self._limit_name == self._first_limit_name():
+                    self._limit_name = other
+                    continue
+                if self._strict and _refuses_strict_schema(exc):
+                    self._strict = False
+                    continue
+                raise
+        raise RuntimeError("unreachable: each way of asking is tried once")
 
     def complete_json(
         self, system: str, user: str, output_schema: dict, model: str | None = None
@@ -355,7 +466,8 @@ class _OpenAIAdapter:
         kwargs.setdefault("timeout", 600)
         client = OpenAI(**kwargs)  # falls back to OPENAI_API_KEY
         # OpenAI strict mode requires all properties be in `required` and no open
-        # unions. We pass the schema as-is; callers are responsible for strict-compatible shapes.
+        # unions. The schema is passed as it is; one outside that subset is
+        # refused, and `_create` then asks again without strict mode.
         #
         # Asked more than once, because a single unusable reply otherwise ends
         # the whole stage. Stage 1 sends a board in batches of twelve, and a
@@ -386,24 +498,11 @@ class _OpenAIAdapter:
                         "code fences, no commentary before or after it."
                     ),
                 })
-            resp = client.chat.completions.create(
+            resp = self._create(
+                client,
                 model=model or self.model,
                 messages=messages,
-                # Stated rather than left to the provider. A reasoning model
-                # spends this budget on thinking *before* it writes anything, so
-                # a default that is comfortable for a plain completion can be
-                # consumed entirely, and what comes back is a well-formed
-                # response whose content is null. Stage 1 asks for ~250 tokens
-                # per component and batches twelve, so the answer alone is ~3k.
-                max_tokens=_DEFAULT_MAX_TOKENS,
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "structured_output",
-                        "schema": output_schema,
-                        "strict": True,
-                    },
-                },
+                output_schema=output_schema,
             )
             choice = resp.choices[0]
             content = choice.message.content
