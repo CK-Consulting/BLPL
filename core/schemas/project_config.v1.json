@@ -46,6 +46,21 @@
               "type": "number", "minimum": 2, "maximum": 12,
               "description": "Dielectric constant (default 4.4 prepreg, 4.5 core)."
             },
+            "dielectrics": {
+              "description": "The fab's stackup table, one row per gap between copper layers, from the top. For a build one prepreg and one core thickness cannot describe (thin cores with a thick middle). Given instead of prepreg and core, and the rows must add up to what thickness leaves, within 0.05 mm.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["thickness"],
+                "properties": {
+                  "type": { "enum": ["prepreg", "core"], "description": "Default: prepreg, core, prepreg, ... from the top." },
+                  "thickness": { "type": "number", "exclusiveMinimum": 0, "maximum": 5 },
+                  "er": { "type": "number", "minimum": 2, "maximum": 12 }
+                }
+              }
+            },
             "thickness": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
             "finish": { "enum": ["ENIG", "HASL", "LF-HASL", "OSP", "Immersion Silver", "Immersion Tin", "Hard Gold"] }
           }
@@ -166,7 +181,7 @@
           }
         },
         "copper_zones": {
-          "description": "Copper planes. A list of {net, layer} (optionally polygon) is exactly those planes; 'none' is none; 'auto' or an empty list gives a board of four or more layers ground on In1.Cu and its busiest supply rail on In2.Cu (core/planes.py).",
+          "description": "Copper planes. A list of {net, layer} (optionally polygon, and pour: true for copper poured round the tracks after routing) is exactly those planes; 'none' is none; 'auto' or an empty list gives a board of four or more layers ground on In1.Cu and its busiest supply rail on In2.Cu (core/planes.py).",
           "oneOf": [
             { "enum": ["auto", "none"] },
             {
@@ -178,6 +193,10 @@
                 "properties": {
                   "net": { "type": "string", "minLength": 1 },
                   "layer": { "type": "string", "pattern": "^(F|B|In[0-9]+)\\.Cu$" },
+                  "pour": {
+                    "description": "true: a pour, not a plane. It is added once the board is routed and fills what the tracks left on its layer, which stays open to signals. Added by KiCad Routing Tools only.",
+                    "type": "boolean"
+                  },
                   "polygon": {
                     "type": "array",
                     "minItems": 3,
@@ -511,7 +530,7 @@
             "properties": {
               "x": { "type": "number" },
               "y": { "type": "number" },
-              "rot": { "enum": [0, 90, 180, 270, 0.0, 90.0, 180.0, 270.0] },
+              "rot": { "type": "number", "minimum": -360, "maximum": 360, "description": "Degrees, anticlockwise seen from the front as KiCad turns a footprint. Any angle: a module turned square to a slanted board edge." },
               "side": { "enum": ["top", "bottom"] },
               "near": {
                 "type": "string",

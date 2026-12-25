@@ -1357,6 +1357,9 @@ _OUTER_CU, _INNER_CU, _MASK = 0.035, 0.0175, 0.01
 _PREPREG, _ER_PREPREG, _ER_CORE, _LOSS = 0.2104, 4.4, 4.5, 0.02
 #: The thinnest dielectric a fab lays (a 1080 prepreg is ~0.07 mm).
 _MIN_DIELECTRIC = 0.05
+#: How far a listed stackup's rows may be from what the declared thickness
+#: leaves. See where it is used.
+_LISTED_TOLERANCE = 0.05
 
 
 #: One ounce of copper per square foot is 35 um thick.
@@ -1419,11 +1422,6 @@ def _stackup(project: dict, copper: int, thickness: float,
     er_pp = float(st.get("er") or _ER_PREPREG)
     er_core = float(st.get("er") or _ER_CORE)
     names = [row[1].strip('"') for row in _copper_layers(copper)]
-    rows: list[sexpr.Node] = [
-        _coloured("F.SilkS", "Top Silk Screen", silk),
-        ["layer", '"F.Paste"', ["type", '"Top Solder Paste"']],
-        _coloured("F.Mask", "Top Solder Mask", mask, ["thickness", f"{_MASK:g}"]),
-    ]
     absent = _absent_layers(fab)
     gaps = len(names) - 1
     copper_mm = sum(outer_cu if n in ("F.Cu", "B.Cu") else inner_cu for n in names)
@@ -1444,6 +1442,39 @@ def _stackup(project: dict, copper: int, thickness: float,
     def refuse(why: str) -> ValueError:
         return ValueError(f"project.stackup: {why}; the layers must add up to the board's "
                           f"{thickness:g} mm (copper and mask take {thickness - room:.3f} mm)")
+
+    listed = st.get("dielectrics")
+    if listed:
+        # The fab's own table, one row per gap from the top. One prepreg and
+        # one core thickness cannot describe a build whose middle differs from
+        # its outsides: JLCPCB's JLC06161H-3313E is 0.1 mm prepreg, 0.1 mm
+        # cores and 1.12 mm between them, which is what puts each inner layer
+        # 0.1 mm from an outer one and lets a 6-layer board keep four signal
+        # layers, each beside a plane (ear-tag-arad-pouchcell, D-028).
+        if given_pp or given_core:
+            raise refuse("dielectrics lists every gap; give it or prepreg and core, not both")
+        if len(listed) != gaps:
+            raise refuse(f"dielectrics has {len(listed)} rows and a {copper}-layer board has "
+                         f"{gaps} gaps between copper layers")
+        thin = min(float(d["thickness"]) for d in listed)
+        if thin < _MIN_DIELECTRIC:
+            raise refuse(f"a dielectric of {thin:g} mm is thinner than any fab lays")
+        total = sum(float(d["thickness"]) for d in listed)
+        # Looser than the 0.01 mm asked of prepreg and core: a fab's table
+        # gives its own copper thicknesses and leaves the mask out, so its
+        # rows and its finished thickness differ from this sum by a few
+        # hundredths (JLCPCB: 1.6504 mm, 1.68 mm by these copper and mask
+        # figures). A wrong row or a missing one is tenths.
+        if abs(total - room) > _LISTED_TOLERANCE:
+            raise refuse(f"dielectrics add up to {total:.3f} mm where {room:.3f} mm is left")
+        kinds = [str(d.get("type") or ("prepreg" if i % 2 == 0 else "core"))
+                 for i, d in enumerate(listed)]
+        gap_mm = [float(d["thickness"]) for d in listed]
+        gap_er = [float(d.get("er") or st.get("er")
+                        or (_ER_PREPREG if k == "prepreg" else _ER_CORE))
+                  for d, k in zip(listed, kinds)]
+        return _stackup_node(project, fab, names, kinds, gap_mm, gap_er,
+                             outer_cu, inner_cu, material, mask, silk, absent)
 
     if given_pp and not n_pp:
         # The only dielectric is a core: a prepreg emitted nowhere would let
@@ -1473,14 +1504,28 @@ def _stackup(project: dict, copper: int, thickness: float,
     if min(prepreg, core) < _MIN_DIELECTRIC:
         raise refuse(f"{copper} copper layers leave {min(prepreg, core):.3f} mm per dielectric; "
                      "give a thicker board, fewer layers, or prepreg and core from the fab's stackup")
+    return _stackup_node(project, fab, names, kinds,
+                         [prepreg if k == "prepreg" else core for k in kinds],
+                         [er_pp if k == "prepreg" else er_core for k in kinds],
+                         outer_cu, inner_cu, material, mask, silk, absent)
+
+
+def _stackup_node(project: dict, fab: dict, names: list[str], kinds: list[str],
+                  gap_mm: list[float], gap_er: list[float], outer_cu: float, inner_cu: float,
+                  material: str, mask: str | None, silk: str | None,
+                  absent: set[str]) -> sexpr.Node:
+    """The (stackup ...) node for copper ``names`` and the dielectric in each gap."""
+    rows: list[sexpr.Node] = [
+        _coloured("F.SilkS", "Top Silk Screen", silk),
+        ["layer", '"F.Paste"', ["type", '"Top Solder Paste"']],
+        _coloured("F.Mask", "Top Solder Mask", mask, ["thickness", f"{_MASK:g}"]),
+    ]
     for i, name in enumerate(names):
         rows.append(["layer", sexpr.quote(name), ["type", '"copper"'],
                      ["thickness", f"{outer_cu if name in ('F.Cu', 'B.Cu') else inner_cu:g}"]])
-        if i < gaps:
-            kind = kinds[i]
-            rows.append(_dielectric(f"dielectric {i + 1}", kind,
-                                    prepreg if kind == "prepreg" else core,
-                                    er_pp if kind == "prepreg" else er_core, material))
+        if i < len(kinds):
+            rows.append(_dielectric(f"dielectric {i + 1}", kinds[i], gap_mm[i], gap_er[i],
+                                    material))
     rows += [
         _coloured("B.Mask", "Bottom Solder Mask", mask, ["thickness", f"{_MASK:g}"]),
         ["layer", '"B.Paste"', ["type", '"Bottom Solder Paste"']],

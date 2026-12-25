@@ -62,6 +62,28 @@ describe("the Release tab", () => {
     expect(screen.queryByRole("link", { name: /2026-09-30/ })).toBeNull();
   });
 
+  it("calls a step missing only when it wrote nothing, and a failed check a failed check", async () => {
+    vi.spyOn(api, "getJSON").mockImplementation(async (url: string) =>
+      url.includes("/releases")
+        ? { releases: [] }
+        : {
+            exists: true, quotable: false, created: "2026-12-22_165339Z", options: {},
+            steps: [
+              { step: "gerbers", ok: true, detail: "", outputs: ["a.gbr"] },
+              // The file is in the package; what failed is the check on the board.
+              { step: "impedance", ok: false, detail: "no plane under RF_915", outputs: ["fab/impedance.md"] },
+              { step: "odb", ok: false, detail: "kicad-cli failed", outputs: [] },
+            ],
+          },
+    );
+    render(<ReleasePanel projectId="p" board="base" reloadToken={0} />);
+    const badge = async (step: string) =>
+      (await screen.findByText(step)).closest("li")!.querySelector(".badge")!.textContent;
+    expect(await badge("gerbers")).toBe("ok");
+    expect(await badge("impedance")).toBe("failed check");
+    expect(await badge("odb")).toBe("missing");
+  });
+
   it("asks for LCSC part numbers from a checkbox rather than a command line flag", async () => {
     vi.spyOn(api, "getJSON").mockResolvedValue({ exists: false });
     const readSSE = vi.spyOn(api, "readSSE").mockResolvedValue();
@@ -105,6 +127,26 @@ describe("the Release tab", () => {
     expect(gerbers.disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Build release package" }));
     expect(readSSE.mock.calls[1][0]).toBe("/api/projects/p/release?seeed=true");
+  });
+
+  it("asks for the 3D board file from its own checkbox, and says whether it is in the package", async () => {
+    vi.spyOn(api, "getJSON").mockResolvedValue({ exists: false });
+    const readSSE = vi.spyOn(api, "readSSE").mockResolvedValue();
+    render(<ReleasePanel projectId="p" board={null} reloadToken={0} />);
+    await userEvent.click(screen.getByLabelText("3D board file (STEP)"));
+    await userEvent.click(screen.getByRole("button", { name: "Build release package" }));
+    expect(readSSE.mock.calls[0][0]).toBe("/api/projects/p/release?step=true");
+
+    const opts = { lcsc: false, odb: false, circuithub: false, gerber_zip: false, seeed: false };
+    expect(builtWith({ exists: true, options: { ...opts, step: true },
+      steps: [{ step: "step", ok: true, detail: "", outputs: ["p.step"] }] }))
+      .toMatch(/, 3D board file included\.$/);
+    expect(builtWith({ exists: true, options: { ...opts, step: true },
+      steps: [{ step: "step", ok: false, detail: "boom", outputs: [] }] }))
+      .toMatch(/3D board file requested but not produced/);
+    expect(builtWith({ exists: true, options: { ...opts, step: false } })).toMatch(/, no 3D board file\.$/);
+    // A package from before the option existed says nothing about it.
+    expect(builtWith({ exists: true, options: opts })).not.toMatch(/3D board file/);
   });
 
   it("names the Seeed Fusion package and the gerber zip in what the package was built with", () => {

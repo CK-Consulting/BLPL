@@ -1424,6 +1424,93 @@ def test_no_stitching_via_where_ground_is_one_plane(tmp_path):
     assert [t.GetNetname() for t in after.GetTracks() if t.Type() == pcbnew.PCB_VIA_T] == ["SIG"]
 
 
+#: _one_plane_board's zones in the board coordinates _pour is given: the
+#: emitter's sheet origin, (12.5, 12.5), taken off.
+_POUR_AREA = [[-11.5, -11.5], [26.5, -11.5], [26.5, 16.5], [-11.5, 16.5]]
+
+
+@pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
+    [sys.executable, "-c", "import pcbnew"], capture_output=True).returncode != 0,
+    reason="needs KiCad's pcbnew")
+def test_a_ground_pour_is_the_second_layer_a_stitching_via_needs(tmp_path):
+    """The board of test_no_stitching_via_where_ground_is_one_plane, with
+    ground poured on B.Cu after the route: the via that was taken out as
+    dangling now joins the plane to the pour, and stays. A plane on B.Cu did
+    the same on the pouch-cell ear tag and cost the signals the layer."""
+    import pcbnew
+
+    pcb = _one_plane_board(tmp_path, ground_loop=False)
+    assert not krt_route._has_pour(pcb)
+    for _ in range(2):  # poured twice, the board still carries one
+        proc = krt_route._pour(sys.executable, pcb, [{"net": "GND", "layer": "B.Cu", "polygon": _POUR_AREA}])
+        assert proc.returncode == 0, proc.stderr
+    assert [(r["net"], r["layer"]) for r in json.loads(proc.stdout.strip().splitlines()[-1])] == [("GND", "B.Cu")]
+    assert krt_route._has_pour(pcb)
+    # Read as it stands the pour is a plane, which is why a route takes it off first.
+    assert autoroute.plane_layers(pcb)["GND"] == ["B.Cu", "In1.Cu"]
+    proc = krt_route._stitch(sys.executable, pcb, via_mm=0.6, drill_mm=0.3, clearance_mm=0.2,
+                             edge_mm=0.5, hole_mm=0.25, hole_to_hole_mm=0.25)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "1 0"
+    after = pcbnew.LoadBoard(str(pcb))
+    assert sorted(t.GetNetname() for t in after.GetTracks() if t.Type() == pcbnew.PCB_VIA_T) == ["GND", "SIG"]
+    pours = [z for z in after.Zones() if z.GetZoneName() == "GND pour"]
+    assert len(pours) == 1 and pours[0].GetLayer() == pcbnew.B_Cu and pours[0].GetNetname() == "GND"
+    # The copper is there, and holds the signal via off at the zone's clearance.
+    pours[0].CalculateFilledArea()
+    assert pours[0].GetFilledArea() > pcbnew.FromMM(30) * pcbnew.FromMM(20)
+    assert not pours[0].HitTestFilledArea(pcbnew.B_Cu, pcbnew.VECTOR2I(pcbnew.FromMM(20), pcbnew.FromMM(15)), 0)
+    # With no pours asked for, the one on the board comes off and the planes stay.
+    proc = krt_route._pour(sys.executable, pcb, [])
+    assert proc.returncode == 0 and not krt_route._has_pour(pcb)
+    assert autoroute.plane_layers(pcb) == {"GND": ["In1.Cu"], "VDD": ["In2.Cu"]}
+    # A net the board does not have is an error, not a pour on no net.
+    proc = krt_route._pour(sys.executable, pcb, [{"net": "AGND", "layer": "B.Cu", "polygon": _POUR_AREA}])
+    assert proc.returncode != 0 and "AGND" in (proc.stderr or "")
+
+
+def test_the_pour_goes_on_after_the_tracks_and_before_the_stitching(layered, tmp_path, monkeypatch):
+    """Before the route it would be a plane to the router; after the
+    stitching, the vias it is there for have already been taken out."""
+    order = []
+    ok = subprocess.CompletedProcess([], 0, "", "")
+
+    def run(cmd, t):
+        order.append(Path(cmd[1]).name)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    _routing(monkeypatch, tmp_path, run)
+    for name in ("_trim_dangling", "_stitch"):
+        monkeypatch.setattr(krt_route, name, lambda *a, _n=name, **k: order.append(_n) or ok)
+    asked = [{"net": "GND", "layer": "B.Cu", "polygon": [[0, 0], [10, 0], [10, 10]]}]
+
+    def pour(python, pcb, pours):
+        order.append(("_pour", [(p["net"], p["layer"]) for p in pours]))
+        return subprocess.CompletedProcess([], 0, '[{"net": "GND", "layer": "B.Cu", "area_mm2": 41.5}]\n', "")
+
+    monkeypatch.setattr(krt_route, "_pour", pour)
+    result = krt_route.route(layered, work_dir=tmp_path / "w", pours=asked)
+    assert result.ok
+    last = len(order) - 1 - order[::-1].index("route.py")  # one route.py a step
+    assert order[last:] == ["route.py", "_trim_dangling", ("_pour", [("GND", "B.Cu")]), "_stitch"]
+    assert result.extra["pours"] == [{"net": "GND", "layer": "B.Cu", "area_mm2": 41.5}]
+    # Not asked for, not run, and nothing in the report.
+    del order[:]
+    plain = krt_route.route(layered, work_dir=tmp_path / "w2")
+    assert plain.ok and "pours" not in plain.extra and not [o for o in order if isinstance(o, tuple)]
+    # A board that still carries an earlier route's pour loses it before the
+    # planes are read, even when this project no longer asks for one.
+    del order[:]
+    monkeypatch.setattr(krt_route, "_has_pour", lambda pcb: True)
+    krt_route.route(layered, work_dir=tmp_path / "w3")
+    assert order[0] == ("_pour", []) and "route.py" in order[1:]
+    # And a pour pcbnew could not make fails the route with the reason.
+    monkeypatch.setattr(krt_route, "_has_pour", lambda pcb: False)
+    monkeypatch.setattr(krt_route, "_pour", lambda *a: subprocess.CompletedProcess([], 1, "", "no net AGND"))
+    failed = krt_route.route(layered, work_dir=tmp_path / "w4", pours=asked)
+    assert not failed.ok and "pour" in failed.reason and "AGND" in failed.reason
+
+
 @pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
     [sys.executable, "-c", "import pcbnew"], capture_output=True).returncode != 0,
     reason="needs KiCad's pcbnew")

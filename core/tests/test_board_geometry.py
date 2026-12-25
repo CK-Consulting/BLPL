@@ -632,3 +632,36 @@ def test_stage8_judges_a_part_on_the_back_by_the_back_sides_keepouts():
     }
     _, design = s8._board_geometry_check(hdm)
     assert [(d["rule_id"], d["components"]) for d in design] == [("placed_in_keepout", ["R1"])]
+
+
+def test_stage8_judges_a_turned_part_by_its_rectangle_as_stage5_did(tmp_path):
+    """Stage 5's audit passed a module turned square to a slanted edge, and
+    Stage 8, reading only the box Stage 5 recorded for it, called it off the
+    board. The rectangle is recorded beside the box and Stage 8 reads it."""
+    from blpl.core import placement
+
+    cfg = _config(keepouts=[{"shape": "rect", "origin": [0, 0], "size": [10, 10]}])
+    cfg["test_points"] = {"policy": "none"}
+    # A 0402 at 45 degrees is too small to tell box from part: stand in a
+    # 2 x 10 mm strip, passing 1.1 mm outside the keepout's (10, 10) corner
+    # while its bounds (7.2..15.7) reach 2.8 mm into it.
+    cfg["placement"] = {"hints": {"R1": {"x": 11.485, "y": 11.485, "rot": 315}}}
+    original = placement.footprint_box
+    placement.footprint_box = lambda fp, roots: (2.0, 10.0, 0.0, 0.0)
+    try:
+        hdm, _, _ = s5.emit(*_stage5_inputs(), cfg)
+    finally:
+        placement.footprint_box = original
+    record = hdm["synthesis"]["placement"]
+    assert record["boxes"]["R1"][0] < 10 and record["boxes"]["R1"][1] < 10
+    assert set(record["outlines"]) == {"R1"} and len(record["outlines"]["R1"]) == 4
+    assert s8._board_geometry_check(hdm) == ([], [])
+
+    # Slid 2 mm along its own short axis into the corner, it is in the keepout.
+    record["outlines"]["R1"] = [[x - 1.414, y - 1.414] for x, y in record["outlines"]["R1"]]
+    _, design = s8._board_geometry_check(hdm)
+    assert [d["rule_id"] for d in design] == ["placed_in_keepout"]
+    # And with no rectangle recorded, the box decides, as it always did.
+    del record["outlines"]
+    _, design = s8._board_geometry_check(hdm)
+    assert [d["rule_id"] for d in design] == ["placed_in_keepout"]

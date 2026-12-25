@@ -477,12 +477,22 @@ def _envelope(
     if failed:
         # A panel that quietly shrank is a panel whose agreement counts mean
         # something different than they appear to.
+        # Each with its reason. The names alone read as "the models were
+        # silent", and sent one user looking for a concurrency fault when both
+        # had been refused for lack of credits (HTTP 402): the reason was only
+        # on the per-reviewer lines, which the app's default log level hides.
         report["trust_summary"] = (
             f"{len(failed)} of {len(panelists)} panelists did not answer "
-            f"({', '.join(p.endpoint for p in failed)}); agreement counts are out of "
-            f"{len(answered)}, not {len(panelists)}"
+            f"({'; '.join(f'{p.endpoint}: {_brief(p.error)}' for p in failed)}); "
+            f"agreement counts are out of {len(answered)}, not {len(panelists)}"
         )
     return report
+
+
+def _brief(error: str, limit: int = 160) -> str:
+    """One line of an error, short enough to sit in a sentence."""
+    line = " ".join(str(error).split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
 
 
 def write_report(pipeline_dir: Path, report: dict, board: str | None = None) -> Path:

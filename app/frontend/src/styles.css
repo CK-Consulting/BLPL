@@ -732,11 +732,17 @@ header .logo-lockup { font-size: 13px; }
    the moment the dialog opens rather than after a scroll. */
 .settings-tabs { margin-left: 1rem; }
 .settings-tabs button { padding: .25rem .6rem; font-size: 12px; white-space: nowrap; }
-/* On a narrow screen the tabs cannot sit beside the title and Close: the
-   modal clips what overflows it, so the rightmost tabs were simply out of
-   reach (Codex, PR #39). They take a row of their own under the title, and
-   scroll sideways if even that row is too narrow. */
-@media (max-width: 720px) {
+/* The six tabs, the title and Close need about 900px in one row. The dialog
+   was the 640px every modal is, at any window size, so on a wide screen
+   "Commit identity" was cut in half and the tabs after it could not be seen
+   at all; it is as wide as the row needs, where the window allows. */
+.modal.settings { width: 1040px; }
+/* Where the dialog cannot be that wide, the tabs cannot sit beside the title
+   and Close: the modal clips what overflows it, so the rightmost tabs were
+   simply out of reach (Codex, PR #39). They take a row of their own under the
+   title, and scroll sideways if even that row is too narrow. The breakpoint
+   is the window at which 92vw stops fitting the one-row header. */
+@media (max-width: 1040px) {
   .modal-head:has(.settings-tabs) { flex-wrap: wrap; row-gap: .6rem; }
   .settings-tabs { order: 3; flex: 1 0 100%; min-width: 0; margin-left: 0; overflow-x: auto; }
 }
@@ -2025,6 +2031,13 @@ button.primary:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
 }
+/* The seam the drawer is resized from: across its top edge, shown while it is
+   open. Same target and bar as .composer-grip. */
+.bottom-drawer-grip { flex: none; height: 10px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
+.bottom-drawer-grip::after { content: ""; width: 46px; height: 3px; border-radius: 2px; background: var(--muted); }
+.bottom-drawer-grip:hover::after, body.resizing-y .bottom-drawer-grip::after { background: var(--focus); }
+.bottom-drawer-grip:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; border-radius: 3px; }
+/* The height here is the default; the component sets the one the user chose. */
 .bottom-drawer-body {
   height: 185px;
   overflow: auto;

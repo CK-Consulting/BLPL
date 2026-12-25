@@ -629,12 +629,26 @@ def _board_geometry_check(hdm: dict) -> tuple[list[dict], list[dict]]:
 
     off: dict[bool, list[str]] = {True: [], False: []}
     inside: dict[bool, list[str]] = {True: [], False: []}
+    # A turned part's rectangle, where Stage 5 recorded one: its box is only
+    # its bounds, which cross outlines and keepouts the part itself clears.
+    turned = place.get("outlines") or {}
+
+    def within(ref: str, box: tuple, poly: list) -> bool:
+        if turned.get(ref):
+            return board_geometry.polygon_inside([tuple(p) for p in turned[ref]], poly)
+        return board_geometry.box_inside(box, poly)
+
+    def overlaps(ref: str, box: tuple, poly: list) -> bool:
+        if turned.get(ref):
+            return board_geometry.polygons_overlap([tuple(p) for p in turned[ref]], poly)
+        return board_geometry.box_overlaps(box, poly)
+
     for ref, box in sorted(boxes.items()):
         box = tuple(float(v) for v in box)
         by_hint = ref in hinted
-        if not board_geometry.box_inside(box, outline):
+        if not within(ref, box, outline):
             off[by_hint].append(ref)
-        elif any(board_geometry.box_overlaps(box, [tuple(p) for p in f["polygon"]])
+        elif any(overlaps(ref, box, [tuple(p) for p in f["polygon"]])
                  for f in blockers if f.get("anchor") != ref
                  # A keepout only on F.Cu says nothing about a part on the back,
                  # as the placer's own audit already judges it.

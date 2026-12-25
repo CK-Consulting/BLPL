@@ -36,6 +36,26 @@
       "unit": "mm",
       "default": "0.21 (7628)"
     },
+    "project.stackup.dielectrics": {
+      "label": "Dielectric rows",
+      "help": "The fab's stackup table: one row for each gap between copper layers, from the top.",
+      "hint": "For a build that one prepreg and one core thickness cannot describe, such as thin cores with a thick middle. Give it instead of prepreg and core. The rows must add up to what the thickness leaves after copper and mask, within 0.05 mm."
+    },
+    "project.stackup.dielectrics[].type": {
+      "label": "Row type",
+      "help": "Whether this row is prepreg or core.",
+      "default": "prepreg, core, prepreg, ... from the top"
+    },
+    "project.stackup.dielectrics[].thickness": {
+      "label": "Row thickness",
+      "help": "Thickness of this dielectric row, as the fab's table gives it.",
+      "unit": "mm"
+    },
+    "project.stackup.dielectrics[].er": {
+      "label": "Row dielectric constant",
+      "help": "Dielectric constant of this row.",
+      "default": "the stackup's er, else 4.4 prepreg and 4.5 core"
+    },
     "project.stackup.core": {
       "label": "Core thickness",
       "help": "Thickness of the core between the inner layers.",
@@ -264,6 +284,12 @@
     "boundaries.copper_zones[].layer": {
       "label": "Layer",
       "help": "The copper layer it is poured on, such as In1.Cu."
+    },
+    "boundaries.copper_zones[].pour": {
+      "label": "Pour after routing",
+      "help": "Fill what the tracks left on this layer with the net, once the board is routed. The layer stays open to signals.",
+      "hint": "A plane closes its layer to signals; a pour does not. Ground poured on B.Cu gives the ground stitching vias a second layer to join when ground is a plane on one inner layer only. KiCad Routing Tools only.",
+      "default": "off: the entry is a plane"
     },
     "boundaries.copper_zones[].polygon": {
       "label": "Area",
@@ -735,8 +761,8 @@
     },
     "placement.hints.*.rot": {
       "label": "Rotation",
-      "help": "The part's rotation.",
-      "hint": "Turning a part can open a route that a search setting could not.",
+      "help": "The part's rotation, anticlockwise seen from the front.",
+      "hint": "Turning a part can open a route that a search setting could not. Any angle is taken: a module can sit square to a slanted board edge. The placer keeps other parts out of a turned part's bounding box; a part you pin beside it is checked against the part itself.",
       "unit": "°"
     },
     "placement.hints.*.side": {

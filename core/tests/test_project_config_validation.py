@@ -106,9 +106,14 @@ def test_a_valid_placement_hint_is_accepted(tmp_path):
     assert ensure_project_config(write(tmp_path, ok), "p")["placement"]["hints"]["L_DCC"]["near"] == "U_BLE"
 
 
-def test_a_non_orthogonal_rotation_is_refused(tmp_path):
-    """KiCad footprints place at 0/90/180/270; 45 would silently round."""
-    bad = dict(MINIMAL, placement={"hints": {"U1": {"rot": 45}}})
+def test_a_rotation_may_be_any_angle(tmp_path):
+    """This refused everything but 0/90/180/270, on the belief that KiCad
+    would round 45. It does not: a module hinted to 58.89 degrees loads in
+    pcbnew at 58.89, courtyard and anchored keepouts turned with it. A board
+    with a slanted edge needs the angle for a module that must face it."""
+    ok = dict(MINIMAL, placement={"hints": {"U1": {"rot": 58.89}}})
+    assert ensure_project_config(write(tmp_path, ok), "p")["placement"]["hints"]["U1"]["rot"] == 58.89
+    bad = dict(MINIMAL, placement={"hints": {"U1": {"rot": 720}}})
     with pytest.raises(InvalidProjectConfigError):
         ensure_project_config(write(tmp_path, bad), "p")
 

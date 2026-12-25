@@ -91,7 +91,7 @@ Beyond those:
 | `boundaries.board_outline` | `project.yaml` | a rectangle of the dimensions | | Yes |
 | `boundaries.cutouts` | `project.yaml` | none | | Yes |
 | `boundaries.keepouts` | `project.yaml` | none; an entry forbids everything on every copper layer unless it says otherwise | | Yes |
-| `boundaries.copper_zones` | `project.yaml` | `auto`: on 4 or more layers, GND on In1.Cu and the busiest supply on In2.Cu | Planes: `auto`, `none`, or a list of net and layer. | No |
+| `boundaries.copper_zones` | `project.yaml` | `auto`: on 4 or more layers, GND on In1.Cu and the busiest supply on In2.Cu | Planes: `auto`, `none`, or a list of net and layer. An entry with `pour: true` is poured round the tracks after routing and leaves its layer open to signals. | No |
 | `net_classes.<class>.trace_width`, `.clearance` | `project.yaml` | `Default` must exist | | Yes |
 | `net_classes.<class>.via_dia`, `.via_drill` | `project.yaml` | | | No |
 | `net_classes.<class>.diff_pair_width`, `.diff_pair_gap`, `.coplanar_gap` | `project.yaml` | | | Yes |
@@ -120,6 +120,7 @@ Beyond those:
 | `project.stackup.thickness` | `project.yaml` | 1.6 mm | | Yes |
 | `project.stackup.finish` | `project.yaml` | not specified | | Yes |
 | `project.stackup.prepreg`, `.core`, `.er` | `project.yaml` | 0.2104 mm prepreg; core derived; er 4.4 prepreg, 4.5 core | The dielectric stack, which sets outer-layer impedance. | No |
+| `project.stackup.dielectrics` | `project.yaml` | none | The fab's stackup table, one row per gap from the top (`thickness`, optional `type` and `er`), for a build one prepreg and one core thickness cannot describe. Given instead of `prepreg` and `core`. | No |
 | `fabrication.*` | `project.yaml` | 1 oz outer, 0.5 oz inner, FR-4, tented vias | Copper weight, laminate, Tg, colours, gold fingers, via protection, castellation. | Yes, every key |
 | `silkscreen.references`, `.label_size`, `.clip_to_copper`, `.marking` | `project.yaml` | `fit`; 0.8 mm; off; no marking | | No |
 | Class values when a key is missing | fixed | clearance 0.2, track 0.25, via 0.6/0.3 | Written to the KiCad project. | No |
@@ -157,7 +158,7 @@ See [routing-settings.md](routing-settings.md).
 
 | Setting | Kind | Default | What it does | In the app |
 |---|---|---|---|---|
-| `--lcsc`, `--odb`, `--circuithub`, `--gerber-zip`, `--seeed` | CLI | off | Optional outputs of the release package. | Yes, as tick boxes |
+| `--lcsc`, `--odb`, `--step`, `--circuithub`, `--gerber-zip`, `--seeed` | CLI | off | Optional outputs of the release package. | Yes, as tick boxes |
 | `assembly.attrition.<MPN>` | `project.yaml` | a table by package size | Spare parts to order. | No |
 | `assembly.seeed_fusion` | `project.yaml` | none | Seeed order data. | No |
 | `bom-assembly --house`, `--lcsc` | CLI | both houses | Assembly house files. | No |

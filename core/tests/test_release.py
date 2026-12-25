@@ -456,15 +456,105 @@ def test_the_manifest_says_which_options_the_package_was_built_with(project, mon
     find out whether LCSC numbers were looked up or an ODB++ job is inside."""
     monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
     plain = release.build(project, now="2026-08-12_120000Z")
-    assert plain["options"] == {"lcsc": False, "odb": False, "circuithub": False,
-                                "gerber_zip": False, "seeed": False}
+    assert plain["options"] == {"lcsc": False, "odb": False, "step": False,
+                                "circuithub": False, "gerber_zip": False, "seeed": False}
     assert not any(s["step"] == "odb" for s in plain["steps"])
 
     asked = release.build(project, now="2026-08-12_130000Z", odb=True)
-    assert asked["options"] == {"lcsc": False, "odb": True, "circuithub": False,
-                                "gerber_zip": False, "seeed": False}
+    assert asked["options"] == {"lcsc": False, "odb": True, "step": False,
+                                "circuithub": False, "gerber_zip": False, "seeed": False}
     odb = next(s for s in asked["steps"] if s["step"] == "odb")
     assert not odb["ok"] and "odb" in asked["incomplete"]
+
+
+_STEP = b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n"
+
+
+def _fake_step(monkeypatch, body: bytes | None, *, parts: dict[str, str] | None = None,
+               reason: str = ""):
+    """board_models.run with kicad-cli taken out: ``parts`` is ref -> state."""
+    from blpl.core import board_models
+    seen: dict = {}
+
+    def run(pcb, out, *, models=None, origin=None):
+        seen.update(pcb=pcb, out=out, origin=origin)
+        if body is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(body)
+        return {"parts": [{"ref": r, "state": s} for r, s in (parts or {}).items()],
+                "export": {"ok": not reason, "reason": reason, "step": str(out)}}
+    monkeypatch.setattr(board_models, "run", run)
+    return seen
+
+
+def test_the_3d_board_file_is_measured_from_the_designs_own_origin(tmp_path, monkeypatch) -> None:
+    seen = _fake_step(monkeypatch, _STEP, parts={"U1": "ok", "FID1": "none_needed"})
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert step.ok and step.outputs == ["dev04.step"] and step.detail == ""
+    assert str(seen["out"]).endswith("3d/dev04.step")
+    assert seen["origin"] == (12.5, 12.5)
+
+
+def test_parts_with_a_body_and_no_model_are_named_not_silently_absent(tmp_path, monkeypatch) -> None:
+    """kicad-cli exits 0 and leaves such a part out of the STEP, and says
+    nothing at all about a footprint that names no model. Unsaid, the
+    assembly looks complete while missing a module."""
+    _fake_step(monkeypatch, _STEP, parts={"R10": "missing_file", "R2": "missing_file",
+                                          "U2": "no_model", "U1": "ok", "TP1": "none_needed"})
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert step.ok
+    assert "model file not found for 2 part(s): R2, R10" in step.detail
+    assert "footprint names no 3D model for 1 part(s): U2" in step.detail
+    assert "U1" not in step.detail and "TP1" not in step.detail
+
+
+def test_a_footprint_that_names_no_model_is_reported_through_the_real_audit(tmp_path, monkeypatch) -> None:
+    """End to end but for kicad-cli: the exporter's output mentions nobody,
+    and the part is still named, because the board itself is read."""
+    from blpl.core import board_models
+    pcb = tmp_path / "b.kicad_pcb"
+    pcb.write_text('(kicad_pcb (footprint "Lib:Mod" (property "Reference" "U9") (attr smd))'
+                   ' (footprint "Lib:Fid" (property "Reference" "FID1") (attr smd exclude_from_bom)))\n',
+                   encoding="utf-8")
+
+    def export(pcb_path, out, *, models=None, origin=None):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(_STEP)
+        return {"ok": True, "skipped": False, "step": str(out), "bytes": len(_STEP),
+                "left_out": [], "reason": ""}
+    monkeypatch.setattr(board_models, "export_step", export)
+    step = release.export_step(pcb, tmp_path / "out", "dev04")
+    assert step.ok and "footprint names no 3D model for 1 part(s): U9" in step.detail
+    assert "FID1" not in step.detail
+
+
+def test_a_3d_export_that_wrote_nothing_or_not_step_is_a_failed_step(tmp_path, monkeypatch) -> None:
+    """Exit 0 is not a file: the step looks at what was written."""
+    _fake_step(monkeypatch, None)
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "wrote no dev04.step" in step.detail
+    _fake_step(monkeypatch, b"not step")
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "not a STEP file" in step.detail
+
+
+def test_a_3d_export_that_failed_says_why(tmp_path, monkeypatch) -> None:
+    _fake_step(monkeypatch, None, reason="kicad-cli not found; the STEP export needs KiCad")
+    step = release.export_step(tmp_path / "b.kicad_pcb", tmp_path / "out", "dev04")
+    assert not step.ok and "kicad-cli not found" in step.detail
+
+
+def test_the_3d_board_file_is_only_exported_when_asked_for(project, monkeypatch) -> None:
+    """Off by default; asked for with no way to make it, it is a failed step
+    and the package says it is incomplete, rather than leaving it out quietly."""
+    monkeypatch.setattr(release, "find_kicad_cli", lambda: None)
+    monkeypatch.setattr("blpl.core.board_models.shutil.which", lambda _: None)
+    plain = release.build(project, now="2026-08-12_120000Z")
+    assert not any(s["step"] == "step" for s in plain["steps"])
+    asked = release.build(project, now="2026-08-12_130000Z", step=True)
+    assert asked["options"]["step"] is True
+    step = next(s for s in asked["steps"] if s["step"] == "step")
+    assert not step["ok"] and "step" in asked["incomplete"]
 
 
 def test_the_odb_job_travels_inside_the_package(project, monkeypatch) -> None:

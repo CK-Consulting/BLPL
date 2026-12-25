@@ -418,6 +418,14 @@ def _place_components(
         ref: [round(v, 3) for v in placement.occupied_box(result, ref)]
         for ref in sorted(result.placements)
     }
+    # A part turned to an angle that is not a multiple of 90 degrees: its box
+    # above is only its bounds, and this is the rectangle itself. Stage 8
+    # judged such a part by the box and called a module off the board that
+    # the audit below had just passed (Codex, PR #176).
+    turned = {ref: placement.occupied_outline(result, ref) for ref in sorted(result.placements)}
+    if any(turned.values()):
+        record["outlines"] = {ref: [[round(x, 3), round(y, 3)] for x, y in rect]
+                              for ref, rect in turned.items() if rect}
     record["hinted_positions"] = sorted(
         r for r, h in hints.items() if isinstance(h, dict) and "x" in h
     )
@@ -968,8 +976,13 @@ def emit(
         plane_list = planes.resolve(project_config, nets_out, geometry_record["outline"]["polygon"])
     except planes.PlaneConfigError as exc:
         raise InvalidProjectConfigError(f"project.yaml: {exc}") from exc
+    # A pour is not emitted: the router would take it for a plane and keep
+    # signals off its layer. The route step adds it after the tracks.
+    plane_list, pour_list = planes.split(plane_list)
     if plane_list:
         geometry_record["planes"] = plane_list
+    if pour_list:
+        geometry_record["pours"] = pour_list
     if class_notes:
         hdm["synthesis"]["net_class_notes"] = class_notes
     hdm["synthesis"]["controlled_impedance"] = {

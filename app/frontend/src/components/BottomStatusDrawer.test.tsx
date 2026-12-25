@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./Preflight", () => ({
@@ -65,5 +65,36 @@ describe("BottomStatusDrawer", () => {
     await user.click(screen.getByRole("tab", { name: "Pipeline logs" }));
     expect(screen.queryByText(/logs-drawer/)).toBeNull();
     expect(screen.getByText("Run history is open in the side panel.")).toBeInTheDocument();
+  });
+
+  it("is resized from a grip on its top edge, by drag or keyboard, and remembers the height", async () => {
+    const user = userEvent.setup();
+    const props = { projectId: "demo", board: "core", reloadToken: 0, onOpenPreflightTab: () => {}, onOpenReportsTab: () => {} };
+    const { container, unmount } = render(<BottomStatusDrawer {...props} />);
+    // Collapsed, there is nothing to resize.
+    expect(screen.queryByRole("separator")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Pipeline logs" }));
+    const grip = screen.getByRole("separator", { name: "Resize the status area" });
+    const body = () => container.querySelector(".bottom-drawer-body") as HTMLElement;
+    expect(body().style.height).toBe("185px");
+
+    // It grows upward: dragging the grip 100px up the window adds 100px.
+    fireEvent.mouseDown(grip, { clientY: 500 });
+    fireEvent.mouseMove(window, { clientY: 400 });
+    fireEvent.mouseUp(window);
+    expect(body().style.height).toBe("285px");
+    expect(localStorage.getItem("blpl.bottomDrawerHeight")).toBe("285");
+
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(body().style.height).toBe("261px");
+
+    // A reload opens it at the height it was left at.
+    unmount();
+    const again = render(<BottomStatusDrawer {...props} />);
+    expect((again.container.querySelector(".bottom-drawer-body") as HTMLElement).style.height).toBe("261px");
+
+    fireEvent.doubleClick(screen.getByRole("separator", { name: "Resize the status area" }));
+    expect((again.container.querySelector(".bottom-drawer-body") as HTMLElement).style.height).toBe("185px");
   });
 });
