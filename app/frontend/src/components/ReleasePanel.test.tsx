@@ -129,11 +129,11 @@ describe("the Release tab", () => {
     expect(readSSE.mock.calls[1][0]).toBe("/api/projects/p/release?seeed=true");
   });
 
-  it("asks for the 3D board file from its own checkbox, and says whether it is in the package", async () => {
+  it("asks for the 3D board files from their own checkbox, and says whether they are in the package", async () => {
     vi.spyOn(api, "getJSON").mockResolvedValue({ exists: false });
     const readSSE = vi.spyOn(api, "readSSE").mockResolvedValue();
     render(<ReleasePanel projectId="p" board={null} reloadToken={0} />);
-    await userEvent.click(screen.getByLabelText("3D board file (STEP)"));
+    await userEvent.click(screen.getByLabelText("3D board files (STEP)"));
     await userEvent.click(screen.getByRole("button", { name: "Build release package" }));
     expect(readSSE.mock.calls[0][0]).toBe("/api/projects/p/release?step=true");
 
@@ -144,9 +144,24 @@ describe("the Release tab", () => {
     expect(builtWith({ exists: true, options: { ...opts, step: true },
       steps: [{ step: "step", ok: false, detail: "boom", outputs: [] }] }))
       .toMatch(/3D board file requested but not produced/);
-    expect(builtWith({ exists: true, options: { ...opts, step: false } })).toMatch(/, no 3D board file\.$/);
+    expect(builtWith({ exists: true, options: { ...opts, step: false } })).toMatch(/, no 3D board files\.$/);
     // A package from before the option existed says nothing about it.
     expect(builtWith({ exists: true, options: opts })).not.toMatch(/3D board file/);
+  });
+
+  it("says which of the two 3D files a package holds when only one was produced", () => {
+    const opts = { lcsc: false, odb: false, circuithub: false, gerber_zip: false, seeed: false, step: true };
+    const built = (plain: boolean, detailed: boolean) =>
+      builtWith({ exists: true, options: opts, steps: [
+        { step: "step", ok: plain, detail: "", outputs: plain ? ["p.step"] : [] },
+        { step: "step-detailed", ok: detailed, detail: "", outputs: detailed ? ["p-detailed.step"] : [] },
+      ] });
+    expect(built(true, true)).toMatch(/, 3D board files included\.$/);
+    // The plain file is in the package and the one with the copper is not:
+    // "3D board files included" would send someone looking for a file that is not there.
+    expect(built(true, false)).toMatch(/3D board file included, the detailed one requested but not produced/);
+    expect(built(false, true)).toMatch(/detailed 3D board file included, the plain one requested but not produced/);
+    expect(built(false, false)).toMatch(/3D board files requested but not produced/);
   });
 
   it("names the Seeed Fusion package and the gerber zip in what the package was built with", () => {

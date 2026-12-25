@@ -62,9 +62,32 @@ export function builtWith(m: Manifest): string {
     parts.push(optional(m.options.seeed, "seeed-bom", "Seeed Fusion package"));
   }
   if (m.options.step !== undefined) {
-    parts.push(optional(m.options.step, "step", "3D board file"));
+    parts.push(threeD(m));
   }
   return `Built with ${parts.join(", ")}.`;
+}
+
+/**
+ * The 3D option, which writes two files, each its own step: the board with its
+ * parts, and the same with its copper drawn in. One can fail without the
+ * other, and "3D files included" over a package holding one of them is the
+ * claim builtWith exists to not make. A package from before the detailed file
+ * has only the plain step and is described as it is.
+ */
+function threeD(m: Manifest): string {
+  if (!m.options?.step) return "no 3D board files";
+  const failed = (name: string) => {
+    const ran = m.steps?.find((s) => s.step === name);
+    return ran ? !ran.ok : false;
+  };
+  if (!m.steps?.some((s) => s.step === "step-detailed"))
+    return failed("step") ? "3D board file requested but not produced (see below)" : "3D board file included";
+  const plain = failed("step");
+  const detailed = failed("step-detailed");
+  if (plain && detailed) return "3D board files requested but not produced (see below)";
+  if (plain) return "detailed 3D board file included, the plain one requested but not produced (see below)";
+  if (detailed) return "3D board file included, the detailed one requested but not produced (see below)";
+  return "3D board files included";
 }
 
 function human(bytes: number): string {
@@ -256,9 +279,9 @@ export function ReleasePanel({
           <input type="checkbox" checked={seeed} disabled={running} onChange={(e) => setSeeed(e.target.checked)} />{" "}
           Build for Seeed Studio Fusion PCB/PCBA
         </label>
-        <label title="Also export the assembled board as one 3D STEP file, 3d/<project>.step in the package, for the enclosure's CAD. Parts not fitted are left out; a part whose 3D model is not in the libraries is missing from the file, and the step lists those parts.">
+        <label title="Also export the assembled board in 3D, as two STEP files in the package: 3d/<project>.step, the board with its parts, for the enclosure's CAD; and 3d/<project>-detailed.step, the same with the copper on every layer, the silkscreen and the solder mask drawn in, which is several times the size. Parts not fitted are left out; a part whose 3D model is not in the libraries is missing from both, and the step lists those parts.">
           <input type="checkbox" checked={step3d} disabled={running} onChange={(e) => setStep3d(e.target.checked)} />{" "}
-          3D board file (STEP)
+          3D board files (STEP)
         </label>
       </div>
       {manifest?.exists && (
