@@ -1294,6 +1294,11 @@ class ProbeBody(BaseModel):
     rather than a query string because query strings end up in access logs,
     proxy logs and browser history, and none of those are places for a
     credential.
+
+    ``headers`` is the same thing for a server behind a proxy that wants a
+    credential of its own. A header could be stored only for an endpoint that
+    was already saved, so such a server could not be listed while it was being
+    added. Used for this one request and never stored, like the key.
     """
 
     kind: str
@@ -1302,6 +1307,7 @@ class ProbeBody(BaseModel):
     #: used when none is typed, and its kind and URL when those are left out.
     id: str = ""
     api_key: str = ""
+    headers: dict[str, str] = Field(default_factory=dict)
 
 
 # What this app calls itself when it asks a server about itself. Left to urllib
@@ -1364,6 +1370,19 @@ def probe_models(
     # proxy lists its models to a request the proxy lets through and to no
     # other, so the listing is asked the way a run would ask.
     extra = headerstore.get_all(session, master_key, user, endpoint_id) if endpoint_id else {}
+    # A header typed into the form stands in for the stored one of its name,
+    # as a typed key does for a stored key: so an endpoint that is not saved
+    # yet can be listed through its proxy, and a replacement can be tried
+    # before it replaces one that works. Held to what a stored header is held
+    # to, since it ends up in the same request.
+    try:
+        typed = headerstore.checked(body.headers)
+    except headerstore.HeaderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    for name in typed:
+        for held in [k for k in extra if k.lower() == name.lower()]:
+            del extra[held]
+    extra.update(typed)
     headers: dict[str, str] = {"User-Agent": _USER_AGENT}
     field = "data"
     # The base URL that was asked, for the kinds a user points at a server of

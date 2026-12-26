@@ -26,6 +26,7 @@ after the settings screen said "saved".
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -93,6 +94,22 @@ def check_value(value: str) -> str:
             "no control characters, no accented or non-Latin letters"
         )
     return value
+
+
+def checked(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Headers offered for one request rather than stored, held to what a
+    stored one is held to: typed or stored, they end up in the same request.
+    One name is one header however it is capitalised, under the spelling given
+    last."""
+    out: dict[str, str] = {}
+    for name, value in (headers or {}).items():
+        name, value = check_name(name), check_value(value)
+        for held in [k for k in out if k.lower() == name.lower()]:
+            del out[held]
+        out[name] = value
+    if len(out) > MAX_HEADERS:
+        raise HeaderError(f"an endpoint has at most {MAX_HEADERS} headers")
+    return out
 
 
 def _aad(endpoint: str, name: str) -> str:
