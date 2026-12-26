@@ -171,6 +171,29 @@ def test_reviewers_on_one_server_are_asked_one_after_the_other(monkeypatch, tmp_
     assert report["summary"]["answered"] == 2
 
 
+def test_an_address_that_cannot_be_read_does_not_stop_the_panel(monkeypatch, tmp_path: Path) -> None:
+    """Sorting reviewers by server reads each base URL, and one that cannot be
+    read as a URL at all (an IPv6 address with its bracket left open) raised
+    there, outside anything that records a reviewer's failure: the whole panel
+    ended before anyone was asked. A bad address is that reviewer's problem,
+    found when it is asked, as it was before reviewers were sorted."""
+
+    class Fine:
+        def complete_json(self, *a, **kw):
+            return {"findings": [_finding()]}
+
+    class CannotConnect:
+        def complete_json(self, *a, **kw):
+            raise RuntimeError("Invalid IPv6 URL")
+
+    unreadable = {**_BOX, "endpoint": "typo", "base_url": "http://[::1:8000/v1"}
+    report = _panel_of(monkeypatch, tmp_path, [CannotConnect(), Fine()], [unreadable, _HOSTED])
+
+    assert [m["endpoint"] for m in report["panel"]] == ["typo", "claude"]
+    assert "Invalid IPv6 URL" in report["panel"][0]["error"]
+    assert report["panel"][1]["error"] == "" and report["summary"]["answered"] == 1
+
+
 def test_the_report_keeps_the_order_the_reviewers_were_routed_in(monkeypatch, tmp_path: Path) -> None:
     """Not the order they finished in, which changes from run to run."""
     import time

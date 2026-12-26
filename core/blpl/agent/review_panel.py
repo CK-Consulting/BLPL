@@ -306,7 +306,14 @@ def _ask(panelist: Panelist, adapter: Any, evidence: str) -> Panelist:
 
 def _server_of(entry: dict) -> str:
     """Where an entry is asked, to tell apart the reviewers that share a server."""
-    host = urlsplit(str(entry.get("base_url") or "")).netloc.lower()
+    base = str(entry.get("base_url") or "")
+    try:
+        host = urlsplit(base).netloc.lower()
+    except ValueError:
+        # Not a URL at all: an IPv6 address with its bracket left open, say.
+        # That is this reviewer's failure, to be found and recorded when it is
+        # asked. Raised from here it ended the panel before anyone was.
+        return base.lower()
     # No base URL is a hosted provider at its usual address, one per kind.
     return host or f"kind:{entry.get('provider') or entry.get('kind') or ''}"
 
