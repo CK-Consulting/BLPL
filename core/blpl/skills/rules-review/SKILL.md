@@ -27,7 +27,7 @@ and the Reports tab says so beside it.
 2. The design: every `*.md` in the project root and in each board's folder,
    `project.yaml` (root and per board), and `design-notes/`. Use `.pipeline/`
    outputs where they help (`review_report*.json`, `validation_report*.json`,
-   `nets*.json`, `bom_resolved*.json`, the routing and placement reports) and
+   `nets*.json`, `bom*.json`, the routing and placement reports) and
    list the ones you used in `inputs_read`.
 3. A routed `.kicad_pcb` only if the pipeline produced one. If you cannot
    inspect copper reliably, the `B-` rules are `cannot_check`, not a guess.

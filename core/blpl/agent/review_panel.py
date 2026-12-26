@@ -49,23 +49,55 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..core import llm_adapter
+from ..core import limits, llm_adapter
 
 # The artifacts a panelist sees. Ordered by how much a reviewer needs them, and
 # capped when large, because the pack has to fit in the smallest context on the
 # panel — a local model that silently truncates would review half a board and
 # report confidently on the rest.
+#
+# By the names the pipeline writes them under (``artifact_catalog`` is the list,
+# and a test holds these to it). Three were names no stage writes, so a panel
+# reviewed a board without its parts list, its parsed design or its library
+# gaps, was told each was missing, and spent findings on saying so.
 EVIDENCE = (
-    "design_artifact.json",
-    "bom_resolved.json",
+    "design_artifact.deterministic.json",
+    "bom.json",
     "coverage_report.json",
-    "gap_report.json",
+    "gaps.json",
     "nets.json",
     "validation_report.json",
     "review_report.json",
 )
 
+# Read when the artifact it stands in for is absent. Stage 0 has two readers of
+# the design markdown and later stages take either; the parser's comes first,
+# as it does there, and never both, which are two readings of one document.
+_STAND_INS = {"design_artifact.deterministic.json": "design_artifact.llm.json"}
+
+# The most of any one artifact, whatever the room.
 _MAX_ARTIFACT_CHARS = 60_000
+
+# Characters to a token, for sizing a pack to a window. Measured on one real
+# board's seven artifacts, written compactly: 3.09 by two hosted tokenizers.
+# A local model counted four tokens in a hundred more than they did on that
+# board's earlier pack, which puts it near 2.98. Lower than either, because the
+# two ways of being wrong are not alike: a pack smaller than it could have been
+# loses a little evidence, and one that does not fit is a reviewer refused, or
+# cut off part-way through its answer and asked again.
+_CHARS_PER_TOKEN = 2.8
+
+# No pack is sized below this. A window smaller than the answer it is asked for
+# leaves no room by the sum; that reviewer cannot take part whatever it is
+# sent, and sizing to it would leave the rest of the panel nothing to review.
+_SMALLEST_PACK = 24_000
+
+# Beside the pack in every request: the adapter's own words around the system
+# prompt and the schema, and the line it adds when it asks again.
+_ADAPTER_WORDS = 2_000
+
+# Room kept for the note that says how much of an artifact was left out.
+_NOTE_ROOM = 80
 
 
 def _qualified(name: str, board: str | None) -> str:
@@ -171,24 +203,62 @@ def panel_entries() -> list[dict]:
     return [c for c in chain if isinstance(c, dict) and (c.get("provider") or c.get("kind"))]
 
 
-def build_evidence(pipeline_dir: Path, board: str | None = None) -> tuple[str, list[str]]:
-    """Assemble the pack every panelist sees, and the list of what is in it.
+@dataclass
+class Evidence:
+    """The pack, what is in it, and what was left out of it to make it fit."""
 
-    Returns the text and the artifact names included. A missing artifact is
-    reported rather than skipped, because "no coverage report" changes how much
-    weight a reviewer should give the rest.
+    text: str = ""
+    included: list[str] = field(default_factory=list)
+    # One per artifact that is not whole: its name, how many characters it is,
+    # and how many of them the reviewers were not shown.
+    cut: list[dict] = field(default_factory=list)
+    # Whether the size it was asked to fit is what cut it. An artifact is also
+    # cut for being larger than any one artifact is allowed to be, and that is
+    # nobody's window.
+    fitted: bool = False
+
+
+def build_evidence(pipeline_dir: Path, board: str | None = None) -> tuple[str, list[str]]:
+    """The pack every panelist sees, and the list of what is in it.
+
+    ``gather_evidence`` without a size to fit, for a caller that wants only
+    these two.
+    """
+    pack = gather_evidence(pipeline_dir, board)
+    return pack.text, pack.included
+
+
+def gather_evidence(
+    pipeline_dir: Path, board: str | None = None, budget: int | None = None
+) -> Evidence:
+    """Assemble the pack every panelist sees.
+
+    A missing artifact is reported rather than skipped, because "no coverage
+    report" changes how much weight a reviewer should give the rest.
 
     ``board`` qualifies the names the way the rest of the pipeline does, so a
     multi-board project reviews the board it was asked about. Without it every
     artifact reads as missing — the panel would answer, honestly but uselessly,
     that there is nothing to review.
+
+    An artifact goes in without its indentation, which was a quarter of the
+    pack's tokens and none of what it said.
+
+    ``budget`` is the most characters the whole pack may be. Over it, what has
+    to go comes out of the middle of the large artifacts, in equal shares, and
+    the small ones are whole: cutting each by the same fraction would take
+    half of a list of three gaps to save a few hundred characters.
     """
-    parts: list[str] = []
-    included: list[str] = []
+    found: list[tuple[str, str]] = []
     missing: list[str] = []
 
     for name in EVIDENCE:
+        stand_in = _STAND_INS.get(name)
         path = Path(pipeline_dir) / _qualified(name, board)
+        if not path.is_file() and stand_in:
+            other = Path(pipeline_dir) / _qualified(stand_in, board)
+            if other.is_file():
+                name, path = stand_in, other
         if not path.is_file():
             missing.append(name)
             continue
@@ -197,24 +267,83 @@ def build_evidence(pipeline_dir: Path, board: str | None = None) -> tuple[str, l
         except OSError as exc:
             missing.append(f"{name} ({exc})")
             continue
-        if len(text) > _MAX_ARTIFACT_CHARS:
-            keep = _MAX_ARTIFACT_CHARS // 2
-            text = (
-                text[:keep]
-                + f"\n\n… [{len(text) - _MAX_ARTIFACT_CHARS} characters elided from the middle] …\n\n"
-                + text[-keep:]
-            )
-        parts.append(f"=== {name} ===\n{text}")
-        included.append(name)
+        found.append((name, _compact(text)))
 
+    notice = ""
     if missing:
-        parts.insert(
-            0,
+        notice = (
             "=== artifacts NOT available to this review ===\n"
             + "\n".join(missing)
-            + "\nJudge accordingly: anything these would have shown is unreviewed, not clean.",
+            + "\nJudge accordingly: anything these would have shown is unreviewed, not clean."
         )
-    return "\n\n".join(parts), included
+
+    pack = Evidence(included=[name for name, _ in found])
+    shares = [min(len(text), _MAX_ARTIFACT_CHARS) for _, text in found]
+    if budget is not None:
+        fixed = len(notice) + sum(len(_headed(name, "")) + 2 + _NOTE_ROOM for name, _ in found)
+        if sum(shares) > budget - fixed:
+            shares = _shares(shares, budget - fixed)
+            pack.fitted = True
+
+    parts = [notice] if notice else []
+    for (name, text), share in zip(found, shares, strict=True):
+        shown = _middle_out(text, share)
+        if shown != text:
+            pack.cut.append(
+                {"artifact": name, "characters": len(text), "left_out": _left_out(len(text), share)}
+            )
+        parts.append(_headed(name, shown))
+    pack.text = "\n\n".join(parts)
+    return pack
+
+
+def _headed(name: str, text: str) -> str:
+    return f"=== {name} ===\n{text}"
+
+
+def _compact(text: str) -> str:
+    """An artifact as the same JSON on one line, or as it is if it is not JSON."""
+    try:
+        return json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=False)
+    except ValueError:
+        return text
+
+
+def _left_out(size: int, share: int) -> int:
+    return size - 2 * (share // 2)
+
+
+def _middle_out(text: str, share: int) -> str:
+    """``text`` in at most ``share`` characters of its own: both ends, and a
+    note of what went from between them. A head-only cut loses exactly the
+    summary and findings that usually sit at the end of an artifact."""
+    if len(text) <= share:
+        return text
+    half = share // 2
+    note = f"\n\n… [{_left_out(len(text), share)} characters elided from the middle] …\n\n"
+    # ``text[-0:]`` is all of it, not none of it.
+    return text[:half] + note + text[-half:] if half else note
+
+
+def _shares(sizes: list[int], room: int) -> list[int]:
+    """How much of each artifact fits when all of them do not.
+
+    Smallest first: one that is no bigger than an even share of the room is
+    whole, and what it did not use is shared among the rest.
+    """
+    shares = [0] * len(sizes)
+    left = max(room, 0)
+    waiting = sorted(range(len(sizes)), key=lambda i: sizes[i])
+    while waiting:
+        even = left // len(waiting)
+        if sizes[waiting[0]] > even:
+            for i in waiting:
+                shares[i] = even
+            break
+        i = waiting.pop(0)
+        shares[i] = sizes[i]
+        left -= sizes[i]
+    return shares
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +431,79 @@ def _ask(panelist: Panelist, adapter: Any, evidence: str) -> Panelist:
             f"needs a summary, and these had {', '.join(sorted(fields)) or 'no fields at all'}"
         )
     return panelist
+
+
+def _window_of(entry: dict) -> int | None:
+    """How many tokens this reviewer's server says it reads, if it says.
+
+    Asked the way the review will be: with the reviewer's key, and through
+    whatever stands in front of its server. Without those the answer is a
+    proxy's sign-in page, which reads as a server that says nothing about
+    itself, and the pack is then not sized for the one reviewer that most
+    needed it to be.
+    """
+    kind = entry.get("provider") or entry.get("kind") or ""
+    if kind not in ("openai-compatible", "vllm") or not entry.get("base_url"):
+        # A hosted provider at its usual address has no listing that states a
+        # window, and none of them has one a board's pack comes near.
+        return None
+    try:
+        context, _ = limits.describe(
+            str(entry["base_url"]),
+            os.environ.get(entry["key_env"]) if entry.get("key_env") else None,
+            str(entry.get("model") or ""),
+            llm_adapter.entry_headers(entry),
+        )
+    except Exception:  # noqa: BLE001 — found out, and recorded, when it is asked to review
+        return None
+    return context or None
+
+
+def _smallest_window(entries: list[dict]) -> tuple[str, int] | None:
+    """The reviewer with the least room, and how much: the one the pack has to fit.
+
+    Every server is asked at once, since one that does not answer takes its
+    whole timeout to say so.
+    """
+    if not entries:
+        return None
+    with ThreadPoolExecutor(max_workers=len(entries)) as pool:
+        windows = list(pool.map(_window_of, entries))
+    stated = [(window, i) for i, window in enumerate(windows) if window]
+    if not stated:
+        return None
+    window, i = min(stated)
+    entry = entries[i]
+    return str(entry.get("endpoint") or entry.get("provider") or entry.get("kind") or ""), window
+
+
+def _pack_budget(window: int) -> int:
+    """The most characters of pack a reviewer with this window can be sent.
+
+    A window is the question and the answer together. The answer is asked for
+    at up to the adapter's limit, so that much of the window is not the pack's
+    to fill: a server that does not refuse the request writes until the window
+    is full and stops part-way through, and the reply is thrown away.
+    """
+    beside = len(SYSTEM) + len(json.dumps(FINDINGS_SCHEMA, indent=2)) + _ADAPTER_WORDS
+    room = int((window - llm_adapter._DEFAULT_MAX_TOKENS) * _CHARS_PER_TOKEN) - beside
+    return max(room, _SMALLEST_PACK)
+
+
+def _cut_said(cut: list[dict], sized_for: dict | None) -> str:
+    """One sentence on what the reviewers were not shown, and why."""
+    if not cut:
+        return ""
+    each = ", ".join(
+        f"{c['artifact']} by {c['left_out']:,} of {c['characters']:,} characters" for c in cut
+    )
+    if sized_for:
+        return (
+            f"the evidence was cut to fit {sized_for['endpoint']}, whose "
+            f"{sized_for['context_tokens']:,}-token window is the smallest on the panel "
+            f"({each}); every reviewer was shown the same cut evidence"
+        )
+    return f"the evidence was cut to the most one artifact is given ({each})"
 
 
 def _server_of(entry: dict) -> str:
@@ -557,7 +759,20 @@ def run(
     saying why rather than an empty file.
     """
     entries = panel_entries() if entries is None else entries
-    evidence, included = build_evidence(Path(pipeline_dir), board)
+    # One pack, sized to the reviewer with the least room. A pack each to its
+    # own window would have two reviewers disagree about what they were shown
+    # rather than about the board.
+    smallest = _smallest_window(entries)
+    pack = gather_evidence(
+        Path(pipeline_dir), board, _pack_budget(smallest[1]) if smallest else None
+    )
+    evidence, included = pack.text, pack.included
+    # Named only when its window is what cut the pack. One that had room for
+    # all of it decided nothing.
+    sized_for = (
+        {"endpoint": smallest[0], "context_tokens": smallest[1]}
+        if smallest and pack.fitted else None
+    )
 
     if not entries:
         return _envelope(
@@ -574,9 +789,13 @@ def run(
             reason="no pipeline artifacts to review — run the pipeline first",
         )
 
+    if progress is not None and pack.cut:
+        # Before anyone is asked: a reviewer can take most of an hour, and
+        # this is what it is about to spend it on.
+        progress(f"panel: {_cut_said(pack.cut, sized_for)}")
     panelists = ask_all(entries, evidence, progress)
     findings = merge(panelists, adjudicator=adjudicator)
-    return _envelope(panelists, findings, included, now)
+    return _envelope(panelists, findings, included, now, cut=pack.cut, sized_for=sized_for)
 
 
 def _envelope(
@@ -587,6 +806,8 @@ def _envelope(
     *,
     skipped: bool = False,
     reason: str = "",
+    cut: list[dict] | None = None,
+    sized_for: dict | None = None,
 ) -> dict:
     answered = [p for p in panelists if not p.error]
     failed = [p for p in panelists if p.error]
@@ -641,6 +862,15 @@ def _envelope(
                 f"{p.endpoint}: {p.unread} of {p.unread + len(p.findings)} findings had no "
                 "summary and were left out"
             )
+    if sized_for:
+        # The reviewer whose window the evidence was cut to fit.
+        report["evidence_sized_for"] = sized_for
+    if cut:
+        # In the report, and in the line the app shows under it. The cut was
+        # said only inside the pack, to the reviewers; whoever read the report
+        # was not told the review was of part of an artifact.
+        report["evidence_cut"] = cut
+        said.append(_cut_said(cut, sized_for))
     if said:
         report["trust_summary"] = "; ".join(said)
     return report
