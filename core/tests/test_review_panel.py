@@ -791,6 +791,248 @@ def test_an_adjudicator_cannot_remove_a_finding_only_absorb_it() -> None:
     assert len(merged[0]["sources"]) == 2
 
 
+# One problem as two models word it: a rule id each of its own, and three
+# words in common out of nineteen.
+_RING_A = dict(rule="DFM-RING", sev="error", components=(),
+               summary="Vias under the regulator have an annular ring thinner than the fabricator allows")
+_RING_B = dict(rule="annular-ring-below-minimum", sev="error", components=(),
+               summary="Annular ring on several vias is below the minimum the fab house accepts, "
+                       "which the DRC does not catch")
+# And one where the words share almost nothing and the parts are the same.
+_CAP_A = dict(rule="PWR-DECOUP", components=("U2", "C7"),
+              summary="C7 sits 9 mm from the regulator's input pin, too far to hold the supply "
+                      "steady during a load step")
+_CAP_B = dict(rule="input-capacitor-placement", components=("U2", "C7", "L1"),
+              summary="U2's input capacitor is not adjacent to the device, so loop inductance is high")
+
+
+def _asked() -> tuple[list, object]:
+    pairs: list[tuple[str, str]] = []
+
+    def same(a, b):
+        pairs.append((a["rule_id"], b["rule_id"]))
+        return True
+
+    return pairs, same
+
+
+def test_two_wordings_of_one_problem_are_put_to_the_adjudicator() -> None:
+    """Two models do not write the same sentence. The bar for asking was six
+    words in ten in common, which nothing two reviewers wrote about one board
+    came near: the most alike of 454 pairs shared 0.24, the adjudicator was not
+    asked once, and the report said no finding was corroborated when eleven
+    pairs were, read side by side, the same finding."""
+    pairs, same = _asked()
+    merged = rp.merge(
+        [_panelist("a", [_finding(**_RING_A)]), _panelist("b", [_finding(**_RING_B)])],
+        adjudicator=same,
+    )
+    assert pairs == [("DFM-RING", "annular-ring-below-minimum")]
+    assert len(merged) == 1 and merged[0]["sources"] == ["a/m", "b/m"]
+
+
+def test_findings_about_the_same_parts_are_put_to_the_adjudicator_however_worded() -> None:
+    assert rp._similar(_finding(**_CAP_A), _finding(**_CAP_B)) < rp._SIMILARITY
+    pairs, same = _asked()
+    merged = rp.merge(
+        [_panelist("a", [_finding(**_CAP_A)]), _panelist("b", [_finding(**_CAP_B)])],
+        adjudicator=same,
+    )
+    assert pairs == [("PWR-DECOUP", "input-capacitor-placement")]
+    assert merged[0]["components"] == ["C7", "L1", "U2"]
+
+
+def test_what_one_reviewer_listed_apart_is_not_put_together() -> None:
+    """A reviewer that wrote two findings about one part did not think them
+    one finding, and it is the only reviewer either has."""
+    pairs, same = _asked()
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(**_CAP_A), _finding(**{**_CAP_B, "rule": "second"})]),
+            _panelist("b", [_finding(rule="silkscreen", summary="reference designators overlap pads",
+                                     components=("J2",))]),
+        ],
+        adjudicator=same,
+    )
+    assert pairs == []
+    assert len(merged) == 3
+
+
+def _nine_each() -> list:
+    """Two reviewers, nine findings each, every one of which could be any of
+    the other's: 81 pairs worth asking about."""
+    return [
+        _panelist(who, [_finding(rule=f"{who}{i}", summary=f"net sig{i} is too long", components=())
+                        for i in range(9)])
+        for who in ("a", "b")
+    ]
+
+
+def test_the_likeliest_pairs_are_compared_and_there_is_a_most() -> None:
+    """Each comparison is a question to a model, and a slow one is the last
+    reviewer on a panel as easily as a quick one."""
+    asked: list[float] = []
+
+    def never(a, b):
+        asked.append(rp._similar(a, b))
+        return False
+
+    tally: dict = {}
+    merged = rp.merge(_nine_each(), adjudicator=never, tally=tally)
+
+    assert len(merged) == 18
+    assert len(asked) == rp._MOST_COMPARISONS < 81
+    assert tally["proposed"] == 81 and tally["compared"] == rp._MOST_COMPARISONS
+    assert tally["merged"] == 0 and tally["not_compared"] == 81 - rp._MOST_COMPARISONS
+    # The nine that are word for word the same came first.
+    assert asked[:9] == [1.0] * 9 and max(asked[9:]) < 1.0
+
+
+def test_an_adjudicator_that_fails_is_not_asked_again() -> None:
+    """One that is refused or down is refused or down for every pair, and one
+    that does not answer takes its whole patience to say so, each time."""
+    calls: list[int] = []
+
+    def down(a, b):
+        calls.append(1)
+        raise RuntimeError("Error code: 402 - this request requires more credits")
+
+    tally: dict = {}
+    merged = rp.merge(_nine_each(), adjudicator=down, tally=tally)
+
+    assert len(calls) == 1
+    assert len(merged) == 18
+    assert tally["compared"] == 0 and "402" in tally["stopped"]
+    assert tally["not_compared"] == 81
+
+
+def test_a_pair_the_other_comparisons_settled_is_not_one_left_uncompared() -> None:
+    """Three reviewers with one finding between them are three pairs and two
+    questions: once the first two are one finding and the third has joined
+    it, the last pair is that finding and itself."""
+    tally: dict = {}
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(**_CAP_A)]),
+            _panelist("b", [_finding(**_CAP_B)]),
+            _panelist("c", [_finding(**{**_CAP_B, "rule": "cap-far", "components": ("C7", "U2")})]),
+        ],
+        adjudicator=lambda a, b: True, tally=tally,
+    )
+    assert len(merged) == 1 and merged[0]["agreement"] == "3/3"
+    assert tally == {"proposed": 3, "compared": 2, "merged": 2, "not_compared": 0, "stopped": ""}
+    assert rp._compared_said(tally) == ""
+
+
+class _Says:
+    """A reviewer with its findings already written."""
+
+    def __init__(self, *findings: dict) -> None:
+        self.findings = list(findings)
+
+    def complete_json(self, *a, **kw):
+        return {"findings": self.findings}
+
+
+class _Refused:
+    def complete_json(self, *a, **kw):
+        raise RuntimeError("Error code: 402 - this request requires more credits")
+
+
+def test_the_adjudicator_is_the_last_routed_reviewer_that_answered(monkeypatch, tmp_path: Path) -> None:
+    """The last routed is the cheapest by the convention a route is ordered
+    on, and was the adjudicator whatever had become of it. On the panel this
+    comes from it had been refused for lack of credits, and would have been
+    asked to compare what the other two found."""
+    made: list[str] = []
+
+    def adjudicator_of(entry):
+        made.append(entry["endpoint"])
+        return lambda a, b: True
+
+    said: list[str] = []
+    report = _panel_of(
+        monkeypatch, tmp_path,
+        [_Says(_finding(**_CAP_A)), _Says(_finding(**_CAP_B)), _Refused()],
+        [_BOX, _ROUTER, _HOSTED],
+        adjudicator_of=adjudicator_of, progress=said.append,
+    )
+
+    assert made == ["router"]
+    assert report["adjudication"] == {
+        "by": "router", "proposed": 1, "compared": 1, "merged": 1, "not_compared": 0,
+        "stopped": "",
+    }
+    assert report["summary"]["agreed"] == 1
+    assert "trust_summary" not in report or "compared" not in report["trust_summary"]
+    assert any("comparing" in line and "router" in line and "1 pair" in line for line in said)
+    assert "panel: 1 of 1 pair(s) compared were the same finding" in said
+
+
+def test_a_failed_comparison_is_said_in_the_report(monkeypatch, tmp_path: Path) -> None:
+    """Findings left apart because nobody could be asked read exactly like
+    findings two reviewers disagree on, and "0 corroborated" like a panel
+    that agreed on nothing."""
+    def adjudicator_of(entry):
+        def down(a, b):
+            raise RuntimeError("connection refused")
+        return down
+
+    report = _panel_of(
+        monkeypatch, tmp_path,
+        [_Says(_finding(**_CAP_A)), _Says(_finding(**_CAP_B))], [_BOX, _HOSTED],
+        adjudicator_of=adjudicator_of,
+    )
+
+    assert report["summary"]["agreed"] == 0 and report["summary"]["findings"] == 2
+    assert report["adjudication"]["by"] == "claude"
+    assert "connection refused" in report["adjudication"]["stopped"]
+    assert "claude" in report["trust_summary"] and "connection refused" in report["trust_summary"]
+    assert "may be the same" in report["trust_summary"]
+
+
+def test_an_adjudicator_that_cannot_be_made_does_not_stop_the_panel(monkeypatch, tmp_path: Path) -> None:
+    """It was made before anyone was asked, outside anything that would catch
+    it: a reviewer whose adapter could not be built ended the panel there."""
+    def adjudicator_of(entry):
+        raise RuntimeError("no such provider")
+
+    report = _panel_of(
+        monkeypatch, tmp_path,
+        [_Says(_finding(**_CAP_A)), _Says(_finding(**_CAP_B))], [_BOX, _HOSTED],
+        adjudicator_of=adjudicator_of,
+    )
+
+    assert report["summary"]["answered"] == 2 and report["summary"]["findings"] == 2
+    assert "no such provider" in report["adjudication"]["stopped"]
+    assert "no such provider" in report["trust_summary"]
+
+
+def test_one_reviewer_alone_has_nothing_to_compare(monkeypatch, tmp_path: Path) -> None:
+    made: list[str] = []
+    report = _panel_of(
+        monkeypatch, tmp_path, [_Says(_finding(**_CAP_A)), _Refused()], [_BOX, _HOSTED],
+        adjudicator_of=lambda entry: made.append(entry["endpoint"]),
+    )
+    assert made == []
+    assert "adjudication" not in report
+
+
+def test_pairs_left_uncompared_for_their_number_are_said(monkeypatch, tmp_path: Path) -> None:
+    nine = [_finding(rule=f"r{i}", summary=f"net sig{i} is too long", components=()) for i in range(9)]
+    other = [{**f, "rule_id": f"s{i}"} for i, f in enumerate(nine)]
+
+    report = _panel_of(
+        monkeypatch, tmp_path, [_Says(*nine), _Says(*other)], [_BOX, _HOSTED],
+        adjudicator_of=lambda entry: (lambda a, b: False),
+    )
+
+    assert report["adjudication"]["proposed"] == 81
+    assert report["adjudication"]["compared"] == rp._MOST_COMPARISONS
+    assert report["adjudication"]["not_compared"] == 81 - rp._MOST_COMPARISONS
+    assert f"{81 - rp._MOST_COMPARISONS} pair(s) of similar findings were not compared" in report["trust_summary"]
+
+
 # -- the report ---------------------------------------------------------------
 
 
