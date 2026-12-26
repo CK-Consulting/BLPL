@@ -35,11 +35,14 @@ let calls: Call[];
 let refuseSave: string | null;
 // Set by a test to answer a model-list request, given what was asked.
 let listModels: ((body: any) => Response) | null;
+// What the server holds. A test that needs an endpoint the others do not sets this.
+let served: () => ReturnType<typeof settings>;
 
 beforeEach(() => {
   calls = [];
   refuseSave = null;
   listModels = null;
+  served = settings;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -56,7 +59,7 @@ beforeEach(() => {
         return new Response(JSON.stringify({ ok: true, warnings: [] }), { status: 200 });
       }
       if (path.endsWith("/api/settings")) {
-        return new Response(JSON.stringify(settings()), { status: 200 });
+        return new Response(JSON.stringify(served()), { status: 200 });
       }
       return new Response("{}", { status: 200 });
     }),
@@ -225,6 +228,172 @@ describe("the headers an endpoint's requests carry beside its key", () => {
     await waitFor(() =>
       expect(sent("DELETE", `/api/settings/secrets/${LOCAL}/headers/CF-Access-Client-Id`)).toHaveLength(1),
     );
+  });
+});
+
+describe("a new endpoint behind a proxy", () => {
+  // A header could be added only to an endpoint already saved. So the add form
+  // showed a key box and nothing for headers, and could not list the models of
+  // a server whose proxy wants one: the listing was refused for an endpoint
+  // that would have worked.
+  async function start() {
+    await open();
+    fireEvent.click(screen.getByText("+ Endpoint"));
+    fireEvent.change(screen.getByLabelText("Endpoint name"), { target: { value: "box" } });
+    fireEvent.change(screen.getByLabelText("Endpoint kind"), {
+      target: { value: "openai-compatible" },
+    });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://box.example/v1" },
+    });
+  }
+
+  async function typeHeader(name: string, value: string) {
+    // Found, not got: the form of the header before closes a moment after it is taken.
+    fireEvent.click(await screen.findByLabelText("Add a request header to the new endpoint"));
+    fireEvent.change(screen.getByLabelText("Header name for the new endpoint"), {
+      target: { value: name },
+    });
+    const box = screen.getByLabelText("Header value for the new endpoint");
+    expect(box).toHaveAttribute("type", "password");
+    fireEvent.change(box, { target: { value } });
+    fireEvent.click(screen.getByText("Add header"));
+  }
+
+  const headerCalls = () => calls.filter((c) => c.path.includes("/headers/"));
+  // Saved endpoints have a "list models" and headers of their own; this is the form.
+  const form = () => within(document.querySelector(".endpoint-row.new") as HTMLElement);
+
+  it("lists its models with the headers typed so far", async () => {
+    listModels = () => new Response(JSON.stringify({ models: ["m"], asked: true }), { status: 200 });
+    await start();
+    await typeHeader("CF-Access-Client-Id", "abc.access");
+    await typeHeader(" CF-Access-Client-Secret ", "s3cret-value");
+    fireEvent.click(form().getByText("list models"));
+    await waitFor(() => expect(sent("POST", "/api/settings/llm/models")).toHaveLength(1));
+    expect(sent("POST", "/api/settings/llm/models")[0].body.headers).toEqual({
+      "CF-Access-Client-Id": "abc.access",
+      "CF-Access-Client-Secret": "s3cret-value",
+    });
+    // Typed, not stored: there is no endpoint yet to store them under.
+    expect(headerCalls()).toEqual([]);
+  });
+
+  it("stores them under the new endpoint's id once it is saved", async () => {
+    await start();
+    fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "none" } });
+    await typeHeader("CF-Access-Client-Id", "abc.access");
+    await typeHeader("CF-Access-Client-Secret", "s3cret-value");
+    fireEvent.click(screen.getByText("Add"));
+
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    const added = sent("PUT", "/api/settings/llm")[0].body.endpoints[2];
+    await waitFor(() => expect(headerCalls()).toHaveLength(2));
+    // After the endpoint, since a header is refused for one that is not saved.
+    expect(calls.map((c) => c.path.replace(/.*\/api\/settings\//, ""))).toEqual([
+      "llm",
+      `secrets/${added.id}/headers/CF-Access-Client-Id`,
+      `secrets/${added.id}/headers/CF-Access-Client-Secret`,
+    ]);
+    expect(headerCalls().map((c) => [c.method, c.body])).toEqual([
+      ["PUT", { value: "abc.access" }],
+      ["PUT", { value: "s3cret-value" }],
+    ]);
+  });
+
+  it("does not send them for an endpoint the server refused to save", async () => {
+    refuseSave = "that base URL is not on the allowed list";
+    await start();
+    await typeHeader("CF-Access-Client-Id", "abc.access");
+    fireEvent.click(screen.getByText("Add"));
+    expect(await screen.findByText(/not on the allowed list/)).toBeInTheDocument();
+    expect(headerCalls()).toEqual([]);
+    // What was typed is still there, the header included.
+    expect(form().getByText("CF-Access-Client-Id")).toBeInTheDocument();
+  });
+
+  it("keeps one header per name however it is capitalised, and lets one go", async () => {
+    listModels = () => new Response(JSON.stringify({ models: ["m"], asked: true }), { status: 200 });
+    await start();
+    await typeHeader("X-Token", "one");
+    await typeHeader("x-token", "two");
+    await typeHeader("X-Other", "three");
+    fireEvent.click(await screen.findByLabelText("Remove header X-Other from the new endpoint"));
+    fireEvent.click(form().getByText("list models"));
+    await waitFor(() => expect(sent("POST", "/api/settings/llm/models")).toHaveLength(1));
+    expect(sent("POST", "/api/settings/llm/models")[0].body.headers).toEqual({ "x-token": "two" });
+  });
+
+  it("says when it is about to be saved in a state every task will skip", async () => {
+    // "needs a key" is what the form starts with, and a server of one's own
+    // often wants none. Saved that way with no key, the endpoint lists its
+    // models and is then passed over by every task, which says nothing.
+    await start();
+    expect(screen.getByText(/skipped by every task/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "none" } });
+    expect(screen.queryByText(/skipped by every task/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "vault" } });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-box" } });
+    expect(screen.queryByText(/skipped by every task/)).toBeNull();
+  });
+});
+
+describe("whether a saved endpoint wants a key", () => {
+  // Chosen when the endpoint was added and fixed from then on. "needs a key" is
+  // what the form starts with, so a server that wants none was saved that way,
+  // listed its models, and was then passed over by every task without a word.
+  // The way out was to remove it and add it again, headers and all.
+  const BOX = "0b0b0b0b-0000-4000-8000-00000000000b";
+  const withBox = (auth: "vault" | "none") => () => {
+    const held = settings();
+    return {
+      ...held,
+      endpoints: [
+        ...held.endpoints,
+        { id: BOX, name: "box", kind: "openai-compatible", model: "m",
+          base_url: "https://box.example/v1", auth, vision: false,
+          needs_key: auth === "vault", has_key: auth === "none" },
+      ],
+    };
+  };
+
+  it("says that an endpoint with no key is one no task will use", async () => {
+    served = withBox("vault");
+    await open();
+    // Once, for the one that has none: "work" has its key and "local" wants none.
+    expect(screen.getAllByText(/every task skips this endpoint/)).toHaveLength(1);
+  });
+
+  it("can be changed to no auth, by id, with nothing else moving", async () => {
+    served = withBox("vault");
+    await open();
+    fireEvent.change(screen.getByLabelText("Authentication for box"), { target: { value: "none" } });
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    const saved = sent("PUT", "/api/settings/llm")[0].body.endpoints;
+    expect(saved.map((e: any) => [e.id, e.name, e.auth])).toEqual([
+      [WORK, "work", "vault"],
+      [LOCAL, "local", "none"],
+      [BOX, "box", "none"],
+    ]);
+  });
+
+  it("and back, for a server that turns out to want one", async () => {
+    served = withBox("none");
+    await open();
+    expect(screen.queryByText(/every task skips this endpoint/)).toBeNull();
+    const choice = screen.getByLabelText("Authentication for box");
+    expect(choice).toHaveValue("none");
+    fireEvent.change(choice, { target: { value: "vault" } });
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    expect(sent("PUT", "/api/settings/llm")[0].body.endpoints[2].auth).toBe("vault");
+  });
+
+  it("is not offered where there is no choice", async () => {
+    // A hosted provider always wants a key and Ollama never does.
+    served = withBox("vault");
+    await open();
+    expect(screen.queryByLabelText("Authentication for work")).toBeNull();
+    expect(screen.queryByLabelText("Authentication for local")).toBeNull();
   });
 });
 

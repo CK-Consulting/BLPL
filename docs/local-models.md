@@ -133,6 +133,12 @@ context is. A value is kept the way a key is. It is sealed under your
 passphrase, it is write-only, and the row afterwards shows the name alone. To
 replace one, add it again under the same name.
 
+The form that adds an endpoint has the same **+ header**, because that is
+where **list models** is first wanted and a proxy refuses it without them.
+Headers typed there go with that listing and are stored when the endpoint is
+added. Before then nothing is kept: there is no endpoint yet to keep them
+under.
+
 Cloudflare Access is the worked example. An Access application in front of the
 server's hostname, with a Service Auth policy, admits a service token, and the
 token is two headers:
@@ -144,7 +150,10 @@ token is two headers:
 
 The endpoint is then kind `openai-compatible` (or whichever the server
 speaks), base URL `https://<the hostname>/v1`, auth `none` if the server
-itself wants no key, with those two headers. Access can instead be told to
+itself wants no key, with those two headers. That choice matters: the form
+starts at **needs a key**, and an endpoint that needs a key and has none is
+passed over by every task, although it will still list its models. Its row
+says so, and the choice can be changed there. Access can instead be told to
 read both from one header; that header holds a small JSON object and no
 `Bearer` prefix, and a header named `Authorization` stored here replaces the
 one the key would have produced, which is what that form needs.

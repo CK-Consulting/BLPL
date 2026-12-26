@@ -135,7 +135,8 @@ These are the places a new user is most likely to lose data or get stuck.
 | `Settings.tsx` | list models | Ask this endpoint which models it offers. |
 | `Settings.tsx` | Use *kind* at *base URL* | Change this form to the kind and base URL the server answers at, and list its models. Shown when list models was refused and the same server lists its models at another address. |
 | `Settings.tsx` | Remove (endpoint) | Remove this endpoint, its stored key and its request headers. Tasks routed only to it will need another. |
-| `Settings.tsx` | + header | Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token. |
+| `Settings.tsx` | Authentication (saved endpoint) | Whether this server wants an API key. One that wants none is not skipped for having none. Offered for kind openai-compatible, where it is a choice. |
+| `Settings.tsx` | + header | Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token. On a saved endpoint's row and in the form that adds one; there the header goes with list models and is stored when the endpoint is added. |
 | `Settings.tsx` | Header name | The header's name, as the proxy documents it: CF-Access-Client-Id, for example. |
 | `Settings.tsx` | Header value | Stored encrypted under your passphrase; never shown again. |
 | `Settings.tsx` | Add header | Save this header for the endpoint. |

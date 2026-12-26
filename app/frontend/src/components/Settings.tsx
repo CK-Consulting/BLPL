@@ -177,6 +177,13 @@ function Endpoints({
   const rename = (id: string, name: string) =>
     save(data.endpoints.map((e) => (e.id === id ? { ...e, name } : e)));
 
+  // Whether it wants a key. This was chosen when the endpoint was added and
+  // fixed from then on, so a server that wants none, saved as needing one, was
+  // skipped by every task until it was removed and added again.
+  const setAuth = async (id: string, auth: string) => {
+    await save(data.endpoints.map((e) => (e.id === id ? { ...e, auth } : e)));
+  };
+
   const setVision = async (id: string, vision: boolean) => {
     // Clearing the flag on an endpoint a vision task still routes to would be
     // refused server-side; drop it from those routes here so the message is
@@ -237,6 +244,7 @@ function Endpoints({
           onError={onError}
           onModel={setModel}
           onVision={setVision}
+          onAuth={setAuth}
           onRename={rename}
         />
       ))}
@@ -245,7 +253,7 @@ function Endpoints({
           kinds={data.known_kinds}
           existing={data.endpoints.map((e) => e.name)}
           onCancel={() => setAdding(false)}
-          onAdd={async (ep, apiKey) => {
+          onAdd={async (ep, apiKey, headers) => {
             // A refused save has said why, and the form stays as it was typed.
             // Going on to send the key would have it refused too, for an
             // endpoint that does not exist, and that second message would
@@ -264,6 +272,20 @@ function Endpoints({
                 onError((e as Error).message);
               }
             }
+            // The headers typed while adding, for the same reason and at the
+            // same moment. One that is refused says why and does not stop the
+            // rest: the endpoint is saved, and its row is where to add it again.
+            for (const h of headers) {
+              try {
+                await putJSON(
+                  `/api/settings/secrets/${ep.id}/headers/${encodeURIComponent(h.name)}`,
+                  { value: h.value },
+                );
+              } catch (e) {
+                onError((e as Error).message);
+              }
+            }
+            if (headers.length) onChanged();
             setAdding(false);
           }}
         />
@@ -276,6 +298,104 @@ function Endpoints({
   );
 }
 
+// The headers an endpoint's requests carry beside its key: the ones it has, by
+// name, and a form for one more. A saved endpoint's row stores a header the
+// moment it is added. The add form holds what is typed until the endpoint
+// exists, because a header is filed under an endpoint's id. In both a value is
+// typed unseen and is never shown again.
+function HeaderEditor({
+  of,
+  names,
+  busy = false,
+  onAdd,
+  onRemove,
+}: {
+  // What the headers belong to, as the controls name it: an endpoint's name.
+  of: string;
+  names: string[];
+  busy?: boolean;
+  // True when the header was taken, and the form closes. Refused, the form
+  // stays as it was typed, under the reason.
+  onAdd: (name: string, value: string) => boolean | Promise<boolean>;
+  onRemove: (name: string) => void;
+}) {
+  // null while no header is being added; what has been typed while one is.
+  const [draft, setDraft] = useState<{ name: string; value: string } | null>(null);
+
+  const add = async () => {
+    if (!draft) return;
+    if (await onAdd(draft.name.trim(), draft.value)) setDraft(null);
+  };
+
+  return (
+    <div className="row wrap">
+      {names.length > 0 && <span className="muted small">Request headers:</span>}
+      {names.map((h) => (
+        <span
+          className="chip"
+          key={h}
+          title="Sent with every request to this endpoint. Its value is stored encrypted and is never shown again; add it again to replace it."
+        >
+          <span className="mono">{h}</span>{" "}
+          <button
+            className="link"
+            aria-label={`Remove header ${h} from ${of}`}
+            title="Stop sending this header and forget its value"
+            onClick={() => onRemove(h)}
+          >
+            remove
+          </button>
+        </span>
+      ))}
+      {draft === null ? (
+        <button
+          className="link"
+          aria-label={`Add a request header to ${of}`}
+          title="Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token."
+          onClick={() => setDraft({ name: "", value: "" })}
+        >
+          + header
+        </button>
+      ) : (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <input
+            autoFocus
+            placeholder="Header name"
+            aria-label={`Header name for ${of}`}
+            title="The header's name, as the proxy documents it: CF-Access-Client-Id, for example"
+            value={draft.name}
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          />
+          <input
+            type="password"
+            placeholder="value"
+            aria-label={`Header value for ${of}`}
+            title="Stored encrypted under your passphrase; never shown again"
+            value={draft.value}
+            onChange={(e) => setDraft({ ...draft, value: e.target.value })}
+          />
+          <button
+            type="submit"
+            disabled={busy || !draft.name.trim() || !draft.value}
+            title="Save this header for the endpoint"
+          >
+            Add header
+          </button>
+          <button type="button" className="link" onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function EndpointRow({
   endpoint,
   otherNames,
@@ -285,6 +405,7 @@ function EndpointRow({
   onError,
   onModel,
   onVision,
+  onAuth,
   onRename,
 }: {
   endpoint: EndpointConfig;
@@ -296,6 +417,7 @@ function EndpointRow({
   onError: (m: string) => void;
   onModel: (id: string, model: string) => Promise<void>;
   onVision: (id: string, vision: boolean) => Promise<void>;
+  onAuth: (id: string, auth: string) => Promise<void>;
   /** Resolves to whether the new name was saved. */
   onRename: (id: string, name: string) => Promise<boolean>;
 }) {
@@ -312,9 +434,29 @@ function EndpointRow({
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [caps, setCaps] = useState<Record<string, string[]> | null>(null);
   const [probing, setProbing] = useState(false);
-  // null while no header is being added; what has been typed while one is.
-  const [newHeader, setNewHeader] = useState<{ name: string; value: string } | null>(null);
   const headers = endpoint.headers ?? [];
+  // A hosted provider always wants a key and Ollama never does. A server of
+  // one's own is the kind where it is a choice, and one that can be got wrong.
+  const choosesAuth = endpoint.kind === "openai-compatible";
+  const authChoice = choosesAuth && (
+    <select
+      value={endpoint.auth === "none" ? "none" : "vault"}
+      disabled={busy}
+      aria-label={`Authentication for ${endpoint.name}`}
+      title="Whether this server wants an API key. One that wants none is not skipped for having none."
+      onChange={async (e) => {
+        setBusy(true);
+        try {
+          await onAuth(endpoint.id, e.target.value);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <option value="vault">needs a key</option>
+      <option value="none">no auth</option>
+    </select>
+  );
 
   // A header is filed under the endpoint's id and its own name. Its value is
   // write-only, like a key: it can be set, replaced by setting it again, and
@@ -322,16 +464,16 @@ function EndpointRow({
   const headerUrl = (name: string) =>
     `/api/settings/secrets/${endpoint.id}/headers/${encodeURIComponent(name)}`;
 
-  const addHeader = async () => {
-    if (!newHeader) return;
+  const addHeader = async (name: string, value: string) => {
     setBusy(true);
     try {
-      await putJSON(headerUrl(newHeader.name.trim()), { value: newHeader.value });
-      setNewHeader(null);
+      await putJSON(headerUrl(name), { value });
       onChanged();
+      return true;
     } catch (e) {
       // Refused, the form stays as it was typed, under the reason.
       onError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -513,7 +655,7 @@ function EndpointRow({
         );
       })()}
       {endpoint.needs_key ? (
-        <div className="row">
+        <div className="row wrap">
           <input
             type="password"
             placeholder={keyedAt ? `key set ${keyedAt} — replace` : "paste your API key"}
@@ -526,80 +668,39 @@ function EndpointRow({
             {keyedAt ? "Replace" : "Set"}
           </button>
           {keyedAt && <span className="badge ok">set</span>}
+          {authChoice}
         </div>
       ) : (
-        <div className="muted small">No key needed.</div>
+        <div className="row wrap muted small">No key needed. {authChoice}</div>
       )}
-      <div className="row wrap">
-        {headers.length > 0 && <span className="muted small">Request headers:</span>}
-        {headers.map((h) => (
-          <span
-            className="chip"
-            key={h}
-            title="Sent with every request to this endpoint. Its value is stored encrypted and is never shown again; add it again to replace it."
-          >
-            <span className="mono">{h}</span>{" "}
-            <button
-              className="link"
-              aria-label={`Remove header ${h} from ${endpoint.name}`}
-              title="Stop sending this header and forget its value"
-              onClick={() => removeHeader(h)}
-            >
-              remove
-            </button>
-          </span>
-        ))}
-        {newHeader === null ? (
-          <button
-            className="link"
-            aria-label={`Add a request header to ${endpoint.name}`}
-            title="Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token."
-            onClick={() => setNewHeader({ name: "", value: "" })}
-          >
-            + header
-          </button>
-        ) : (
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void addHeader();
-            }}
-          >
-            <input
-              autoFocus
-              placeholder="Header name"
-              aria-label={`Header name for ${endpoint.name}`}
-              title="The header's name, as the proxy documents it: CF-Access-Client-Id, for example"
-              value={newHeader.name}
-              onChange={(e) => setNewHeader({ ...newHeader, name: e.target.value })}
-            />
-            <input
-              type="password"
-              placeholder="value"
-              aria-label={`Header value for ${endpoint.name}`}
-              title="Stored encrypted under your passphrase; never shown again"
-              value={newHeader.value}
-              onChange={(e) => setNewHeader({ ...newHeader, value: e.target.value })}
-            />
-            <button
-              type="submit"
-              disabled={busy || !newHeader.name.trim() || !newHeader.value}
-              title="Save this header for the endpoint"
-            >
-              Add header
-            </button>
-            <button type="button" className="link" onClick={() => setNewHeader(null)}>
-              Cancel
-            </button>
-          </form>
-        )}
-      </div>
+      {endpoint.needs_key && !keyedAt && (
+        // Not an error anywhere else: a chain passes over an endpoint with no
+        // key and goes on to the next, so this is the only place it is said.
+        <div className="muted small">
+          No key set, so every task skips this endpoint.
+          {choosesAuth && (
+            <>
+              {" "}
+              If its server wants none, choose <b>no auth</b>.
+            </>
+          )}
+        </div>
+      )}
+      <HeaderEditor
+        of={endpoint.name}
+        names={headers}
+        busy={busy}
+        onAdd={addHeader}
+        onRemove={removeHeader}
+      />
     </div>
   );
 }
 
 type ListingSuggestion = { kind: string; base_url: string };
+
+// A header typed into the add form, before there is an endpoint to store it under.
+type TypedHeader = { name: string; value: string };
 
 /** The kind and base URL a refused model listing said would work, if it said.
  *
@@ -623,7 +724,7 @@ function NewEndpoint({
 }: {
   kinds: string[];
   existing: string[];
-  onAdd: (ep: EndpointConfig, apiKey: string) => void;
+  onAdd: (ep: EndpointConfig, apiKey: string, headers: TypedHeader[]) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState("");
@@ -644,6 +745,18 @@ function NewEndpoint({
   // retyping them is where the next mistake comes from.
   const [suggest, setSuggest] = useState<ListingSuggestion | null>(null);
   const [apiKey, setApiKey] = useState("");
+  // The headers typed for it, held here until it is saved: a header is filed
+  // under an endpoint's id and this one has none yet. Meanwhile they go with
+  // "list models", so a server behind a proxy can be listed before it is added.
+  const [headers, setHeaders] = useState<TypedHeader[]>([]);
+  const takeHeader = (name: string, value: string) => {
+    // One name is one header however it is capitalised, as it is once stored.
+    setHeaders((held) => [
+      ...held.filter((h) => h.name.toLowerCase() !== name.toLowerCase()),
+      { name, value },
+    ]);
+    return true;
+  };
 
   const compatible = kind === "openai-compatible";
   // Said only once something has been typed: an empty box is not yet a mistake.
@@ -671,7 +784,15 @@ function NewEndpoint({
         detail?: string;
       }>(
         "/api/settings/llm/models",
-        { kind: asKind, base_url: asBaseUrl, api_key: apiKey },
+        {
+          kind: asKind,
+          base_url: asBaseUrl,
+          api_key: apiKey,
+          // Like the key: used for this one request and not stored.
+          ...(headers.length
+            ? { headers: Object.fromEntries(headers.map((h) => [h.name, h.value])) }
+            : {}),
+        },
       );
       setModels(r.models);
       setLabels(r.labels ?? {});
@@ -799,6 +920,21 @@ function NewEndpoint({
           )}
         </div>
       )}
+      {compatible && baseUrl && auth !== "none" && !apiKey && (
+        // "needs a key" is what the form starts with, and a server of one's
+        // own often wants none. Saved that way it lists its models and is then
+        // passed over by every task for having no key, which says nothing.
+        <div className="muted small">
+          No key typed. If this server wants none, choose <b>no auth</b>: an endpoint that needs a
+          key and has none is skipped by every task until one is set.
+        </div>
+      )}
+      <HeaderEditor
+        of="the new endpoint"
+        names={headers.map((h) => h.name)}
+        onAdd={takeHeader}
+        onRemove={(name) => setHeaders((held) => held.filter((h) => h.name !== name))}
+      />
       <label className="muted small" title="Tasks that read images or scanned PDFs skip endpoints that cannot">
         <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} /> can read
         images and PDF pages
@@ -823,6 +959,7 @@ function NewEndpoint({
                 has_key: keyless || Boolean(apiKey),
               },
               apiKey,
+              headers,
             )
           }
         >

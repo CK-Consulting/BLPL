@@ -538,3 +538,73 @@ def test_a_page_at_the_address_itself_is_not_called_unreachable(client, monkeypa
     said = r.json()["detail"]
     assert "answered, but not with a model list" in said
     assert "could not reach" not in said
+
+
+# -- headers typed while an endpoint is being added ---------------------------
+
+
+def _list(client, **more):
+    return client.post("/api/settings/llm/models", json={
+        "kind": "openai-compatible", "base_url": "https://box.example/v1", **more})
+
+
+def test_an_endpoint_being_added_is_listed_with_the_headers_typed_for_it(client, monkeypatch) -> None:
+    """A header could be stored only for an endpoint already saved, so a
+    server behind a proxy could not be listed while it was being added, which
+    is the moment the listing is for. Headers typed into the form travel with
+    the request, as a typed key does."""
+    sign_in(client)
+    sent = _proxy(monkeypatch, {
+        "https://box.example/v1/models": {"data": [{"id": "m"}]},
+        "https://box.example/v1/chat/completions": {"choices": []},
+    })
+
+    r = _list(client, headers=ACCESS)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["models"] == ["m"]
+    assert len(sent) == 2
+    assert all(s["cf-access-client-secret"] == "s3cret-value" for s in sent)
+
+
+@pytest.mark.parametrize(
+    ("headers", "reason"),
+    [
+        ({"Host": "elsewhere.example"}, "describes the request itself"),
+        ({"X-Token": "one\r\nX-Smuggled: two"}, "one line"),
+        ({"not a name": "v"}, "is not a header name"),
+        ({f"X-{i}": "v" for i in range(headerstore.MAX_HEADERS + 1)}, f"at most {headerstore.MAX_HEADERS}"),
+    ],
+)
+def test_a_typed_header_is_held_to_what_a_stored_one_is(client, monkeypatch, headers, reason) -> None:
+    """Typed or stored, it ends up in the same request."""
+    sign_in(client)
+    sent = _proxy(monkeypatch, {"https://box.example/v1/models": {"data": []}})
+
+    r = _list(client, headers=headers)
+
+    assert r.status_code == 400
+    assert reason in r.json()["detail"]
+    assert "X-Smuggled" not in r.text  # the value is not repeated
+    assert sent == []  # and nothing was asked
+
+
+def test_a_typed_header_stands_in_for_the_stored_one_of_its_name_and_is_not_kept(client, monkeypatch) -> None:
+    """So a replacement can be tried before it replaces one that works, as a
+    typed key can. One name is one header however it is capitalised."""
+    box = _box(client)
+    sent = _proxy(monkeypatch, {"https://box.example/v1/models": {"data": []}})
+
+    r = _list(client, id=box, headers={"cf-access-client-secret": "replacement"})
+
+    # The proxy here knows the stored secret and no other, so it refuses this.
+    assert r.status_code == 502
+    assert sent[0]["cf-access-client-secret"] == "replacement"
+    assert sent[0]["cf-access-client-id"] == "abc.access"
+
+    # Asked again with nothing typed, the stored one is what goes.
+    sent.clear()
+    assert _list(client, id=box).status_code == 200
+    assert sent[0]["cf-access-client-secret"] == "s3cret-value"
+    listed = next(e for e in client.get("/api/settings").json()["endpoints"] if e["id"] == box)
+    assert sorted(listed["headers"]) == sorted(ACCESS)
