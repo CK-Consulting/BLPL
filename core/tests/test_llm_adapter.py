@@ -489,6 +489,45 @@ def test_the_shape_is_said_once_however_often_the_request_is_made(monkeypatch) -
     assert len(second) == 3 and "could not be parsed as JSON" in second[2]["content"]
 
 
+def test_a_reply_that_is_thrown_away_is_said_to_be_and_why(monkeypatch, capsys) -> None:
+    """An unusable reply was asked for again without a word, and what was
+    wrong with it was kept only for the error raised if every attempt failed.
+    A local model spent 29 minutes on a reply that was thrown away, and the
+    run's log was as silent for the 29 after it: the only sign of the second
+    request was the model's own server reading the same prompt again."""
+    long_reply = "## Findings\n" + "- U1 has no decoupling\n" * 20 + "That is the review."
+    replies = iter([[_chunk(long_reply, finish="stop")], _answer()])
+    _provider(monkeypatch, lambda r: None, lambda: next(replies))
+
+    la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    said = capsys.readouterr().err
+    assert "m: attempt 1: reply was not JSON" in said
+    # How it starts, how it ends and how long it was: a reply that is JSON and
+    # then a sentence fails at its end, and a report in Markdown at its start.
+    assert "it begins '## Findings" in said
+    assert "ends " in said and "That is the review.'" in said
+    assert f"{len(long_reply)} characters" in said
+    assert "asking again (2 of 3)" in said
+
+
+def test_a_reply_that_is_used_is_not_remarked_on(monkeypatch, capsys) -> None:
+    _provider(monkeypatch, lambda r: None)
+    la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+    assert capsys.readouterr().err == ""
+
+
+def test_the_last_attempt_is_reported_by_the_error_and_not_twice(monkeypatch, capsys) -> None:
+    """Nothing is asked again after it, so there is nothing to announce."""
+    _provider(monkeypatch, lambda r: None, lambda: [_chunk("## Findings", finish="stop")])
+
+    with pytest.raises(RuntimeError, match="no usable JSON in 3 attempts.*attempt 3"):
+        la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
+
+    said = capsys.readouterr().err
+    assert said.count("asking again") == 2 and "attempt 3" not in said
+
+
 # ---------------------------------------------------------------------------
 # A provider that will not stream
 # ---------------------------------------------------------------------------

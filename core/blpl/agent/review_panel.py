@@ -39,10 +39,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..core import llm_adapter
 
@@ -223,6 +228,15 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
     A panel where one member's outage aborts the whole review would be less
     reliable than a single reviewer, which would defeat the point.
     """
+    return _ask(*_seat(entry), evidence)
+
+
+def _seat(entry: dict) -> tuple[Panelist, Any]:
+    """A reviewer and the adapter it is asked through, or why there is none.
+
+    Apart from the asking, because this part is quick and is done for every
+    reviewer in the order they were routed, whoever is then asked at once.
+    """
     kind = entry.get("provider") or entry.get("kind") or ""
     panelist = Panelist(
         endpoint=str(entry.get("endpoint") or kind),
@@ -237,6 +251,17 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
             base_url=entry.get("base_url") or None,
             headers=llm_adapter.entry_headers(entry),
         )
+    except Exception as exc:  # noqa: BLE001 — any failure is one absent panelist
+        panelist.error = llm_adapter.error_text(exc)
+        return panelist, None
+    return panelist, adapter
+
+
+def _ask(panelist: Panelist, adapter: Any, evidence: str) -> Panelist:
+    """Put the evidence to one seated reviewer and read what comes back."""
+    if adapter is None:
+        return panelist
+    try:
         result = adapter.complete_json(SYSTEM, evidence, FINDINGS_SCHEMA)
     except Exception as exc:  # noqa: BLE001 — any failure is one absent panelist
         panelist.error = llm_adapter.error_text(exc)
@@ -277,6 +302,87 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
             f"needs a summary, and these had {', '.join(sorted(fields)) or 'no fields at all'}"
         )
     return panelist
+
+
+def _server_of(entry: dict) -> str:
+    """Where an entry is asked, to tell apart the reviewers that share a server."""
+    base = str(entry.get("base_url") or "")
+    try:
+        host = urlsplit(base).netloc.lower()
+    except ValueError:
+        # Not a URL at all: an IPv6 address with its bracket left open, say.
+        # That is this reviewer's failure, to be found and recorded when it is
+        # asked. Raised from here it ended the panel before anyone was.
+        return base.lower()
+    # No base URL is a hosted provider at its usual address, one per kind.
+    return host or f"kind:{entry.get('provider') or entry.get('kind') or ''}"
+
+
+def _took(seconds: float) -> str:
+    """How long something took, the way it would be read: 42s, 3m 05s, 1h 02m."""
+    whole = int(seconds)
+    if whole < 60:
+        return f"{whole}s"
+    if whole < 3600:
+        return f"{whole // 60}m {whole % 60:02d}s"
+    return f"{whole // 3600}h {whole % 3600 // 60:02d}m"
+
+
+def ask_all(
+    entries: list[dict], evidence: str, progress: Callable[[str], None] | None = None
+) -> list[Panelist]:
+    """Every reviewer's review, in the order the reviewers were routed.
+
+    Different servers are asked at once. One after another, a panel took as
+    long as its members summed, and a slow one held up everyone routed after
+    it: a local model writing five tokens a second was routed first, and two
+    hosted reviewers that answer in a minute were not asked at all for most of
+    an hour. Reviewers share nothing but the evidence, which none of them
+    changes, so there is nothing for them to wait on each other for.
+
+    Reviewers on the same server are still asked one after the other. A server
+    of one's own often serves a single request at a time, and a second request
+    sent beside the first waits in silence, which is the thing the adapter's
+    patience is measured against.
+
+    ``progress`` is told who is being asked and how each one ended, as it
+    happens. Without it a run's log named the reviewers and then said nothing
+    until all of them were done, and a panel waiting on a slow reviewer looked
+    the same as one that had stopped.
+    """
+    seated = [_seat(entry) for entry in entries]
+    lanes: dict[str, list[int]] = {}
+    for i, entry in enumerate(entries):
+        lanes.setdefault(_server_of(entry), []).append(i)
+
+    one_at_a_time = threading.Lock()
+
+    def say(line: str) -> None:
+        if progress is not None:
+            with one_at_a_time:
+                progress(line)
+
+    def work(lane: list[int]) -> None:
+        for i in lane:
+            panelist, adapter = seated[i]
+            say(f"panel: asking {panelist.endpoint} ({panelist.model or 'its default model'})")
+            began = time.monotonic()
+            _ask(panelist, adapter, evidence)
+            took = _took(time.monotonic() - began)
+            if panelist.error:
+                say(f"panel: {panelist.endpoint} failed after {took}: "
+                    + " ".join(panelist.error.split()))
+            else:
+                say(f"panel: {panelist.endpoint} answered in {took}: "
+                    f"{len(panelist.findings)} finding(s)")
+
+    if len(lanes) == 1:
+        work(next(iter(lanes.values())))
+    else:
+        with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+            for asked in [pool.submit(work, lane) for lane in lanes.values()]:
+                asked.result()
+    return [panelist for panelist, _ in seated]
 
 
 def _what_came(result: Any) -> str:
@@ -442,6 +548,7 @@ def run(
     adjudicator=None,
     now: str = "",
     board: str | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Run the panel over a project's artifacts and return the report.
 
@@ -467,7 +574,7 @@ def run(
             reason="no pipeline artifacts to review — run the pipeline first",
         )
 
-    panelists = [run_panelist(e, evidence) for e in entries]
+    panelists = ask_all(entries, evidence, progress)
     findings = merge(panelists, adjudicator=adjudicator)
     return _envelope(panelists, findings, included, now)
 
