@@ -149,7 +149,7 @@ read both from one header; that header holds a small JSON object and no
 `Bearer` prefix, and a header named `Authorization` stored here replaces the
 one the key would have produced, which is what that form needs.
 
-Three things about the arrangement, none of them BLPL's doing:
+Four things about the arrangement, none of them BLPL's doing:
 
 - **The proxy sees the traffic.** It ends the TLS connection, so prompts and
   replies pass through it in the clear. A private network between the two
@@ -160,7 +160,19 @@ Three things about the arrangement, none of them BLPL's doing:
   inside that; one that computes in silence for longer does not.
 - **A refusal comes from the proxy, not the server.** A 403 from **list
   models** on such an endpoint is the proxy saying it did not see its
-  headers. The message says to check them.
+  headers. The message says to check them. A proxy may also not refuse at
+  all: depending on its settings, Cloudflare Access sends a request it does
+  not recognise on to a sign-in page, and **list models** then says where the
+  request was sent on to. Access has a setting, strict service token
+  authentication, that makes it refuse instead.
+- **A proxy may judge the client as well as the credential.** Cloudflare's
+  Browser Integrity Check, on unless a zone turns it off, refuses a client
+  that goes by the default name of the library it was written with, and it
+  does so with a 403 that has nothing to do with the headers above. BLPL's
+  requests say what is asking: **list models** and the request for a
+  server's context size go out as `BLPL/<version>`, and the model clients
+  name themselves. For a proxy with a rule of its own, a `User-Agent` stored
+  as a request header replaces that name.
 
 A run reaches the endpoint the way it reaches a hosted provider: the hosts of
 the endpoints in a run's own chain are the ones its workspace may call, over

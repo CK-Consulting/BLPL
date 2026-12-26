@@ -380,18 +380,28 @@ def _proxy(monkeypatch, pages: dict) -> list[dict]:
     sent: list[dict] = []
 
     class Resp(io.BytesIO):
+        landed = ""
+
         def __enter__(self):
             return self
 
         def __exit__(self, *a):
             return False
 
+        def geturl(self):
+            return self.landed
+
     def urlopen(req, timeout=None):
         headers = {k.lower(): v for k, v in req.header_items()}
         sent.append({"url": req.full_url, **headers})
         known = all(headers.get(k.lower()) == v for k, v in ACCESS.items())
         if known and req.full_url in pages:
-            return Resp(json.dumps(pages[req.full_url]).encode())
+            page = pages[req.full_url]
+            # A page that is not JSON is given as (where the request ended up, body).
+            landed, body = page if isinstance(page, tuple) else (req.full_url, json.dumps(page))
+            resp = Resp(body.encode())
+            resp.landed = landed
+            return resp
         code = 403 if not known else 404
         raise urllib.error.HTTPError(req.full_url, code, "Forbidden", {}, io.BytesIO(b"{}"))
 
@@ -442,3 +452,89 @@ def test_an_ollama_servers_capabilities_are_asked_through_the_proxy(monkeypatch)
 
     assert caps == {"m": ["tools"]}
     assert sent[0]["cf-access-client-id"] == "abc.access"
+
+
+def test_a_listing_names_itself_rather_than_leaving_urllib_to(client, monkeypatch) -> None:
+    """urllib's own name, "Python-urllib/3.x", is one Cloudflare's Browser
+    Integrity Check answers 403 before it looks at a credential, so a server
+    behind a Cloudflare hostname listed nothing whatever headers it was sent.
+    Every request of the probe says what is asking."""
+    box = _box(client)
+    sent = _proxy(monkeypatch, {
+        "https://box.example/v1/models": {"data": [{"id": "m"}]},
+        "https://box.example/v1/chat/completions": {"choices": []},
+    })
+
+    r = client.post("/api/settings/llm/models",
+                    json={"kind": "openai-compatible", "base_url": "https://box.example/v1", "id": box})
+
+    assert r.status_code == 200, r.text
+    assert len(sent) == 2
+    assert all(s["user-agent"].startswith("BLPL/") for s in sent)
+
+
+def test_the_other_addresses_a_listing_tries_are_asked_under_the_same_name(client, monkeypatch) -> None:
+    """Added as kind ollama, the server is asked for /api/tags, has none, and
+    is then asked where else its list is. Those requests go through the same
+    proxy, so they need the same name."""
+    box = _box(client)
+    sent = _proxy(monkeypatch, {"https://box.example/v1/models": {"data": [{"id": "m"}]}})
+
+    r = client.post("/api/settings/llm/models",
+                    json={"kind": "ollama", "base_url": "https://box.example", "id": box})
+
+    assert r.status_code == 502
+    assert r.json()["detail"]["suggest"] == {"kind": "openai-compatible", "base_url": "https://box.example/v1"}
+    assert [s["url"] for s in sent] == ["https://box.example/api/tags", "https://box.example/v1/models"]
+    assert all(s["user-agent"].startswith("BLPL/") for s in sent)
+
+
+def test_a_user_agent_stored_on_the_endpoint_replaces_the_apps_own(client, monkeypatch) -> None:
+    """A proxy with a rule of its own about who may ask is the endpoint
+    owner's to satisfy, with a header like any other."""
+    box = _box(client)
+    assert client.put(f"/api/settings/secrets/{box}/headers/user-agent",
+                      json={"value": "fleet-probe/2"}).status_code == 200
+    sent = _proxy(monkeypatch, {"https://box.example/v1/models": {"data": []}})
+
+    r = client.post("/api/settings/llm/models",
+                    json={"kind": "openai-compatible", "base_url": "https://box.example/v1", "id": box})
+
+    assert r.status_code == 200, r.text
+    assert [s["user-agent"] for s in sent] == ["fleet-probe/2"]
+
+
+def test_a_login_page_in_place_of_a_list_is_named_as_one(client, monkeypatch) -> None:
+    """A proxy that does not like its credential may send the request on to a
+    sign-in page, which answers 200. That read "could not reach ...
+    (JSONDecodeError ...)" about a server that had just been reached. The
+    reply names where the request ended up, and nothing of that address but
+    the host."""
+    box = _box(client)
+    _proxy(monkeypatch, {"https://box.example/v1/models": (
+        "https://team.login.example/cdn-cgi/access/login/box.example?kid=abc&meta=eyJhbGciOi",
+        "<!DOCTYPE html><title>Sign in</title>",
+    )})
+
+    r = client.post("/api/settings/llm/models",
+                    json={"kind": "openai-compatible", "base_url": "https://box.example/v1", "id": box})
+
+    assert r.status_code == 502
+    said = r.json()["detail"]
+    assert "sent the request on to team.login.example" in said
+    assert "request headers" in said
+    assert "could not reach" not in said and "JSONDecodeError" not in said
+    assert "kid=" not in said and "eyJ" not in said
+
+
+def test_a_page_at_the_address_itself_is_not_called_unreachable(client, monkeypatch) -> None:
+    box = _box(client)
+    _proxy(monkeypatch, {"https://box.example/v1/models": ("https://box.example/v1/models", "<html>hello</html>")})
+
+    r = client.post("/api/settings/llm/models",
+                    json={"kind": "openai-compatible", "base_url": "https://box.example/v1", "id": box})
+
+    assert r.status_code == 502
+    said = r.json()["detail"]
+    assert "answered, but not with a model list" in said
+    assert "could not reach" not in said

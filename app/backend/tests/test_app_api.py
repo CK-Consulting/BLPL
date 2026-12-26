@@ -1384,6 +1384,9 @@ def _model_server(monkeypatch, pages: dict, refuse_with: int = 404) -> list[str]
         def __exit__(self, *a):
             return False
 
+        def geturl(self):
+            return ""  # answered where it was asked; not sent on anywhere
+
     def urlopen(req, timeout=None):
         url = req.full_url
         asked.append(url)
@@ -1763,6 +1766,9 @@ def test_a_listed_model_is_the_one_you_can_actually_send(unlocked, monkeypatch) 
         def __exit__(self, *a):
             return False
 
+        def geturl(self):
+            return ""  # answered where it was asked; not sent on anywhere
+
     monkeypatch.setattr(main_mod.urllib.request, "urlopen", lambda *a, **k: Resp(body))
     monkeypatch.setattr(main_mod, "_model_capabilities", lambda *a: {})
     r = unlocked.post(
@@ -1795,6 +1801,9 @@ def test_ollama_still_lists_its_own_names(unlocked, monkeypatch) -> None:
 
         def __exit__(self, *a):
             return False
+
+        def geturl(self):
+            return ""  # answered where it was asked; not sent on anywhere
 
     monkeypatch.setattr(main_mod.urllib.request, "urlopen", lambda *a, **k: Resp(body))
     monkeypatch.setattr(main_mod, "_model_capabilities", lambda *a: {})
