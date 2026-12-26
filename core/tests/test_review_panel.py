@@ -1174,3 +1174,45 @@ def test_a_reviewer_behind_a_proxy_is_asked_with_its_headers(monkeypatch) -> Non
 
     assert asked[0]["headers"] == proxy
     assert not asked[1].get("headers")
+
+
+def test_a_reviewer_is_asked_for_as_much_reply_as_its_endpoint_gives(monkeypatch) -> None:
+    """A reviewer that thinks before it writes spent the 16,384 tokens every
+    endpoint was asked for on thinking, and its review was never begun. What
+    its endpoint was said to give goes with it to the adapter, and an entry
+    that says nothing is built as it was."""
+    built: list[dict] = []
+
+    class Reviewer:
+        def complete_json(self, system, user, schema):
+            return {"findings": []}
+
+    def build(kind, model, **kw):
+        built.append(kw)
+        return Reviewer()
+
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", build)
+
+    rp.run_panelist(
+        {"provider": "openai", "endpoint": "thinks", "model": "g", "max_output_tokens": 64_000},
+        "evidence",
+    )
+    rp.run_panelist({"provider": "openai", "endpoint": "plain", "model": "g"}, "evidence")
+
+    assert built[0]["max_output_tokens"] == 64_000
+    assert built[1]["max_output_tokens"] is None
+
+
+def test_the_adjudicator_is_asked_through_its_endpoints_limit_too(monkeypatch) -> None:
+    from blpl.agent import dispatch
+
+    built: list[dict] = []
+    monkeypatch.setattr(
+        rp.llm_adapter, "build_adapter", lambda kind, model, **kw: built.append(kw)
+    )
+
+    dispatch._make_adjudicator(
+        {"provider": "openai", "endpoint": "thinks", "model": "g", "max_output_tokens": 64_000}
+    )
+
+    assert built[0]["max_output_tokens"] == 64_000

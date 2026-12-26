@@ -44,7 +44,7 @@ Beyond those:
 | `--llm-provider`, `--llm-model`; `HDM_LLM_PROVIDER`, `HDM_LLM_MODEL` | CLI, env | `anthropic`, and a model per provider | Which model Stage 0's LLM parse and Stage 1 use. | Yes, as Task routing. |
 | `HDM_LLM_CHAIN`, `HDM_LLM_CHAINS` | env | unset | Providers to fall back through, in order. | Yes, as Task routing; the backend sets them. |
 | `OLLAMA_HOST` | env | unset | Where Ollama answers. | Yes, as an endpoint's address. |
-| Output tokens per request | fixed | 16384, or the model's own ceiling | | No |
+| Output tokens per request | chain entry | what the endpoint gives | How much reply a structured request asks for: `max_output_tokens` in the endpoint's chain entry, else what its server states for the model, else 16384. A limit nobody stated is doubled when a reply is cut at it. | Yes, as an endpoint's Output limit. |
 | Retries on malformed JSON | fixed | 3 | | No |
 
 ## Stage 1: BOM resolution

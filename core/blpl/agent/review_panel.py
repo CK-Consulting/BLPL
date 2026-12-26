@@ -85,14 +85,10 @@ _STAND_INS = {"design_artifact.deterministic.json": "design_artifact.llm.json"}
 # The most of any one artifact, whatever the room.
 _MAX_ARTIFACT_CHARS = 60_000
 
-# Characters to a token, for sizing a pack to a window. Measured on one real
-# board's seven artifacts, written compactly: 3.09 by two hosted tokenizers.
-# A local model counted four tokens in a hundred more than they did on that
-# board's earlier pack, which puts it near 2.98. Lower than either, because the
-# two ways of being wrong are not alike: a pack smaller than it could have been
-# loses a little evidence, and one that does not fit is a reviewer refused, or
-# cut off part-way through its answer and asked again.
-_CHARS_PER_TOKEN = 2.8
+# Characters to a token, for sizing a pack to a window. The adapter's figure,
+# so that the room a pack leaves for an answer is the room the adapter then
+# finds beside it.
+_CHARS_PER_TOKEN = limits.CHARS_PER_TOKEN
 
 # No pack is sized below this. A window smaller than the answer it is asked for
 # leaves no room by the sum; that reviewer cannot take part whatever it is
@@ -389,6 +385,7 @@ def _seat(entry: dict) -> tuple[Panelist, Any]:
             api_key=os.environ.get(entry["key_env"]) if entry.get("key_env") else None,
             base_url=entry.get("base_url") or None,
             headers=llm_adapter.entry_headers(entry),
+            max_output_tokens=llm_adapter.entry_output_limit(entry),
         )
     except Exception as exc:  # noqa: BLE001 — any failure is one absent panelist
         panelist.error = llm_adapter.error_text(exc)
@@ -491,9 +488,12 @@ def _pack_budget(window: int) -> int:
     """The most characters of pack a reviewer with this window can be sent.
 
     A window is the question and the answer together. The answer is asked for
-    at up to the adapter's limit, so that much of the window is not the pack's
-    to fill: a server that does not refuse the request writes until the window
-    is full and stops part-way through, and the reply is thrown away.
+    at no less than the adapter's usual limit, so that much of the window is
+    not the pack's to fill: a server that does not refuse the request writes
+    until the window is full and stops part-way through, and the reply is
+    thrown away. An endpoint that gives more is asked for more only as far as
+    the window has room beside the pack, which the adapter works out with the
+    same characters to a token, so no more than this needs keeping.
     """
     beside = len(SYSTEM) + len(json.dumps(FINDINGS_SCHEMA, indent=2)) + _ADAPTER_WORDS
     room = int((window - llm_adapter._DEFAULT_MAX_TOKENS) * _CHARS_PER_TOKEN) - beside

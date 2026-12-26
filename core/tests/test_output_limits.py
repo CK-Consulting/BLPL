@@ -105,6 +105,15 @@ def test_anthropic_names_its_limit_too() -> None:
     assert limits.limit_in(msg) == 64_000
 
 
+def test_openai_names_what_the_model_gives_and_not_what_was_asked_for() -> None:
+    """Verbatim from OpenAI. The number that was asked for comes first in the
+    sentence, and read as the limit it taught nothing: a limit no lower than
+    the one refused is not a reason to ask again."""
+    msg = ("Error code: 400 - max_tokens is too large: 10000000. This model supports at most "
+           "128000 completion tokens, whereas you provided 10000000.")
+    assert limits.limit_in(msg) == 128_000
+
+
 def test_a_message_with_no_limit_in_it_teaches_nothing() -> None:
     """An overloaded provider must not be read as a ceiling of zero."""
     assert limits.limit_in("Internal server error") is None
