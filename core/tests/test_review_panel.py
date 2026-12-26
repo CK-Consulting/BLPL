@@ -104,15 +104,30 @@ def test_a_design_read_by_a_model_stands_in_for_the_parsers(tmp_path: Path) -> N
     """Stage 0 has two readers of the markdown and later stages take either.
     The parser's is the one shown when both are there, and never both: they
     are two readings of one document."""
+    (tmp_path / "nets.json").write_text("{}", encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    # With neither, one design is missing, not two.
+    assert "design_artifact.deterministic.json" in text
+    assert "design_artifact.llm.json" not in text
+
     (tmp_path / "design_artifact.llm.json").write_text('{"by": "model"}', encoding="utf-8")
     text, included = rp.build_evidence(tmp_path)
-    assert included == ["design_artifact.llm.json"]
+    assert included == ["design_artifact.llm.json", "nets.json"]
     assert '"model"' in text
+    assert "design_artifact.deterministic.json" not in text
 
     (tmp_path / "design_artifact.deterministic.json").write_text('{"by": "parser"}', encoding="utf-8")
     text, included = rp.build_evidence(tmp_path)
-    assert included == ["design_artifact.deterministic.json"]
+    assert included == ["design_artifact.deterministic.json", "nets.json"]
     assert '"parser"' in text and '"model"' not in text
+
+
+def test_a_file_that_stands_in_is_in_the_list_of_what_a_panel_is_handed() -> None:
+    """The app reads ``EVIDENCE`` as the files a later run makes a panel's
+    report stale by rewriting. A panel that read the model's reading of the
+    design looked current after a run that rewrote it, because the stand-in
+    was read without being on the list (Codex, PR #201)."""
+    assert set(rp._STAND_INS.values()) <= set(rp.EVIDENCE)
 
 
 def test_an_artifact_goes_in_without_its_indentation(tmp_path: Path) -> None:

@@ -62,6 +62,7 @@ from ..core import limits, llm_adapter
 # gaps, was told each was missing, and spent findings on saying so.
 EVIDENCE = (
     "design_artifact.deterministic.json",
+    "design_artifact.llm.json",
     "bom.json",
     "coverage_report.json",
     "gaps.json",
@@ -73,6 +74,12 @@ EVIDENCE = (
 # Read when the artifact it stands in for is absent. Stage 0 has two readers of
 # the design markdown and later stages take either; the parser's comes first,
 # as it does there, and never both, which are two readings of one document.
+#
+# A stand-in is in ``EVIDENCE`` as well, though it is shown only in the other's
+# place. The app takes that list as the files a later run makes a panel's
+# report stale by rewriting, and a panel that read the stand-in is stale when
+# the stand-in is rewritten. The price is a report called stale by a run that
+# rewrote a stand-in the panel had no need of, which errs the safe way.
 _STAND_INS = {"design_artifact.deterministic.json": "design_artifact.llm.json"}
 
 # The most of any one artifact, whatever the room.
@@ -253,6 +260,9 @@ def gather_evidence(
     missing: list[str] = []
 
     for name in EVIDENCE:
+        if name in _STAND_INS.values():
+            # Read below, in the place of the one it stands in for, or not at all.
+            continue
         stand_in = _STAND_INS.get(name)
         path = Path(pipeline_dir) / _qualified(name, board)
         if not path.is_file() and stand_in:

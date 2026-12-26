@@ -121,7 +121,8 @@ disagreement is about the board and not about who read what — and the findings
 are merged with attribution.
 
 The pack is seven of the pipeline's artifacts, where they exist: the parsed
-design, the bill of materials, library coverage, library gaps, the nets, the
+design (the parser's reading, or a model's where there is no parser's), the
+bill of materials, library coverage, library gaps, the nets, the
 validation summary and the design review. One that does not exist is named to
 the reviewers as missing. Each goes in without its indentation, and no more
 than 60,000 characters of any one.
