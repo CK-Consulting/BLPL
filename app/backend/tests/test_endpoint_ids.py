@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app import appconfig, keystore, llm_resolver, llmconfig, vault
-from app.models import LlmEndpoint, LlmTaskRoute, ProviderKey
+from app.models import EndpointHeader, LlmEndpoint, LlmTaskRoute, ProviderKey
 
 KEY = b"k" * 32
 A, B, C = (llmconfig.new_id() for _ in range(3))
@@ -30,7 +30,8 @@ A, B, C = (llmconfig.new_id() for _ in range(3))
 @pytest.fixture()
 def session():
     engine = create_engine("sqlite://")
-    for table in (LlmEndpoint, LlmTaskRoute, ProviderKey):
+    # Everything filed under an endpoint's id, which removing one clears.
+    for table in (LlmEndpoint, LlmTaskRoute, ProviderKey, EndpointHeader):
         table.__table__.create(engine)
     with sessionmaker(bind=engine)() as s:
         yield s

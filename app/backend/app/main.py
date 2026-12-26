@@ -93,6 +93,7 @@ from . import (
     egress,
     gitidentity,
     grants,
+    headerstore,
     idlepolicy,
     importer,
     keystore,
@@ -1198,6 +1199,7 @@ def get_settings(
 ) -> dict:
     cfg = llmconfig.load(session, user)
     with_keys = keystore.endpoints_with_keys(session, user)
+    header_names = headerstore.names(session, user)
     return {
         # The registry: what exists, and which endpoints serve which job.
         #
@@ -1223,6 +1225,10 @@ def get_settings(
                 "max_output_tokens": ep.max_output_tokens,
                 "needs_key": ep.needs_key,
                 "has_key": not ep.needs_key or endpoint_id in with_keys,
+                # The headers its requests carry beside the key: names only.
+                # Their values are credentials and leave the database the way
+                # a key does, into a run's environment and nowhere else.
+                "headers": header_names.get(endpoint_id, []),
             }
             for endpoint_id, ep in cfg.endpoints.items()
         ],
@@ -1343,6 +1349,10 @@ def probe_models(
     key = body.api_key or (
         keystore.get(session, master_key, user, endpoint_id) if endpoint_id else None
     )
+    # What a saved endpoint's requests carry beside its key. A server behind a
+    # proxy lists its models to a request the proxy lets through and to no
+    # other, so the listing is asked the way a run would ask.
+    extra = headerstore.get_all(session, master_key, user, endpoint_id) if endpoint_id else {}
     headers: dict[str, str] = {}
     field = "data"
     # The base URL that was asked, for the kinds a user points at a server of
@@ -1383,6 +1393,8 @@ def probe_models(
     else:
         return {"kind": kind, "models": [], "asked": False,
                 "detail": f"no model listing is defined for kind {kind!r}"}
+    # Last, so one named Authorization replaces the key's, as it does in a run.
+    headers.update(extra)
 
     try:
         req = urllib.request.Request(url, headers=headers)
@@ -1393,7 +1405,7 @@ def probe_models(
         # to come before the clause below or it never runs.
         raise HTTPException(
             status_code=502,
-            detail=_no_listing_detail(kind, asked_base, url, key, exc),
+            detail=_no_listing_detail(kind, asked_base, url, key, exc, extra),
         )
     except Exception as exc:
         raise HTTPException(
@@ -1471,7 +1483,8 @@ def _listing_candidates(kind: str, base: str) -> list[tuple[str, str, str, str]]
 
 
 def _no_listing_detail(
-    kind: str, asked_base: str, url: str, key: str | None, exc: urllib.error.HTTPError
+    kind: str, asked_base: str, url: str, key: str | None, exc: urllib.error.HTTPError,
+    extra: dict[str, str] | None = None,
 ) -> str | dict:
     """What to say when the server answered the model-list request with an error.
 
@@ -1491,7 +1504,8 @@ def _no_listing_detail(
     if exc.code in (401, 403):
         return (
             f"{answered}. The server is there but refused the request: "
-            "check the API key."
+            "check the API key, and the request headers if a proxy in front "
+            "of it asks for a credential of its own."
         )
 
     # 404 and 405 are refusals of the address. Anything else is about the
@@ -1505,6 +1519,8 @@ def _no_listing_detail(
             if key and alt_kind == "openai-compatible"
             else {}
         )
+        # The same server, so the same proxy in front of it.
+        headers.update(extra or {})
         try:
             req = urllib.request.Request(alt_url, headers=headers)
             with urllib.request.urlopen(req, timeout=5) as r:
@@ -1597,7 +1613,7 @@ def _model_capabilities(
                 req = urllib.request.Request(
                     base + "/api/show",
                     data=json.dumps({"model": n}).encode(),
-                    headers={"Content-Type": "application/json"},
+                    headers={**headers, "Content-Type": "application/json"},
                 )
                 with urllib.request.urlopen(req, timeout=8) as r:
                     got = json.loads(r.read()).get("capabilities") or []
@@ -2338,6 +2354,45 @@ def delete_secret(
     session: Session = Depends(session_scope),
 ) -> dict:
     return {"ok": True, "removed": keystore.delete(session, user, endpoint_id)}
+
+
+@app.put("/api/settings/secrets/{endpoint_id}/headers/{name}")
+def put_endpoint_header(
+    endpoint_id: str,
+    name: str,
+    body: SecretBody,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+    master_key: bytes = Depends(require_master_key),
+) -> dict:
+    """Store one header that *this user's* requests to an endpoint carry.
+
+    For an endpoint behind a proxy that asks for a credential of its own
+    before it lets a request through: Cloudflare Access in front of a model
+    server, say, which wants CF-Access-Client-Id and CF-Access-Client-Secret.
+    It is sent beside the endpoint's key on every request to it.
+
+    Kept as a key is, and beside it in the API for that reason: sealed under
+    the user's passphrase, write-only, listed afterwards by name alone. Like
+    a key it needs its endpoint saved first.
+    """
+    if endpoint_id not in llmconfig.load(session, user).endpoints:
+        raise HTTPException(status_code=404, detail="no such endpoint; save it before its headers")
+    try:
+        headerstore.put(session, master_key, user, endpoint_id, name, body.value)
+    except headerstore.HeaderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "endpoint": endpoint_id, "name": name.strip()}
+
+
+@app.delete("/api/settings/secrets/{endpoint_id}/headers/{name}")
+def delete_endpoint_header(
+    endpoint_id: str,
+    name: str,
+    user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope),
+) -> dict:
+    return {"ok": True, "removed": headerstore.delete(session, user, endpoint_id, name)}
 
 
 @app.get("/api/library-policy")
@@ -8031,6 +8086,7 @@ def _chat_chain(
                 api_key=keystore.get(session, master_key, user, rp.id) if rp.needs_key else None,
                 base_url=rp.base_url or None,
                 id=rp.id,
+                headers=headerstore.get_all(session, master_key, user, rp.id),
             )
         )
     return out
@@ -8066,6 +8122,7 @@ def _chat_endpoint(
         api_key=key,
         base_url=primary.base_url or None,
         id=primary.id,
+        headers=headerstore.get_all(session, master_key, user, primary.id),
     )
 
 
@@ -8116,6 +8173,7 @@ def _context_of(session: Session, user: User, master_key: bytes, endpoint_id: st
             if declared.needs_key
             else None,
             declared.resolved_model(),
+            headerstore.get_all(session, master_key, user, endpoint_id),
         )
         if found:
             _DISCOVERED_CONTEXT[endpoint_id] = int(found)
@@ -8156,6 +8214,7 @@ def _task_endpoints(
             base_url=rp.base_url or None,
             max_output_tokens=declared.max_output_tokens if declared else None,
             id=rp.id,
+            headers=headerstore.get_all(session, master_key, user, rp.id),
         )
 
     chain = [
@@ -8917,6 +8976,11 @@ def _inject_llm_env(
     only in the child's environment, never on a command line or in a log. Raises
     NoUsableProvider if nothing routed to the task has one, which the caller
     turns into a clear 400.
+
+    The headers an endpoint's requests carry beside its key travel the same
+    way: a variable of the endpoint's own (``BLPL_LLM_HEADERS_SECRET__<ID>``)
+    holding them as JSON, named by the chain entry's ``headers_env``. An
+    endpoint with none has no such variable and no such field.
     """
     # Project scope, so an override reaches the thing that actually spends a
     # token. A setting that is stored and displayed but never consulted is
@@ -8940,6 +9004,15 @@ def _inject_llm_env(
         if provider_var and rp is chain[0]:
             env[provider_var] = key
 
+    # Whether or not it needs a key: the server behind a proxy is usually the
+    # one that has no login of its own.
+    with_headers: set[str] = set()
+    for rp in chain:
+        headers = headerstore.get_all(session, master_key, user, rp.id)
+        if headers:
+            env[rp.headers_env] = json.dumps(headers)
+            with_headers.add(rp.id)
+
     env["HDM_LLM_CHAIN"] = json.dumps(
         [
             {
@@ -8952,6 +9025,9 @@ def _inject_llm_env(
                 "model": rp.model,
                 "base_url": rp.base_url,
                 "key_env": rp.key_env if rp.needs_key else "",
+                # Named only where there are some, so every other entry reads
+                # as it always has.
+                **({"headers_env": rp.headers_env} if rp.id in with_headers else {}),
             }
             for rp in chain
         ]
@@ -9000,9 +9076,10 @@ def _inject_llm_env_for_tasks(
         # Per-endpoint key variables are named after the endpoint, so two tasks
         # sharing one write the same name and the same value — assigned, not
         # set-defaulted, so a stale key in the server's own environment cannot
-        # win over the user's.
+        # win over the user's. The headers an endpoint's requests carry are
+        # per-endpoint variables too, and cross for the same reason.
         for k, v in scratch.items():
-            if k.startswith("BLPL_LLM_KEY__"):
+            if k.startswith(("BLPL_LLM_KEY__", llm_resolver.HEADERS_ENV_PREFIX)):
                 env[k] = v
         chains[task] = json.loads(scratch["HDM_LLM_CHAIN"])
         if not primary_done:

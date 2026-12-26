@@ -72,12 +72,14 @@ def enabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 def _chain_key_names(chain: object) -> set[str]:
-    """The key variables one chain names (its entries' key_env)."""
+    """The secret variables one chain names: each entry's key (``key_env``)
+    and the headers its requests carry beside it (``headers_env``)."""
     out: set[str] = set()
     for entry in chain if isinstance(chain, list) else []:
-        key_env = entry.get("key_env") if isinstance(entry, dict) else None
-        if isinstance(key_env, str) and key_env:
-            out.add(key_env)
+        for field in ("key_env", "headers_env"):
+            name = entry.get(field) if isinstance(entry, dict) else None
+            if isinstance(name, str) and name:
+                out.add(name)
     return out
 
 

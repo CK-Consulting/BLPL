@@ -41,6 +41,24 @@ def key_env_var(endpoint_id: str) -> str:
     return f"BLPL_LLM_KEY__{base}"
 
 
+#: What every headers variable starts with.
+HEADERS_ENV_PREFIX = "BLPL_LLM_HEADERS_SECRET__"
+
+
+def headers_env_var(endpoint_id: str) -> str:
+    """The env var that carries one endpoint's extra request headers, as a
+    JSON object of header name to value.
+
+    Named after the endpoint's id for the reasons its key variable is, and
+    with SECRET in it on purpose. The values are credentials, and a name is
+    what ``sandbox.driver.looks_secret`` goes by: this one is refused in a
+    workspace's standing environment, and reaches a run only as that run's
+    own (``sandbox.jobs.operation_inject``).
+    """
+    base = endpoint_id.upper().replace("-", "_").replace(".", "_")
+    return f"{HEADERS_ENV_PREFIX}{base}"
+
+
 @dataclass(frozen=True)
 class ResolvedProvider:
     """One endpoint, ready to use. ``provider`` is its kind — the thing an
@@ -59,6 +77,11 @@ class ResolvedProvider:
     def key_env(self) -> str:
         """The env var a subprocess should read this endpoint's key from."""
         return key_env_var(self.id or self.name or self.provider)
+
+    @property
+    def headers_env(self) -> str:
+        """The env var a subprocess should read this endpoint's headers from."""
+        return headers_env_var(self.id or self.name or self.provider)
 
 
 class NoUsableProvider(RuntimeError):

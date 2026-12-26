@@ -47,6 +47,12 @@ Keys are sealed under the user's master key, which is derived from their
 passphrase with Argon2id and never stored. A stolen database yields wrapped
 blobs.
 
+The request headers an endpoint can carry beside its key (for a model server
+behind a proxy that asks for a credential of its own) are kept the same way:
+the value sealed under the same master key and bound to its endpoint and its
+header name, write-only through the API, and handed to a run in a variable of
+that run's own. Only the header's name is stored in the clear.
+
 ## Sharing
 
 A project has one key. Each member holds a copy of it wrapped to their own

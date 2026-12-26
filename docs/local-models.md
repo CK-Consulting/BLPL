@@ -116,6 +116,57 @@ raise `CTX`.
 vLLM authenticates natively (`--api-key`), so nothing needs to sit in front of
 it for that.
 
+## A model server that has no login of its own
+
+Not every server does what vLLM does. Several accept any request that reaches
+their port, and "reaches the port" then has to mean "is allowed": a private
+network, or a proxy in front that has a login. A proxy of that kind lets a
+request through only when it carries the proxy's own credential, in headers of
+the proxy's naming, and an endpoint's key cannot say that. A key goes out as
+`Authorization: Bearer …`, which is the server's to read.
+
+So an endpoint can carry **request headers** beside its key. In Settings, on
+the endpoint's row, **+ header** takes a name and a value; the endpoint then
+sends it on every request: chat, pipeline stages, the review panel, datasheet
+extraction, **list models**, and the request that asks a server how large its
+context is. A value is kept the way a key is. It is sealed under your
+passphrase, it is write-only, and the row afterwards shows the name alone. To
+replace one, add it again under the same name.
+
+Cloudflare Access is the worked example. An Access application in front of the
+server's hostname, with a Service Auth policy, admits a service token, and the
+token is two headers:
+
+| header | value |
+|---|---|
+| `CF-Access-Client-Id` | the token's client id, which ends `.access` |
+| `CF-Access-Client-Secret` | the token's client secret |
+
+The endpoint is then kind `openai-compatible` (or whichever the server
+speaks), base URL `https://<the hostname>/v1`, auth `none` if the server
+itself wants no key, with those two headers. Access can instead be told to
+read both from one header; that header holds a small JSON object and no
+`Bearer` prefix, and a header named `Authorization` stored here replaces the
+one the key would have produced, which is what that form needs.
+
+Three things about the arrangement, none of them BLPL's doing:
+
+- **The proxy sees the traffic.** It ends the TLS connection, so prompts and
+  replies pass through it in the clear. A private network between the two
+  machines does not have that property.
+- **A proxy has its own patience.** Cloudflare gives up on a response that
+  says nothing for about two minutes. BLPL asks an OpenAI-compatible endpoint
+  to stream, so a server that sends tokens or keep-alives as it works stays
+  inside that; one that computes in silence for longer does not.
+- **A refusal comes from the proxy, not the server.** A 403 from **list
+  models** on such an endpoint is the proxy saying it did not see its
+  headers. The message says to check them.
+
+A run reaches the endpoint the way it reaches a hosted provider: the hosts of
+the endpoints in a run's own chain are the ones its workspace may call, over
+HTTPS, and a hostname behind a proxy is one of those. Nothing needs to forward
+a port into the compose network for it.
+
 ## Getting large files onto the Thor
 
 Two facts measured on this network, both worth knowing before waiting hours:

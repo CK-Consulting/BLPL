@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .appconfig import KNOWN_TASKS, AppConfig, Endpoint
-from .models import LlmEndpoint, LlmTaskRoute, ProviderKey, User, new_uid
+from .models import EndpointHeader, LlmEndpoint, LlmTaskRoute, ProviderKey, User, new_uid
 
 
 def is_endpoint_id(value: object) -> bool:
@@ -199,6 +199,14 @@ def save(session: Session, user: User, cfg: AppConfig) -> None:
             )
         ):
             session.delete(key)
+        # And the headers its requests carried, which are credentials too and
+        # are filed under the same id.
+        for header in session.scalars(
+            select(EndpointHeader).where(
+                EndpointHeader.user_id == user.id, EndpointHeader.endpoint.in_(gone)
+            )
+        ):
+            session.delete(header)
         # Project routes are not part of ``cfg``, which carries the account's
         # own. The deleted endpoint is taken out of them here, and a route
         # left with nothing is removed, so the task falls back to the default.
