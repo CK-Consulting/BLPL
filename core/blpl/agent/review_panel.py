@@ -235,6 +235,7 @@ def run_panelist(entry: dict, evidence: str) -> Panelist:
             panelist.model or None,
             api_key=os.environ.get(entry["key_env"]) if entry.get("key_env") else None,
             base_url=entry.get("base_url") or None,
+            headers=llm_adapter.entry_headers(entry),
         )
         result = adapter.complete_json(SYSTEM, evidence, FINDINGS_SCHEMA)
     except Exception as exc:  # noqa: BLE001 — any failure is one absent panelist

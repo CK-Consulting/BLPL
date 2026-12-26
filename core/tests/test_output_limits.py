@@ -158,7 +158,7 @@ def test_only_the_active_model_is_asked_about(monkeypatch) -> None:
     not a way to learn a number that does not change."""
     asked: list[str] = []
 
-    def fake_get(url, api_key, timeout=8):
+    def fake_get(url, api_key, timeout=8, headers=None):
         asked.append(url)
         if url.endswith("/models/google/gemini-3.7-flash"):
             return {"data": {"id": "google/gemini-3.7-flash", "context_length": 1_000_000,
@@ -175,7 +175,7 @@ def test_only_the_active_model_is_asked_about(monkeypatch) -> None:
 def test_the_catalogue_is_the_last_resort(monkeypatch) -> None:
     """Some servers only serve the list. It still works, it is just the fallback."""
 
-    def fake_get(url, api_key, timeout=8):
+    def fake_get(url, api_key, timeout=8, headers=None):
         if url.endswith("/models"):
             return {"data": [{"id": "other", "context_length": 4}, 
                              {"id": "wanted", "max_model_len": 262_144}]}
@@ -232,3 +232,57 @@ def test_running_into_the_ceiling_teaches_it_upward(tmp_path, monkeypatch) -> No
     assert len(asked) == 2 and asked[1] > asked[0]
     # And it is remembered, so the next task does not pay for the discovery.
     assert limits.output_limit(Ep(name="e", model="unknown-model")) == asked[1]
+
+
+# -- an endpoint behind a proxy ------------------------------------------------
+
+
+def test_a_server_behind_a_proxy_is_asked_with_the_headers_the_proxy_wants(monkeypatch) -> None:
+    """Asking a server what it will produce is a request like any other: without
+    the proxy's credential the answer is the proxy's refusal, read as "says
+    nothing", and the endpoint is then asked for a guess instead of its limit."""
+    sent: list[dict] = []
+
+    class _Says:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, *a):
+            return b'{"id": "m", "max_model_len": 81920}'
+
+    def answer(request, timeout=None):
+        sent.append({k.lower(): v for k, v in request.header_items()})
+        return _Says()
+
+    monkeypatch.setattr(limits.urllib.request, "urlopen", answer)
+    proxy = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+    ep = Ep(name="box", kind="openai-compatible", model="m", base_url="https://box.example/v1")
+    ep.headers = tuple(proxy.items())
+
+    assert limits.output_limit(ep) == int(81920 * 2 / 3)
+    assert sent[0]["cf-access-client-id"] == "abc.access"
+    assert sent[0]["cf-access-client-secret"] == "s3cret-value"
+    assert "authorization" not in sent[0]  # it has no key of its own
+
+    # Asked directly, as the app does when it sizes a chat, a mapping serves.
+    sent.clear()
+    assert limits.describe("https://box.example/v1", "k", "m", proxy) == (81920, None)
+    assert sent[0]["cf-access-client-secret"] == "s3cret-value"
+    assert sent[0]["authorization"] == "Bearer k"
+
+
+def test_the_endpoint_a_batch_task_rebuilds_carries_its_headers(monkeypatch) -> None:
+    import json
+
+    from blpl.agent import dispatch
+
+    proxy = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+    monkeypatch.setenv("BLPL_LLM_HEADERS_SECRET__X", json.dumps(proxy))
+    monkeypatch.setenv("HDM_LLM_CHAIN", json.dumps([{
+        "provider": "openai-compatible", "endpoint": "box", "id": "id-mine", "model": "m",
+        "base_url": "https://box.example/v1", "headers_env": "BLPL_LLM_HEADERS_SECRET__X"}]))
+
+    assert dict(dispatch._endpoint_from_env().headers) == proxy

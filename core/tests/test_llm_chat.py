@@ -531,3 +531,63 @@ def test_the_router_never_downgrades_an_hour_entry_to_a_five_minute_one() -> Non
     ]
     adapter._cache(wire, ends=[0, 1], system=False, stable_prefix=1)
     assert wire[0]["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+
+
+# -- Headers an endpoint's requests carry beside its key ----------------------
+
+_PROXY_SAYS_WHO = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "module", "client", "argument"),
+    [
+        ("openai-compatible", "openai", "AsyncOpenAI", "default_headers"),
+        ("anthropic", "anthropic", "AsyncAnthropic", "default_headers"),
+        ("ollama", "ollama", "AsyncClient", "headers"),
+    ],
+)
+def test_an_endpoints_headers_reach_the_client_a_chat_turn_goes_through(
+    monkeypatch, kind, module, client, argument
+) -> None:
+    """A model server behind an identity proxy answers a chat turn only when the
+    request carries the proxy's credential, whichever API the server speaks."""
+    import sys
+    import types
+
+    built: list[dict] = []
+    monkeypatch.setitem(
+        sys.modules, module, types.SimpleNamespace(**{client: lambda **kw: built.append(kw)})
+    )
+    endpoint = Endpoint(
+        name="box", kind=kind, model="m", base_url="https://box.example/v1",
+        headers=_PROXY_SAYS_WHO,
+    )
+
+    build_chat_adapter(endpoint)._client()
+
+    assert built[-1][argument] == _PROXY_SAYS_WHO
+
+
+def test_an_endpoint_with_no_headers_builds_its_chat_client_as_it_did(monkeypatch) -> None:
+    import sys
+    import types
+
+    built: list[dict] = []
+    monkeypatch.setitem(
+        sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=lambda **kw: built.append(kw))
+    )
+
+    build_chat_adapter(Endpoint(name="o", kind="openai", model="m", api_key="k"))._client()
+
+    assert "default_headers" not in built[-1]
+
+
+def test_an_endpoint_keeps_its_headers_out_of_what_is_printed_and_stays_a_key() -> None:
+    """Whatever prints an endpoint whole would print a credential, and a mapping
+    in a field would make an endpoint something that can no longer be a key."""
+    endpoint = Endpoint(name="box", kind="openai-compatible", model="m", headers=_PROXY_SAYS_WHO)
+
+    assert "s3cret-value" not in repr(endpoint)
+    assert {endpoint: 1}[endpoint] == 1
+    assert dict(endpoint.headers) == _PROXY_SAYS_WHO
+    assert Endpoint(name="plain", kind="openai", model="m").headers == ()

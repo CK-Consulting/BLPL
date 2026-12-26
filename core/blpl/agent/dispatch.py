@@ -19,6 +19,7 @@ import os
 import sys
 from pathlib import Path
 
+from blpl.core.llm_adapter import entry_headers
 from blpl.core.llm_chat import Endpoint
 
 
@@ -41,6 +42,7 @@ def _endpoint_from_env() -> Endpoint:
         base_url=first.get("base_url") or None,
         # The app names an endpoint by an id and sends its name for the log.
         id=str(first.get("id") or ""),
+        headers=entry_headers(first) or (),
     )
 
 
@@ -150,6 +152,7 @@ def _make_adjudicator(entry: dict):
         entry.get("model") or None,
         api_key=os.environ.get(key_env) if key_env else None,
         base_url=entry.get("base_url") or None,
+        headers=entry_headers(entry),
     )
 
     def adjudicate(a: dict, b: dict) -> bool:
