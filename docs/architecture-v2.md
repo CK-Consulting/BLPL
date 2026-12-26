@@ -396,7 +396,7 @@ operation, reaches one process, and is gone when that process exits.
 
 | operation | what is injected | where it comes from |
 |---|---|---|
-| LLM stage, agent turn | the member's provider keys (`BLPL_LLM_KEY__*`), `HDM_LLM_CHAIN` | `_inject_llm_env`, decrypted for this run |
+| LLM stage, agent turn | the member's provider keys (`BLPL_LLM_KEY__*`), the headers an endpoint's requests carry (`BLPL_LLM_HEADERS_SECRET__*`), `HDM_LLM_CHAIN` | `_inject_llm_env`, decrypted for this run |
 | Stage 8 lifecycle audit | distributor credentials, under `lifecycle_env`'s names | deployment config, only when the audit is on |
 | push / pull / clone | a short-lived git credential via `GIT_ASKPASS` reading one variable | `gitstore.py` (leased per command, as today) |
 | everything else | nothing | |

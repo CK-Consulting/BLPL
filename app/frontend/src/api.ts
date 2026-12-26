@@ -350,6 +350,10 @@ export type EndpointConfig = {
    *  for the same endpoint says nothing about whether yours will run. True for
    *  a keyless endpoint. */
   has_key: boolean;
+  /** The names of the headers your requests to this endpoint carry beside its
+   *  key, for a server behind a proxy that asks for a credential of its own.
+   *  Names only: a value is stored write-only, like a key. */
+  headers?: string[];
 };
 
 export type Settings = {

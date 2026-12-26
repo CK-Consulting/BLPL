@@ -82,6 +82,9 @@ class User(Base):
     keys: Mapped[list["ProviderKey"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    endpoint_headers: Mapped[list["EndpointHeader"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
     master_key: Mapped["UserMasterKey | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", uselist=False
     )
@@ -196,6 +199,53 @@ class ProviderKey(Base):
     )
 
     user: Mapped[User] = relationship(back_populates="keys")
+
+
+class EndpointHeader(Base):
+    """One header that one user's requests to one endpoint carry, sealed at rest.
+
+    For an endpoint behind something that wants a credential of its own on
+    every request: a proxy with a login, in front of a model server that has
+    none. The value is a credential and is kept exactly as a key is (see
+    ProviderKey): only ciphertext and nonce, sealed under its owner's master
+    key, with no column that could hold it in the clear.
+
+    The name is in the clear. It is not the secret, and the settings screen
+    lists what is set while the account is locked.
+
+    The associated data is the endpoint's id and the header's name together
+    (see headerstore), so a ciphertext opens only as the header it was stored
+    as: the bytes of a secret moved under another name, or another endpoint,
+    fail authentication instead of being sent somewhere they were not meant
+    for.
+    """
+
+    __tablename__ = "endpoint_header"
+    __table_args__ = (
+        # One row per header, however its name is capitalised. Header names
+        # are not case-sensitive; two rows for one would both be sent, and
+        # which value was read would be the receiving end's business.
+        UniqueConstraint(
+            "user_id", "endpoint", "name_key", name="uq_endpoint_header_user_endpoint_name"
+        ),
+        Index("ix_endpoint_header_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Which endpoint: LlmEndpoint.uid, as ProviderKey.endpoint is.
+    endpoint: Mapped[str] = mapped_column(String(128))
+    # The name as its owner typed it, which is how it is shown and sent.
+    name: Mapped[str] = mapped_column(String(128))
+    # The same name in the one spelling names are compared in.
+    name_key: Mapped[str] = mapped_column(String(128))
+    nonce: Mapped[bytes] = mapped_column(LargeBinary(12))
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=_now
+    )
+
+    user: Mapped[User] = relationship(back_populates="endpoint_headers")
 
 
 class GitEndpoint(Base):

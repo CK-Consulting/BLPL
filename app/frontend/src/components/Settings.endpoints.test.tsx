@@ -16,7 +16,7 @@ function settings() {
       { id: WORK, name: "work", kind: "anthropic", model: "m", base_url: "", auth: "vault",
         vision: true, needs_key: true, has_key: true },
       { id: LOCAL, name: "local", kind: "ollama", model: "qwen", base_url: "", auth: "none",
-        vision: false, needs_key: false, has_key: true },
+        vision: false, needs_key: false, has_key: true, headers: ["CF-Access-Client-Id"] },
     ],
     tasks: { default: [WORK, LOCAL] },
     effective: { default: [WORK, LOCAL], chat: [WORK, LOCAL] },
@@ -174,6 +174,57 @@ describe("the endpoints tab knows an endpoint by its id", () => {
     // The server deletes the key with the endpoint. A second request to do
     // it from here could fail after the first had succeeded, and say nothing.
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+  });
+});
+
+// A model server with no login of its own is put behind a proxy that has one,
+// and the proxy wants its own credential in headers of its own naming. A header
+// is kept the way a key is: filed under the endpoint's id, write-only, and
+// shown afterwards by name alone.
+describe("the headers an endpoint's requests carry beside its key", () => {
+  it("lists the headers that are set, by name", async () => {
+    await open();
+    expect(screen.getByText("CF-Access-Client-Id")).toBeInTheDocument();
+    // An endpoint with none says nothing about headers but how to add one.
+    expect(screen.getAllByText("Request headers:")).toHaveLength(1);
+    expect(screen.getAllByText("+ header")).toHaveLength(2);
+  });
+
+  it("stores a header under the endpoint's id and the header's own name", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Add a request header to local"));
+    fireEvent.change(screen.getByLabelText("Header name for local"), {
+      target: { value: " CF-Access-Client-Secret " },
+    });
+    const value = screen.getByLabelText("Header value for local");
+    // A credential: typed unseen, as a key is.
+    expect(value).toHaveAttribute("type", "password");
+    fireEvent.change(value, { target: { value: "s3cret-value" } });
+    fireEvent.click(screen.getByText("Add header"));
+
+    const path = `/api/settings/secrets/${LOCAL}/headers/CF-Access-Client-Secret`;
+    await waitFor(() => expect(sent("PUT", path)).toHaveLength(1));
+    expect(sent("PUT", path)[0].body).toEqual({ value: "s3cret-value" });
+    // Stored, the form closes; the list is read again from the server.
+    await waitFor(() => expect(screen.queryByText("Add header")).toBeNull());
+  });
+
+  it("will not send a header that has no name or no value", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Add a request header to work"));
+    expect(screen.getByText("Add header")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Header name for work"), { target: { value: "X-Token" } });
+    expect(screen.getByText("Add header")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Header value for work"), { target: { value: "v" } });
+    expect(screen.getByText("Add header")).toBeEnabled();
+  });
+
+  it("removes a header by the endpoint's id and the header's name", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Remove header CF-Access-Client-Id from local"));
+    await waitFor(() =>
+      expect(sent("DELETE", `/api/settings/secrets/${LOCAL}/headers/CF-Access-Client-Id`)).toHaveLength(1),
+    );
   });
 });
 

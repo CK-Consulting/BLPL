@@ -134,7 +134,13 @@ These are the places a new user is most likely to lose data or get stuck.
 | `Settings.tsx` | Save name | Save the new name. Disabled, with the reason as its title, while the name is empty or another endpoint has it. |
 | `Settings.tsx` | list models | Ask this endpoint which models it offers. |
 | `Settings.tsx` | Use *kind* at *base URL* | Change this form to the kind and base URL the server answers at, and list its models. Shown when list models was refused and the same server lists its models at another address. |
-| `Settings.tsx` | Remove (endpoint) | Remove this endpoint and its stored key. Tasks routed only to it will need another. |
+| `Settings.tsx` | Remove (endpoint) | Remove this endpoint, its stored key and its request headers. Tasks routed only to it will need another. |
+| `Settings.tsx` | + header | Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token. |
+| `Settings.tsx` | Header name | The header's name, as the proxy documents it: CF-Access-Client-Id, for example. |
+| `Settings.tsx` | Header value | Stored encrypted under your passphrase; never shown again. |
+| `Settings.tsx` | Add header | Save this header for the endpoint. |
+| `Settings.tsx` | Header chip | Sent with every request to this endpoint. Its value is stored encrypted and is never shown again; add it again to replace it. |
+| `Settings.tsx` | remove (header) | Stop sending this header and forget its value. |
 | `Settings.tsx:730` | reset to default | Restore this task's endpoint order to the default. |
 | `Settings.tsx:934` | Git presets | Fill in the host for this service. |
 | `Settings.tsx:828` | Name this device | A label for this passkey, so you can tell devices apart when removing one. |

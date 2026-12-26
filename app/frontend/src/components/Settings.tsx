@@ -312,6 +312,39 @@ function EndpointRow({
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [caps, setCaps] = useState<Record<string, string[]> | null>(null);
   const [probing, setProbing] = useState(false);
+  // null while no header is being added; what has been typed while one is.
+  const [newHeader, setNewHeader] = useState<{ name: string; value: string } | null>(null);
+  const headers = endpoint.headers ?? [];
+
+  // A header is filed under the endpoint's id and its own name. Its value is
+  // write-only, like a key: it can be set, replaced by setting it again, and
+  // removed, and it never comes back from the server.
+  const headerUrl = (name: string) =>
+    `/api/settings/secrets/${endpoint.id}/headers/${encodeURIComponent(name)}`;
+
+  const addHeader = async () => {
+    if (!newHeader) return;
+    setBusy(true);
+    try {
+      await putJSON(headerUrl(newHeader.name.trim()), { value: newHeader.value });
+      setNewHeader(null);
+      onChanged();
+    } catch (e) {
+      // Refused, the form stays as it was typed, under the reason.
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeHeader = async (name: string) => {
+    try {
+      await del(headerUrl(name));
+      onChanged();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  };
 
   // A saved endpoint could not have its model corrected at all: the row showed
   // the name and offered no way to change it, so a guessed or stale model meant
@@ -434,7 +467,7 @@ function EndpointRow({
         <button
           className="link"
           onClick={onRemove}
-          title="Remove this endpoint and its stored key. Tasks routed only to it will need another."
+          title="Remove this endpoint, its stored key and its request headers. Tasks routed only to it will need another."
         >
           Remove
         </button>
@@ -497,6 +530,71 @@ function EndpointRow({
       ) : (
         <div className="muted small">No key needed.</div>
       )}
+      <div className="row wrap">
+        {headers.length > 0 && <span className="muted small">Request headers:</span>}
+        {headers.map((h) => (
+          <span
+            className="chip"
+            key={h}
+            title="Sent with every request to this endpoint. Its value is stored encrypted and is never shown again; add it again to replace it."
+          >
+            <span className="mono">{h}</span>{" "}
+            <button
+              className="link"
+              aria-label={`Remove header ${h} from ${endpoint.name}`}
+              title="Stop sending this header and forget its value"
+              onClick={() => removeHeader(h)}
+            >
+              remove
+            </button>
+          </span>
+        ))}
+        {newHeader === null ? (
+          <button
+            className="link"
+            aria-label={`Add a request header to ${endpoint.name}`}
+            title="Send an extra header with every request to this endpoint, beside its key. For a model server behind a proxy that asks for a credential of its own, such as a Cloudflare Access service token."
+            onClick={() => setNewHeader({ name: "", value: "" })}
+          >
+            + header
+          </button>
+        ) : (
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addHeader();
+            }}
+          >
+            <input
+              autoFocus
+              placeholder="Header name"
+              aria-label={`Header name for ${endpoint.name}`}
+              title="The header's name, as the proxy documents it: CF-Access-Client-Id, for example"
+              value={newHeader.name}
+              onChange={(e) => setNewHeader({ ...newHeader, name: e.target.value })}
+            />
+            <input
+              type="password"
+              placeholder="value"
+              aria-label={`Header value for ${endpoint.name}`}
+              title="Stored encrypted under your passphrase; never shown again"
+              value={newHeader.value}
+              onChange={(e) => setNewHeader({ ...newHeader, value: e.target.value })}
+            />
+            <button
+              type="submit"
+              disabled={busy || !newHeader.name.trim() || !newHeader.value}
+              title="Save this header for the endpoint"
+            >
+              Add header
+            </button>
+            <button type="button" className="link" onClick={() => setNewHeader(null)}>
+              Cancel
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   );
 }
