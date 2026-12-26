@@ -924,6 +924,28 @@ def test_a_pair_the_other_comparisons_settled_is_not_one_left_uncompared() -> No
     assert rp._compared_said(tally) == ""
 
 
+def test_wording_a_finding_had_taken_in_goes_with_it_when_it_is_taken_in() -> None:
+    """The likeliest pair is compared first, so the second and third
+    reviewers' findings can be one before the first's is compared with them.
+    The first then took in the second's summary and left behind the third's,
+    which the second was carrying: three reviewers credited, and one of their
+    wordings gone from the report (Codex, PR #202)."""
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(rule="r-a", summary="Regulator input capacitor missing",
+                                     components=("U1", "C1"))]),
+            _panelist("b", [_finding(rule="r-b", summary="Input decoupling absent",
+                                     components=("U1",))]),
+            _panelist("c", [_finding(rule="r-c", summary="Absent input decoupling",
+                                     components=("U1",))]),
+        ],
+        adjudicator=lambda a, b: True,
+    )
+    assert len(merged) == 1 and merged[0]["agreement"] == "3/3"
+    assert merged[0]["summary"] == "Regulator input capacitor missing"
+    assert merged[0]["merged_summaries"] == ["Input decoupling absent", "Absent input decoupling"]
+
+
 class _Says:
     """A reviewer with its findings already written."""
 

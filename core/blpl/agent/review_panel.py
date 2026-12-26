@@ -833,7 +833,11 @@ def _adjudicate(
             if src not in finding["sources"]:
                 finding["sources"].append(src)
         finding["components"] = sorted(set(finding["components"]) | set(other["components"]))
-        finding.setdefault("merged_summaries", []).append(other["summary"])
+        # Its own wording, and any it had taken in. Pairs are compared likeliest
+        # first, so ``other`` may already be two reviewers' finding.
+        finding.setdefault("merged_summaries", []).extend(
+            [other["summary"], *other.get("merged_summaries", [])]
+        )
         if len(other.get("recommendation", "")) > len(finding.get("recommendation", "")):
             finding["recommendation"] = other["recommendation"]
 
