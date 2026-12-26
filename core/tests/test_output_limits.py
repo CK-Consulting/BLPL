@@ -274,6 +274,53 @@ def test_a_server_behind_a_proxy_is_asked_with_the_headers_the_proxy_wants(monke
     assert sent[0]["authorization"] == "Bearer k"
 
 
+def _a_server_that_records(monkeypatch) -> list[dict]:
+    """A server that describes itself to whatever asks, and keeps the headers
+    of every request."""
+    sent: list[dict] = []
+
+    class _Says:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, *a):
+            return b'{"id": "m", "max_model_len": 81920}'
+
+    def answer(request, timeout=None):
+        sent.append({k.lower(): v for k, v in request.header_items()})
+        return _Says()
+
+    monkeypatch.setattr(limits.urllib.request, "urlopen", answer)
+    return sent
+
+
+def test_a_server_is_asked_by_something_that_names_itself(monkeypatch) -> None:
+    """Left to urllib the request goes out as "Python-urllib/3.x", which
+    Cloudflare's Browser Integrity Check answers 403 before it reads a
+    credential. The refusal is silent here, since a server that will not
+    describe itself is not an error, so an endpoint behind a Cloudflare
+    hostname was sized by a guess and nothing said so."""
+    sent = _a_server_that_records(monkeypatch)
+
+    assert limits.describe("https://box.example/v1", None, "m") == (81920, None)
+
+    assert sent[0]["user-agent"].startswith("BLPL/")
+    assert "urllib" not in sent[0]["user-agent"].lower()
+
+
+def test_a_user_agent_among_an_endpoints_headers_replaces_that_name(monkeypatch) -> None:
+    """A proxy with a rule of its own about who may ask is satisfied the way
+    its credential is: with a header the endpoint carries."""
+    sent = _a_server_that_records(monkeypatch)
+
+    limits.describe("https://box.example/v1", None, "m", {"user-agent": "fleet-probe/2"})
+
+    assert sent[0]["user-agent"] == "fleet-probe/2"
+
+
 def test_the_endpoint_a_batch_task_rebuilds_carries_its_headers(monkeypatch) -> None:
     import json
 

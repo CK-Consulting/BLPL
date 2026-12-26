@@ -36,6 +36,18 @@ import re
 import urllib.parse
 import urllib.request
 
+from blpl import __version__
+
+# What the pipeline calls itself when it asks a server about itself. Left to
+# urllib the request went out as "Python-urllib/3.x", and a proxy that judges
+# a client by its name refuses that one: Cloudflare's Browser Integrity Check,
+# on unless a zone turns it off, answers it 403 (error 1010) before any
+# credential is read. The calls that follow are unaffected, because the client
+# they go through names itself, so the endpoint worked and was sized by a
+# guess, with nothing to say why. A User-Agent among the endpoint's own
+# headers replaces this one.
+_USER_AGENT = f"BLPL/{__version__}"
+
 # Substring → output ceiling, first match wins. Deliberately modest: this is
 # only ever the opening bid, and anything real gets learned or discovered.
 _BY_NAME: tuple[tuple[str, int], ...] = (
@@ -119,7 +131,9 @@ def _headers_of(headers) -> dict[str, str]:
 
 
 def _get_json(url: str, api_key: str | None, timeout: int = 8, headers=None) -> dict | None:
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    req = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": _USER_AGENT}
+    )
     if api_key:
         req.add_header("Authorization", f"Bearer {api_key}")
     # A server behind a proxy is asked through the proxy, like every other
