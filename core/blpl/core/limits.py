@@ -110,10 +110,23 @@ def learn_from_error(endpoint_ident: str, exc: BaseException) -> int | None:
     return found
 
 
-def _get_json(url: str, api_key: str | None, timeout: int = 8) -> dict | None:
+def _headers_of(headers) -> dict[str, str]:
+    """An endpoint's extra headers as a mapping, however they were held: an
+    endpoint keeps pairs (so it stays hashable), a caller may hold a mapping."""
+    if not headers:
+        return {}
+    return dict(headers.items() if hasattr(headers, "items") else headers)
+
+
+def _get_json(url: str, api_key: str | None, timeout: int = 8, headers=None) -> dict | None:
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     if api_key:
         req.add_header("Authorization", f"Bearer {api_key}")
+    # A server behind a proxy is asked through the proxy, like every other
+    # request to it. Without these the answer is the proxy's refusal, which
+    # reads here as a server that says nothing about itself.
+    for name, value in _headers_of(headers).items():
+        req.add_header(name, value)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.load(resp)
@@ -150,7 +163,9 @@ def _read_limits(entry: dict) -> tuple[int | None, int | None]:
     return context, output
 
 
-def describe(base_url: str, api_key: str | None, model: str) -> tuple[int | None, int | None]:
+def describe(
+    base_url: str, api_key: str | None, model: str, headers=None
+) -> tuple[int | None, int | None]:
     """Ask a server about **one** model: its window and its output cap.
 
     The active model, never the catalogue. A self-hosted server lists one thing
@@ -173,7 +188,7 @@ def describe(base_url: str, api_key: str | None, model: str) -> tuple[int | None
 
     if model:
         for path in (f"/models/{quoted}", f"/models/{quoted}/endpoints"):
-            body = _get_json(root + path, api_key)
+            body = _get_json(root + path, api_key, headers=headers)
             if not body:
                 continue
             entry = body.get("data") if isinstance(body.get("data"), dict) else body
@@ -182,7 +197,7 @@ def describe(base_url: str, api_key: str | None, model: str) -> tuple[int | None
                 if context or output:
                     return context, output
 
-    body = _get_json(root + "/models", api_key, timeout=15)
+    body = _get_json(root + "/models", api_key, timeout=15, headers=headers)
     if not body:
         return None, None
     for entry in body.get("data") or []:
@@ -221,6 +236,7 @@ def output_limit(endpoint, ceiling: int = 0) -> int:
                 getattr(endpoint, "base_url", "") or "",
                 getattr(endpoint, "api_key", None),
                 getattr(endpoint, "model", "") or "",
+                getattr(endpoint, "headers", None),
             )
             if stated:
                 # A router that states the output cap is quoting the provider

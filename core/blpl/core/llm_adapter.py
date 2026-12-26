@@ -18,6 +18,7 @@ import os
 import re
 import threading
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -166,30 +167,71 @@ def _no_content_reason(resp: object, choice: object) -> str:
     return why
 
 
+def entry_headers(entry: dict) -> dict[str, str] | None:
+    """The headers a chain entry's requests carry beside its key, or None.
+
+    A model server with no login of its own gets put behind a proxy that has
+    one, and the proxy answers only a request carrying *its* credential, in
+    headers of its own naming. A key cannot say that: it goes out as
+    ``Authorization: Bearer``, which such a proxy does not read.
+
+    Like the key, the values ride in a variable of the entry's own —
+    ``headers_env`` names it, and it holds a JSON object of header name to
+    value — so the chain, which is logged and stored, only ever names them.
+
+    Named and not there is not an error: a chain read outside the run it was
+    made for has nothing to send, the same as a key that is not there. There
+    and unreadable is one, because the request would go out without them and
+    be refused by the proxy, a long way from the cause. The refusal names the
+    variable and never repeats what it held, which is a credential.
+    """
+    name = entry.get("headers_env") if isinstance(entry, dict) else None
+    if not name:
+        return None
+    raw = os.environ.get(name)
+    if not raw:
+        return None
+    try:
+        held = json.loads(raw)
+    except json.JSONDecodeError:
+        held = None
+    if not isinstance(held, dict) or not all(
+        isinstance(k, str) and k.strip() and isinstance(v, str) for k, v in held.items()
+    ):
+        raise ValueError(f"{name} does not hold a JSON object of header names to text values")
+    return held or None
+
+
 def _build_one(
     provider: str,
     model: str | None,
     *,
     api_key: str | None = None,
     base_url: str | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> LLMAdapter:
     """One adapter for one chain entry.
 
     ``api_key``/``base_url`` come from the app's endpoint registry. Both are
     optional and default to the SDK's own environment lookup, which is what
     keeps the plain CLI path (and every legacy chain) working byte-for-byte.
+    ``headers`` are sent on every request beside the key — see entry_headers.
     """
     provider = provider.lower()
     if provider == "anthropic":
         return _AnthropicAdapter(
-            model=model or _DEFAULT_MODELS["anthropic"], api_key=api_key, base_url=base_url
+            model=model or _DEFAULT_MODELS["anthropic"], api_key=api_key, base_url=base_url,
+            headers=headers,
         )
     if provider in ("openai", "openai-compatible"):
         return _OpenAIAdapter(
-            model=model or _DEFAULT_MODELS["openai"], api_key=api_key, base_url=base_url
+            model=model or _DEFAULT_MODELS["openai"], api_key=api_key, base_url=base_url,
+            headers=headers,
         )
     if provider == "ollama":
-        return _OllamaAdapter(model=model or _DEFAULT_MODELS["ollama"], base_url=base_url)
+        return _OllamaAdapter(
+            model=model or _DEFAULT_MODELS["ollama"], base_url=base_url, headers=headers
+        )
     raise ValueError(f"unknown LLM provider: {provider!r}")
 
 
@@ -199,6 +241,7 @@ def build_adapter(
     *,
     api_key: str | None = None,
     base_url: str | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> LLMAdapter:
     """One adapter for one endpoint, with no fallback behaviour.
 
@@ -207,7 +250,7 @@ def build_adapter(
     these", and each member has to be addressable on its own — a fallback there
     would silently review the board twice with one model.
     """
-    return _build_one(kind, model, api_key=api_key, base_url=base_url)
+    return _build_one(kind, model, api_key=api_key, base_url=base_url, headers=headers)
 
 
 def _adapter_for_chain(chain) -> "LLMAdapter | None":
@@ -222,6 +265,7 @@ def _adapter_for_chain(chain) -> "LLMAdapter | None":
             # Absent (a legacy chain) means "let the SDK read its own".
             api_key=os.environ.get(c["key_env"]) if c.get("key_env") else None,
             base_url=c.get("base_url") or None,
+            headers=entry_headers(c),
         )
         for c in chain
         if isinstance(c, dict) and (c.get("provider") or c.get("kind"))
@@ -325,10 +369,12 @@ class _FallbackAdapter:
 class _AnthropicAdapter:
     provider = "anthropic"
 
-    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None):
+    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
+                 headers: Mapping[str, str] | None = None):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
+        self._headers = dict(headers or {})
 
     def complete_json(
         self,
@@ -345,6 +391,8 @@ class _AnthropicAdapter:
             kwargs["api_key"] = self.api_key
         if self.base_url:
             kwargs["base_url"] = self.base_url
+        if self._headers:
+            kwargs["default_headers"] = dict(self._headers)
         client = anthropic.Anthropic(**kwargs)  # falls back to ANTHROPIC_API_KEY
         tool_name = "emit_structured_output"
         tool = {
@@ -528,10 +576,12 @@ def _reasoning_piece(delta: object) -> str:
 class _OpenAIAdapter:
     provider = "openai"
 
-    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None):
+    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
+                 headers: Mapping[str, str] | None = None):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
+        self._headers = dict(headers or {})
         # What this endpoint has been found to take, kept for the adapter's
         # life so that a stage sending twelve batches learns it once.
         self._limit_name = self._first_limit_name()
@@ -711,6 +761,10 @@ class _OpenAIAdapter:
             kwargs["api_key"] = "not-required"
         if self.base_url:
             kwargs["base_url"] = self.base_url
+        if self._headers:
+            # Beside the key, not instead of it: a server behind a proxy can
+            # want both, and one that wants neither is sent the placeholder.
+            kwargs["default_headers"] = dict(self._headers)
         # A bounded wait, everywhere. The run that forced this sat inside an
         # unbounded request to a wedged local model while the worker's stop
         # signal had no process to land on — ten minutes is enough for a large
@@ -794,9 +848,11 @@ class _OpenAIAdapter:
 class _OllamaAdapter:
     provider = "ollama"
 
-    def __init__(self, model: str, base_url: str | None = None):
+    def __init__(self, model: str, base_url: str | None = None,
+                 headers: Mapping[str, str] | None = None):
         self.model = model
         self.base_url = base_url
+        self._headers = dict(headers or {})
 
     def complete_json(
         self, system: str, user: str, output_schema: dict, model: str | None = None
@@ -807,7 +863,10 @@ class _OllamaAdapter:
         # ollama.Client's default is NO timeout — an accepted connection that
         # never answers (a wedged serve, a model stuck loading) blocks forever.
         # Same bound and same reasoning as the OpenAI path above.
-        client = ollama.Client(host=host, timeout=600) if host else ollama.Client(timeout=600)
+        kwargs: dict = {"timeout": 600}
+        if self._headers:
+            kwargs["headers"] = dict(self._headers)
+        client = ollama.Client(host=host, **kwargs) if host else ollama.Client(**kwargs)
         resp = client.chat(
             model=model or self.model,
             messages=[

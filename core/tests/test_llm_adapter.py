@@ -635,3 +635,109 @@ def test_a_page_of_upstream_detail_is_cut_to_a_line() -> None:
     assert text.startswith("_Refused (provider_name=Upstream): Error code: 502")
     assert "\n" not in text
     assert text.endswith("…]") and len(text) < 420
+
+
+# -- Headers an endpoint's requests carry beside its key ----------------------
+
+# What an identity proxy in front of a model server asks of a program: its own
+# credential, in two headers of its own naming, on every request.
+_PROXY_SAYS_WHO = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+
+
+def test_an_endpoints_headers_ride_on_the_client_it_is_asked_through(monkeypatch) -> None:
+    """A model server with no login of its own is put behind a proxy that has
+    one, and the proxy answers only a request carrying its credential. A key
+    alone goes out as ``Authorization: Bearer``, which is not what it reads."""
+    requests = _provider(monkeypatch, lambda r: None)
+
+    adapter = la.build_adapter(
+        "openai-compatible", "m", base_url="https://box.example/v1", headers=_PROXY_SAYS_WHO
+    )
+    adapter.complete_json("s", "u", _SCHEMA)
+
+    assert requests.clients[-1]["default_headers"] == _PROXY_SAYS_WHO
+    # The server itself still wants no key, and the SDK still wants a value.
+    assert requests.clients[-1]["api_key"] == "not-required"
+
+
+def test_an_endpoint_with_no_headers_builds_its_client_as_it_did(monkeypatch) -> None:
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la.build_adapter("openai", "gpt-test", api_key="k").complete_json("s", "u", _SCHEMA)
+
+    assert "default_headers" not in requests.clients[-1]
+
+
+def test_a_chain_entry_names_the_variable_its_headers_ride_in(monkeypatch) -> None:
+    """Like its key: the values are in a variable of the entry's own, and the
+    chain, which is logged and stored, only names it."""
+    requests = _provider(monkeypatch, lambda r: None)
+    monkeypatch.setenv("BLPL_LLM_HEADERS_SECRET__X", json.dumps(_PROXY_SAYS_WHO))
+    monkeypatch.setenv(
+        "HDM_LLM_CHAIN",
+        json.dumps([{"provider": "openai-compatible", "model": "m",
+                     "base_url": "https://box.example/v1",
+                     "headers_env": "BLPL_LLM_HEADERS_SECRET__X"}]),
+    )
+
+    la.get_adapter().complete_json("s", "u", _SCHEMA)
+
+    assert requests.clients[-1]["default_headers"] == _PROXY_SAYS_WHO
+
+
+def test_an_entry_that_names_no_headers_has_none(monkeypatch) -> None:
+    assert la.entry_headers({"provider": "openai"}) is None
+    # Named, and the variable is not there: a chain read outside the run it
+    # was made for. Nothing to send, and nothing to fail on.
+    monkeypatch.delenv("BLPL_LLM_HEADERS_SECRET__GONE", raising=False)
+    assert la.entry_headers({"headers_env": "BLPL_LLM_HEADERS_SECRET__GONE"}) is None
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        "s3cret-value",                              # not JSON at all
+        json.dumps(["CF-Access-Client-Secret", "s3cret-value"]),  # not an object
+        json.dumps({"CF-Access-Client-Secret": {"is": "s3cret-value"}}),  # not text
+        json.dumps({"": "s3cret-value"}),            # a header with no name
+    ],
+)
+def test_headers_that_cannot_be_read_are_refused_without_being_repeated(monkeypatch, held) -> None:
+    """Sending a request without them would be refused by the proxy a long way
+    from the cause. The refusal here names the variable and never its content,
+    which is a credential and would land in a run's log."""
+    monkeypatch.setenv("BLPL_LLM_HEADERS_SECRET__X", held)
+
+    with pytest.raises(ValueError) as refused:
+        la.entry_headers({"headers_env": "BLPL_LLM_HEADERS_SECRET__X"})
+
+    assert "BLPL_LLM_HEADERS_SECRET__X" in str(refused.value)
+    assert "s3cret-value" not in str(refused.value)
+
+
+def test_anthropic_and_ollama_clients_carry_the_headers_too(monkeypatch) -> None:
+    """The proxy does not care which API the server behind it speaks."""
+    import sys
+    import types
+
+    built: dict[str, dict] = {}
+
+    class _Stop(Exception):
+        pass
+
+    def client_of(kind):
+        def build(**kwargs):
+            built[kind] = kwargs
+            raise _Stop  # the request itself is not what is being checked
+        return build
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=client_of("anthropic")))
+    monkeypatch.setitem(sys.modules, "ollama", types.SimpleNamespace(Client=client_of("ollama")))
+
+    for kind in ("anthropic", "ollama"):
+        adapter = la.build_adapter(kind, "m", base_url="https://box.example", headers=_PROXY_SAYS_WHO)
+        with pytest.raises(_Stop):
+            adapter.complete_json("s", "u", _SCHEMA)
+
+    assert built["anthropic"]["default_headers"] == _PROXY_SAYS_WHO
+    assert built["ollama"]["headers"] == _PROXY_SAYS_WHO

@@ -427,7 +427,7 @@ released the file unscanned.
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | git, SDKs, kicad-happy | from `BLPL_SANDBOX_*`; `NO_PROXY` always names clamd's and Ollama's hosts | inherited from the container | none (no network use) |
 | `BLPL_MODULES_ROOT`, `BLPL_KICAD_HAPPY`, `BLPL_KICAD_PLUGIN_DIR`, `FREEROUTING_JAR`, `OLLAMA_HOST`, `BLPL_EXTRACT_MAX_TOKENS`, `TZ`, `LANG`, `LC_ALL` | stages | not read | `RUN_ENV_ALLOW` | not read |
 | `BLPL_CONFIG` | `blpl serve` only | not read | forwarded, unread by stages | not read |
-| `HDM_LLM_CHAIN(S)`, `_PROVIDER`, `_MODEL`, each chain's `key_env`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `llm_adapter`, `dispatch` | not read | injected per run (`operation_inject`) | not read |
+| `HDM_LLM_CHAIN(S)`, `_PROVIDER`, `_MODEL`, each chain's `key_env` and `headers_env`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `llm_adapter`, `dispatch` | not read | injected per run (`operation_inject`) | not read |
 | `DIGIKEY_*`, `MOUSER_*`, `ELEMENT14_*` | kicad-happy via `CredResolver` | not read | injected for Stage 8 only | not read |
 | `HDM_KICAD_PYTHON`, `SPICE_SIMULATOR`, `*_PATH` (kicad-happy) | autoroute, spice | not read | image default; set nowhere in compose | not read |
 | `BLPL_AGENT_DIR`, `BLPL_AGENT_ROOTS`, `BLPL_AGENT_RUNS` | the agent | set by `Access.spec` (runs stay off) | stripped | not read |

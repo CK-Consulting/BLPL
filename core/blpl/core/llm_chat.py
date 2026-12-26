@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -420,6 +420,17 @@ class Endpoint:
     # remembered about an endpoint is remembered under ``ident``, and anything
     # shown to a person shows ``name``.
     id: str = ""
+    # Headers every request to this endpoint carries beside its key: what a
+    # proxy in front of a model server asks of a program before it lets a
+    # request through. Given as a mapping and kept as pairs, so an endpoint
+    # stays hashable; and left out of the repr, because the values are a
+    # credential and whatever prints an endpoint whole would print them.
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        held = self.headers
+        pairs = held.items() if isinstance(held, Mapping) else (held or ())
+        object.__setattr__(self, "headers", tuple((str(k), str(v)) for k, v in pairs))
 
     @property
     def ident(self) -> str:
@@ -676,6 +687,8 @@ class _AnthropicChat:
             kwargs["api_key"] = self.endpoint.api_key
         if self.endpoint.base_url:
             kwargs["base_url"] = self.endpoint.base_url
+        if self.endpoint.headers:
+            kwargs["default_headers"] = dict(self.endpoint.headers)
         return anthropic.AsyncAnthropic(**kwargs)
 
     async def stream_chat(
@@ -877,6 +890,8 @@ class _OpenAIChat:
             kwargs["api_key"] = "not-required"
         if self.endpoint.base_url:
             kwargs["base_url"] = self.endpoint.base_url
+        if self.endpoint.headers:
+            kwargs["default_headers"] = dict(self.endpoint.headers)
         return AsyncOpenAI(**kwargs)
 
     async def stream_chat(
@@ -1106,7 +1121,10 @@ class _OllamaChat:
         import ollama  # lazy import; optional dep
 
         host = self.endpoint.base_url or os.environ.get("OLLAMA_HOST")
-        return ollama.AsyncClient(host=host) if host else ollama.AsyncClient()
+        kwargs: dict[str, Any] = {}
+        if self.endpoint.headers:
+            kwargs["headers"] = dict(self.endpoint.headers)
+        return ollama.AsyncClient(host=host, **kwargs) if host else ollama.AsyncClient(**kwargs)
 
     async def stream_chat(
         self,

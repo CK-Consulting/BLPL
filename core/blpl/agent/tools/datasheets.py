@@ -162,6 +162,9 @@ def budget_for(endpoint) -> int:
             getattr(endpoint, "base_url", "") or "",
             getattr(endpoint, "api_key", None),
             getattr(endpoint, "model", "") or "",
+            # Asked through whatever stands in front of the server, as the
+            # request for the document itself will be.
+            getattr(endpoint, "headers", None),
         )
         window = found or 0
     if not window:

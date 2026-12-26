@@ -471,3 +471,33 @@ def test_the_findings_schema_is_one_openai_strict_mode_takes() -> None:
     for obj in found:
         assert sorted(obj["required"]) == sorted(obj["properties"])
         assert obj["additionalProperties"] is False
+
+
+def test_a_reviewer_behind_a_proxy_is_asked_with_its_headers(monkeypatch) -> None:
+    """Each reviewer is its own endpoint, and one of them can sit behind a proxy
+    the others know nothing about: its headers go to it and to nobody else."""
+    import json
+
+    proxy = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+    monkeypatch.setenv("BLPL_LLM_HEADERS_SECRET__BOX", json.dumps(proxy))
+    asked: list[dict] = []
+
+    class Reviewer:
+        def complete_json(self, system, user, schema):
+            return {"findings": []}
+
+    def build(kind, model, **kw):
+        asked.append(kw)
+        return Reviewer()
+
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", build)
+
+    rp.run_panelist(
+        {"provider": "openai-compatible", "endpoint": "box", "model": "m",
+         "base_url": "https://box.example/v1", "headers_env": "BLPL_LLM_HEADERS_SECRET__BOX"},
+        "evidence",
+    )
+    rp.run_panelist({"provider": "openai", "endpoint": "cloud", "model": "g"}, "evidence")
+
+    assert asked[0]["headers"] == proxy
+    assert not asked[1].get("headers")
