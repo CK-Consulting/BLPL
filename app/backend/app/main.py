@@ -1304,6 +1304,17 @@ class ProbeBody(BaseModel):
     api_key: str = ""
 
 
+# What this app calls itself when it asks a server about itself. Left to urllib
+# these requests went out as "Python-urllib/3.x", and that is a name a proxy is
+# entitled to distrust: Cloudflare's Browser Integrity Check, on unless a zone
+# turns it off, answers it 403 (error 1010) before any credential is looked
+# at. A pipeline stage is unaffected, since the client it calls through names
+# itself, so a server behind such a hostname would run a model for a stage and
+# refuse to list one here. A header named User-Agent stored on the endpoint
+# replaces this one.
+_USER_AGENT = f"BLPL/{app.version}"
+
+
 @app.post("/api/settings/llm/models")
 def probe_models(
     body: ProbeBody,
@@ -1353,7 +1364,7 @@ def probe_models(
     # proxy lists its models to a request the proxy lets through and to no
     # other, so the listing is asked the way a run would ask.
     extra = headerstore.get_all(session, master_key, user, endpoint_id) if endpoint_id else {}
-    headers: dict[str, str] = {}
+    headers: dict[str, str] = {"User-Agent": _USER_AGENT}
     field = "data"
     # The base URL that was asked, for the kinds a user points at a server of
     # their own. Empty for the hosted ones, which have one address.
@@ -1399,7 +1410,7 @@ def probe_models(
     try:
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=10) as r:
-            payload = json.loads(r.read())
+            raw, landed = r.read(), r.geturl()
     except urllib.error.HTTPError as exc:
         # It answered, so it was reached. HTTPError is a URLError, so this has
         # to come before the clause below or it never runs.
@@ -1412,6 +1423,16 @@ def probe_models(
             status_code=502,
             detail=f"could not reach {url} ({type(exc).__name__}: {exc})",
         )
+
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        # It answered 200 with something else. That was reported as "could
+        # not reach", with a JSON error in brackets, about a server that had
+        # just been reached.
+        raise HTTPException(status_code=502, detail=_not_a_listing_detail(url, landed))
 
     rows = payload.get(field) or []
     # `id` first, and the order is the whole bug this fixes.
@@ -1482,6 +1503,33 @@ def _listing_candidates(kind: str, base: str) -> list[tuple[str, str, str, str]]
     return []
 
 
+def _not_a_listing_detail(url: str, landed: str) -> str:
+    """What to say when the model-list request was answered 200 with something
+    that is not a model list.
+
+    The case worth naming is the login page. A proxy that does not see its
+    credential may send the request on to a sign-in page rather than refuse
+    it, and the page answers 200: Cloudflare Access does this unless its
+    strict service-token setting is on. Where the request ended up says so,
+    and only the host is repeated, since a sign-in address carries state in
+    its query that is nobody's to read.
+    """
+    from urllib.parse import urlsplit
+
+    asked, ended = urlsplit(url), urlsplit(landed or url)
+    if ended.netloc and ended.netloc != asked.netloc:
+        return (
+            f"{url} sent the request on to {ended.netloc}, which answered with "
+            "a page rather than a model list. That is what a proxy asking for "
+            "a login does: check the request headers it wants."
+        )
+    return (
+        f"{url} answered, but not with a model list. If a proxy sits in front "
+        "of the server, this may be its own page: check the base URL, and the "
+        "request headers the proxy wants."
+    )
+
+
 def _no_listing_detail(
     kind: str, asked_base: str, url: str, key: str | None, exc: urllib.error.HTTPError,
     extra: dict[str, str] | None = None,
@@ -1514,11 +1562,9 @@ def _no_listing_detail(
         return f"{answered}. The server is there, but did not answer with a model list."
 
     for alt_kind, alt_base, alt_url, field in _listing_candidates(kind, asked_base):
-        headers = (
-            {"Authorization": f"Bearer {key}"}
-            if key and alt_kind == "openai-compatible"
-            else {}
-        )
+        headers = {"User-Agent": _USER_AGENT}
+        if key and alt_kind == "openai-compatible":
+            headers["Authorization"] = f"Bearer {key}"
         # The same server, so the same proxy in front of it.
         headers.update(extra or {})
         try:
