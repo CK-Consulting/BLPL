@@ -326,7 +326,7 @@ Three modes:
 
 - **Single stage**: pick one of `doctor`, `init`, `stage0-det` ... `stage8`, `stage6a`, and press **Run**.
 - **Pipeline**: pick **from** and **to**, and on a multi-board project the scope (one board, or all boards then the cross-board check). Press **Run pipeline**. **Options for this run** lists what the run can do differently, each with what it does and a hint: use a model's reading of the design in Stage 0, re-resolve every part, generate placeholder symbols, skip routing, skip the EMC checks, skip the simulations, skip or force the distributor audit. Only options for stages in the chosen range are shown. They apply to that run only.
-- **Review panel**: run every reviewer routed to `review_panel` over the current board.
+- **Review panel**: run every reviewer routed to `review_panel` over the current board. Reviewers on different servers are asked at the same time, so a slow one does not hold up the rest; two reviewers on the same server are asked one after the other. The run's log says who is being asked and how each one ended, and says so when a reply could not be read and is being asked for again.
 
 While a run is going you see the current stage, what it does (tick **Explain the active stage** for more), a progress bar, and each stage as waiting, running, done, skipped, or with errors. **Stop** stops it. Runs are durable: closing the tab does not stop a run, and you can come back to it from Runs on any machine. Only one run per project at a time.
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from blpl.agent import review_panel as rp
 
 
@@ -105,6 +107,122 @@ def test_one_panelist_failing_does_not_take_down_the_panel(monkeypatch, tmp_path
     # credits or fix a key, and this is the line the app shows by default.
     assert "local: " in report["trust_summary"]
     assert "connection refused" in report["trust_summary"]
+
+
+_BOX = {"provider": "openai-compatible", "endpoint": "local", "model": "m",
+        "base_url": "http://box:8000/v1"}
+_HOSTED = {"provider": "anthropic", "endpoint": "claude", "model": "opus"}
+
+
+def _panel_of(monkeypatch, tmp_path, adapters, entries, **kw) -> dict:
+    built = iter(adapters)
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **k: next(built))
+    (tmp_path / "nets.json").write_text("{}", encoding="utf-8")
+    return rp.run(tmp_path, entries=entries, **kw)
+
+
+def test_reviewers_on_different_servers_are_asked_at_once(monkeypatch, tmp_path: Path) -> None:
+    """One after another, a panel took as long as its members summed, and a
+    slow one held up everyone routed after it. A local model writing five
+    tokens a second was routed first, and two hosted reviewers that answer in a
+    minute were not asked at all for most of an hour."""
+    import threading
+
+    # Each waits for the other to have been asked. Asked in turn, the first
+    # waits for a second that has not started, and gives up.
+    both_asked = threading.Barrier(2, timeout=3)
+
+    class Waits:
+        def complete_json(self, *a, **kw):
+            both_asked.wait()
+            return {"findings": [_finding()]}
+
+    report = _panel_of(monkeypatch, tmp_path, [Waits(), Waits()], [_BOX, _HOSTED])
+
+    assert [m["error"] for m in report["panel"]] == ["", ""]
+    assert report["summary"]["answered"] == 2
+
+
+def test_reviewers_on_one_server_are_asked_one_after_the_other(monkeypatch, tmp_path: Path) -> None:
+    """A server of one's own often serves a single request at a time. A second
+    one sent beside the first waits in silence, and silence is what the
+    adapter's patience is measured against."""
+    import threading
+    import time
+
+    lock, at_once = threading.Lock(), []
+    busy = [0]
+
+    class Counts:
+        def complete_json(self, *a, **kw):
+            with lock:
+                busy[0] += 1
+                at_once.append(busy[0])
+            time.sleep(0.05)
+            with lock:
+                busy[0] -= 1
+            return {"findings": []}
+
+    same_box = {**_BOX, "endpoint": "local-thinking", "model": "m-reasoner",
+                "base_url": "http://BOX:8000/v1/"}
+    report = _panel_of(monkeypatch, tmp_path, [Counts(), Counts()], [_BOX, same_box])
+
+    assert at_once == [1, 1]
+    assert report["summary"]["answered"] == 2
+
+
+def test_the_report_keeps_the_order_the_reviewers_were_routed_in(monkeypatch, tmp_path: Path) -> None:
+    """Not the order they finished in, which changes from run to run."""
+    import time
+
+    class Slow:
+        def complete_json(self, *a, **kw):
+            time.sleep(0.1)
+            return {"findings": [_finding()]}
+
+    class Quick:
+        def complete_json(self, *a, **kw):
+            return {"findings": []}
+
+    report = _panel_of(monkeypatch, tmp_path, [Slow(), Quick()], [_BOX, _HOSTED])
+
+    assert [m["endpoint"] for m in report["panel"]] == ["local", "claude"]
+    assert [m["findings"] for m in report["panel"]] == [1, 0]
+
+
+def test_a_panel_says_who_it_is_asking_and_how_each_one_ended(monkeypatch, tmp_path: Path) -> None:
+    """A run's log said how many reviewers there were and then nothing until
+    all of them were done, so a panel waiting on a slow reviewer and a panel
+    that had stopped looked the same for as long as either lasted."""
+
+    class Fine:
+        def complete_json(self, *a, **kw):
+            return {"findings": [_finding(), _finding(summary="R3 is unterminated")]}
+
+    class Boom:
+        def complete_json(self, *a, **kw):
+            raise RuntimeError("connection\nrefused")
+
+    said: list[str] = []
+    _panel_of(monkeypatch, tmp_path, [Fine(), Boom()], [_BOX, _HOSTED], progress=said.append)
+
+    assert "panel: asking local (m)" in said
+    assert "panel: asking claude (opus)" in said
+    # Asked before it is heard from, whichever order the two finish in.
+    assert said.index("panel: asking local (m)") < next(
+        i for i, line in enumerate(said) if line.startswith("panel: local answered in "))
+    assert any(line.startswith("panel: local answered in ") and line.endswith(": 2 finding(s)")
+               for line in said)
+    # The reason on the same line, and on one line.
+    assert any(line.startswith("panel: claude failed after ")
+               and line.endswith(": connection refused") for line in said)
+
+
+@pytest.mark.parametrize(("seconds", "said"), [
+    (0.4, "0s"), (42.2, "42s"), (185, "3m 05s"), (3725, "1h 02m"),
+])
+def test_how_long_a_reviewer_took_is_said_the_way_it_would_be_read(seconds, said) -> None:
+    assert rp._took(seconds) == said
 
 
 def test_a_refused_reviewer_says_which_limit_refused_it(monkeypatch, tmp_path: Path) -> None:
@@ -439,7 +557,9 @@ def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, mon
     (pipeline / "nets.json").write_text("{}")
     monkeypatch.setenv(run_manifest.RUN_ID_ENV, "run_panel1")
     monkeypatch.setattr(rp, "panel_entries", lambda: [{"endpoint": "a", "provider": "x", "model": "m"}])
-    monkeypatch.setattr(rp, "run_panelist", lambda entry, evidence: _panelist("a", [_finding()]))
+    monkeypatch.setattr(
+        rp, "ask_all", lambda entries, evidence, progress=None: [_panelist("a", [_finding()])]
+    )
 
     assert dispatch.main(["review-panel", "--project-dir", str(tmp_path)]) == 0
     saved = json.loads((pipeline / "runs" / "run_panel1.json").read_text())

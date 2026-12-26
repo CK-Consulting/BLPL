@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import urllib.parse
 from collections.abc import Mapping
@@ -553,6 +554,19 @@ def _shape_in_words(output_schema: dict) -> str:
     )
 
 
+def _ends_of(content: str) -> str:
+    """How a reply that could not be read starts and ends, and how long it is.
+
+    Both ends, because they fail differently: a report written in Markdown is
+    wrong from its first character, and JSON followed by a sentence is wrong
+    only at its last. The length says how much was thrown away.
+    """
+    text = content.strip()
+    if len(text) <= 110:
+        return f"it begins {text!r}"
+    return f"it begins {text[:70]!r}, ends {text[-40:]!r} and is {len(text)} characters"
+
+
 def _whole(resp: object) -> _Reply:
     """A reply that came whole, as the same thing a streamed one comes to."""
     choice = resp.choices[0]
@@ -797,6 +811,17 @@ class _OpenAIAdapter:
                 {"role": "user", "content": user},
             ]
             if attempt > 1:
+                # Said where the run's log is, as it happens. What was wrong
+                # with a reply was kept only for the error raised if every
+                # attempt failed, so a reply that took a slow model half an
+                # hour was thrown away and asked for again without a word, and
+                # nothing but the model's own server showed a second request.
+                print(
+                    f"{model or self.model}: {last}; asking again "
+                    f"({attempt} of {_JSON_ATTEMPTS})",
+                    file=sys.stderr,
+                    flush=True,
+                )
                 # Say it plainly on the retry. `response_format` is advisory on
                 # several providers — they accept the schema and answer in
                 # whatever shape they think best, and the one that prompted this
@@ -828,10 +853,7 @@ class _OpenAIAdapter:
                     return json.loads(_unfenced(content))
                 except json.JSONDecodeError as exc:
                     # Usually a fenced block or a sentence before the object.
-                    last = (
-                        f"attempt {attempt}: reply was not JSON ({exc}); "
-                        f"it begins {content.strip()[:70]!r}"
-                    )
+                    last = f"attempt {attempt}: reply was not JSON ({exc}); {_ends_of(content)}"
                     continue
             last = f"attempt {attempt}: {_no_content_reason(reply, reply)}"
 

@@ -114,7 +114,10 @@ def _cmd_review_panel(args: argparse.Namespace) -> int:
         adjudicator = _make_adjudicator(entries[-1])
 
     report = review_panel.run(
-        pipeline, entries=entries, adjudicator=adjudicator, board=board
+        pipeline, entries=entries, adjudicator=adjudicator, board=board,
+        # Who is being asked and how each one ended, as it happens: a slow
+        # reviewer is most of an hour in which this log otherwise says nothing.
+        progress=lambda line: print(line, flush=True),
     )
     path = review_panel.write_report(pipeline, report, board)
 
