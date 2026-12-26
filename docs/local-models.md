@@ -179,6 +179,21 @@ the endpoints in a run's own chain are the ones its workspace may call, over
 HTTPS, and a hostname behind a proxy is one of those. Nothing needs to forward
 a port into the compose network for it.
 
+## A model name the server does not list
+
+An endpoint's model is whatever is sent as `model`, and some servers answer to
+names their listing does not hold: an alias that means the same model with
+thinking turned off, for instance. Settings shows such a name as
+**(not offered)** beside what the server does list. That describes the
+listing and refuses nothing; the name is sent as stored.
+
+How large a window the endpoint has is still learned from the server. BLPL
+asks about the endpoint's own model first, and when the server names no such
+model but lists exactly one, that one describes it: a server that serves one
+model has one window however it is asked for. A server that lists several is
+not guessed from, and the window then falls to an estimate from the model's
+name, which can be larger than the window the server was started with.
+
 ## Getting large files onto the Thor
 
 Two facts measured on this network, both worth knowing before waiting hours:

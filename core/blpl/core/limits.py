@@ -194,6 +194,13 @@ def describe(
       GET {base}/models/{id}/endpoints  OpenRouter's, which also names the
                                         output cap under top_provider
       GET {base}/models                 everything, filtered here
+
+    A model the listing does not name is still described when the listing
+    holds exactly one. Some servers answer to names they do not list (an alias
+    for the same model with thinking off, say), and a server that lists one
+    model has one window however it is asked for. Without this the window fell
+    to a guess, which for a server started with a smaller one is a request it
+    refuses.
     """
     if not base_url:
         return None, None
@@ -214,12 +221,16 @@ def describe(
     body = _get_json(root + "/models", api_key, timeout=15, headers=headers)
     if not body:
         return None, None
-    for entry in body.get("data") or []:
-        if not isinstance(entry, dict):
-            continue
+    listed = [entry for entry in body.get("data") or [] if isinstance(entry, dict)]
+    for entry in listed:
         if model and entry.get("id") != model:
             continue
         return _read_limits(entry)
+    if len(listed) == 1:
+        # One model served, under a name it does not list. Several, and there
+        # is no telling which one the name means: a router's first row is not
+        # an answer.
+        return _read_limits(listed[0])
     return None, None
 
 

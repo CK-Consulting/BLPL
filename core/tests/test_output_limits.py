@@ -185,6 +185,42 @@ def test_the_catalogue_is_the_last_resort(monkeypatch) -> None:
     assert limits.describe("http://x/v1", None, "wanted") == (262_144, None)
 
 
+def test_a_server_that_lists_one_model_is_described_by_it_under_any_name(monkeypatch) -> None:
+    """Some servers answer to names they do not list. One lists a single id
+    and takes a second name to mean the same model with thinking turned off,
+    so the endpoint stores a name that is nowhere in the listing. Matched by
+    id, that learned nothing, and the window fell to a guess larger than the
+    one the server was started with: a request sized to the guess is refused.
+    A server that lists one model has one window, whatever it is called."""
+
+    def fake_get(url, api_key, timeout=8, headers=None):
+        if url.endswith("/models"):
+            return {"data": [{"id": "served-model", "context_length": 81_920,
+                              "top_provider": {"max_completion_tokens": 16_000}}]}
+        return None
+
+    monkeypatch.setattr(limits, "_get_json", fake_get)
+    assert limits.describe("http://x/v1", None, "served-model-chat") == (81_920, 16_000)
+    # And the cap an endpoint is asked for follows from it, not from the guess.
+    limits._LEARNED.clear()
+    ep = Ep(kind="openai-compatible", model="served-model-chat", base_url="http://x/v1")
+    assert limits.output_limit(ep) == 16_000
+
+
+def test_a_catalogue_is_not_guessed_from(monkeypatch) -> None:
+    """With several models listed there is no telling which one an unlisted
+    name means, and a router's first row is not an answer."""
+
+    def fake_get(url, api_key, timeout=8, headers=None):
+        if url.endswith("/models"):
+            return {"data": [{"id": "one", "context_length": 4_096},
+                             {"id": "two", "context_length": 1_000_000}]}
+        return None
+
+    monkeypatch.setattr(limits, "_get_json", fake_get)
+    assert limits.describe("http://x/v1", None, "three") == (None, None)
+
+
 def test_a_real_pinout_fits_what_extraction_asks_for() -> None:
     from blpl.agent.tools import datasheets
 
