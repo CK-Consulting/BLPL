@@ -203,6 +203,12 @@ model has one window however it is asked for. A server that lists several is
 not guessed from, and the window then falls to an estimate from the model's
 name, which can be larger than the window the server was started with.
 
+The window matters most to a review panel. Its evidence is one pack shown to
+every reviewer, sized so that the pack and the answer fit the smallest window
+on the panel. A local server started with a small context therefore decides
+how much of the evidence the hosted reviewers beside it see, and the panel's
+report says when it did.
+
 ## Getting large files onto the Thor
 
 Two facts measured on this network, both worth knowing before waiting hours:

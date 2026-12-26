@@ -37,6 +37,14 @@ def _panelist(name: str, findings: list[dict], *, model="m", error="") -> rp.Pan
     return p
 
 
+@pytest.fixture(autouse=True)
+def _no_server_states_its_window(monkeypatch):
+    """Sizing the pack asks each reviewer's server how much it can read. No
+    test here has a server to ask; the ones about sizing say what theirs
+    answers."""
+    monkeypatch.setattr(rp.limits, "describe", lambda *a, **kw: (None, None))
+
+
 # -- the evidence pack --------------------------------------------------------
 
 
@@ -63,11 +71,119 @@ def test_a_missing_artifact_is_named_in_the_pack_not_quietly_omitted(tmp_path: P
 def test_a_huge_artifact_is_elided_from_the_middle(tmp_path: Path) -> None:
     """Both ends survive: a head-only truncation cuts off exactly the summary
     and findings that usually sit at the end of an artifact."""
-    body = json.dumps({"nets": ["n" * 10] * 20000})
+    body = json.dumps({"nets": ["n" * 10] * 20000}, separators=(",", ":"))
     (tmp_path / "nets.json").write_text(body, encoding="utf-8")
     text, _ = rp.build_evidence(tmp_path)
     assert "elided from the middle" in text
     assert text.rstrip().endswith(body[-40:])
+
+
+def test_the_panel_asks_for_files_the_pipeline_writes() -> None:
+    """Three of the seven names were ones no stage writes
+    (``design_artifact.json``, ``bom_resolved.json``, ``gap_report.json``). A
+    panel reviewed a board without its parts list, its parsed design or its
+    library gaps, was told each was missing, and said so in its findings. The
+    catalogue is the pipeline's own list of what it writes."""
+    from blpl.core import artifact_catalog
+
+    for name in (*rp.EVIDENCE, *rp._STAND_INS.values()):
+        assert artifact_catalog.describe(name)["known"], name
+
+
+def test_the_parts_the_parsed_design_and_the_gaps_reach_the_reviewers(tmp_path: Path) -> None:
+    for name in ("design_artifact.deterministic.json", "bom.json", "gaps.json"):
+        (tmp_path / name).write_text(json.dumps({"is": name}), encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    assert included == ["design_artifact.deterministic.json", "bom.json", "gaps.json"]
+    not_shown = text.split("=== design_artifact.deterministic.json ===")[0]
+    for name in included:
+        assert name not in not_shown
+
+
+def test_a_design_read_by_a_model_stands_in_for_the_parsers(tmp_path: Path) -> None:
+    """Stage 0 has two readers of the markdown and later stages take either.
+    The parser's is the one shown when both are there, and never both: they
+    are two readings of one document."""
+    (tmp_path / "nets.json").write_text("{}", encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    # With neither, one design is missing, not two.
+    assert "design_artifact.deterministic.json" in text
+    assert "design_artifact.llm.json" not in text
+
+    (tmp_path / "design_artifact.llm.json").write_text('{"by": "model"}', encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    assert included == ["design_artifact.llm.json", "nets.json"]
+    assert '"model"' in text
+    assert "design_artifact.deterministic.json" not in text
+
+    (tmp_path / "design_artifact.deterministic.json").write_text('{"by": "parser"}', encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    assert included == ["design_artifact.deterministic.json", "nets.json"]
+    assert '"parser"' in text and '"model"' not in text
+
+
+def test_a_file_that_stands_in_is_in_the_list_of_what_a_panel_is_handed() -> None:
+    """The app reads ``EVIDENCE`` as the files a later run makes a panel's
+    report stale by rewriting. A panel that read the model's reading of the
+    design looked current after a run that rewrote it, because the stand-in
+    was read without being on the list (Codex, PR #201)."""
+    assert set(rp._STAND_INS.values()) <= set(rp.EVIDENCE)
+
+
+def test_an_artifact_goes_in_without_its_indentation(tmp_path: Path) -> None:
+    """Indentation was a quarter of the pack's tokens and none of what it
+    said. Measured on a real board's seven artifacts: 84,589 tokens as the
+    pipeline writes them, 62,144 without the indentation."""
+    nets = {"nets": [{"name": "GND", "members": ["U1.1", "C1.2"]}]}
+    (tmp_path / "nets.json").write_text(json.dumps(nets, indent=2), encoding="utf-8")
+    text, _ = rp.build_evidence(tmp_path)
+    assert '{"nets":[{"name":"GND","members":["U1.1","C1.2"]}]}' in text
+
+
+def test_an_artifact_that_is_not_json_goes_in_as_it_is(tmp_path: Path) -> None:
+    (tmp_path / "nets.json").write_text("not json {\n  at all", encoding="utf-8")
+    text, included = rp.build_evidence(tmp_path)
+    assert included == ["nets.json"]
+    assert "not json {\n  at all" in text
+
+
+def _artifact_of(size: int) -> str:
+    """A compact JSON artifact of exactly ``size`` characters."""
+    body = json.dumps({"rows": "r" * (size - len('{"rows":""}'))}, separators=(",", ":"))
+    assert len(body) == size
+    return body
+
+
+def test_a_pack_too_big_is_cut_where_it_is_biggest(tmp_path: Path) -> None:
+    """What has to go comes out of the large artifacts, in equal shares. A
+    small one is whole: cutting every artifact by the same fraction would take
+    half of a list of three gaps to save a few hundred characters."""
+    (tmp_path / "nets.json").write_text(_artifact_of(1_000), encoding="utf-8")
+    (tmp_path / "bom.json").write_text(_artifact_of(40_000), encoding="utf-8")
+    (tmp_path / "review_report.json").write_text(_artifact_of(60_000), encoding="utf-8")
+
+    pack = rp.gather_evidence(tmp_path, budget=41_000)
+
+    assert len(pack.text) <= 41_000
+    assert pack.included == ["bom.json", "nets.json", "review_report.json"]
+    cut = {c["artifact"]: c for c in pack.cut}
+    assert set(cut) == {"bom.json", "review_report.json"}
+    assert cut["bom.json"]["characters"] == 40_000
+    assert cut["review_report.json"]["characters"] == 60_000
+    kept = {name: c["characters"] - c["left_out"] for name, c in cut.items()}
+    assert abs(kept["bom.json"] - kept["review_report.json"]) <= 1
+    # Nearly all of the room is used: the cut is no deeper than it has to be.
+    assert sum(kept.values()) + 1_000 > 41_000 - 1_000
+    assert _artifact_of(1_000) in pack.text
+    assert pack.text.count("elided from the middle") == 2
+
+
+def test_a_pack_that_fits_is_not_cut(tmp_path: Path) -> None:
+    (tmp_path / "nets.json").write_text(_artifact_of(1_000), encoding="utf-8")
+    (tmp_path / "bom.json").write_text(_artifact_of(40_000), encoding="utf-8")
+    pack = rp.gather_evidence(tmp_path, budget=200_000)
+    assert pack.cut == []
+    assert _artifact_of(40_000) in pack.text
 
 
 # -- running the panel --------------------------------------------------------
@@ -246,6 +362,156 @@ def test_a_panel_says_who_it_is_asking_and_how_each_one_ended(monkeypatch, tmp_p
 ])
 def test_how_long_a_reviewer_took_is_said_the_way_it_would_be_read(seconds, said) -> None:
     assert rp._took(seconds) == said
+
+
+_ROUTER = {"provider": "openai-compatible", "endpoint": "router", "model": "big",
+           "base_url": "https://router.example/v1"}
+
+
+class _Reads:
+    """A reviewer that keeps what it was shown."""
+
+    def __init__(self) -> None:
+        self.shown = ""
+
+    def complete_json(self, system, user, schema):
+        self.shown = user
+        return {"findings": []}
+
+
+def _windows(monkeypatch, by_base: dict) -> list[tuple]:
+    """Servers that state their windows, and what each was asked with."""
+    asked: list[tuple] = []
+
+    def describe(base_url, api_key, model, headers=None):
+        asked.append((base_url, api_key, model, headers))
+        return by_base.get(base_url, (None, None))
+
+    monkeypatch.setattr(rp.limits, "describe", describe)
+    return asked
+
+
+def test_the_pack_is_sized_to_the_smallest_window_on_the_panel(monkeypatch, tmp_path: Path) -> None:
+    """With the files the pipeline really writes, a board's pack was more than
+    a local model's 81,920-token window holds. The request is refused, or the
+    answer is cut off part-way and thrown away, which on that model is most of
+    an hour. Everyone is shown the one pack that fits the smallest window: two
+    reviewers shown different amounts would disagree about what they were
+    shown, not about the board."""
+    _windows(monkeypatch, {_BOX["base_url"]: (32_000, None), _ROUTER["base_url"]: (1_000_000, 65_536)})
+    (tmp_path / "review_report.json").write_text(_artifact_of(58_000), encoding="utf-8")
+    reviewers = [_Reads(), _Reads(), _Reads()]
+    said: list[str] = []
+
+    report = _panel_of(monkeypatch, tmp_path, reviewers, [_ROUTER, _BOX, _HOSTED], progress=said.append)
+
+    shown = {r.shown for r in reviewers}
+    assert len(shown) == 1
+    pack = shown.pop()
+    assert len(pack) <= rp._pack_budget(32_000) < 58_000
+    assert report["evidence_sized_for"] == {"endpoint": "local", "context_tokens": 32_000}
+    assert [c["artifact"] for c in report["evidence_cut"]] == ["review_report.json"]
+    for line in (report["trust_summary"], "\n".join(said)):
+        assert "local" in line and "32,000" in line
+        assert "review_report.json" in line
+    # The little one is whole.
+    assert '=== nets.json ===\n{}' in pack
+
+
+def test_room_is_left_for_the_answer(monkeypatch) -> None:
+    """A server's window is the question and the answer together. The answer
+    is asked for at up to the adapter's limit, so that much is not the pack's
+    to fill, and the estimate of characters to a token errs toward too few."""
+    answer = rp.llm_adapter._DEFAULT_MAX_TOKENS
+    assert rp._pack_budget(81_920) < (81_920 - answer) * 3
+    assert rp._pack_budget(81_920) > (81_920 - answer) * 2.5
+    # At 2.98 characters to a token, which is where the local server that set
+    # this off was put by its own count of an earlier pack.
+    assert rp._pack_budget(81_920) / 2.98 + answer < 81_920
+
+
+def test_a_window_too_small_to_review_in_does_not_empty_the_pack(monkeypatch, tmp_path: Path) -> None:
+    """A window smaller than the answer leaves no room at all by the sum. That
+    reviewer cannot take part whatever it is sent; the others still can."""
+    _windows(monkeypatch, {_BOX["base_url"]: (8_000, None)})
+    (tmp_path / "review_report.json").write_text(_artifact_of(30_000), encoding="utf-8")
+    reader = _Reads()
+
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), reader], [_BOX, _HOSTED])
+
+    assert rp._pack_budget(8_000) == rp._SMALLEST_PACK
+    assert len(reader.shown) > rp._SMALLEST_PACK // 2
+    assert report["evidence_sized_for"] == {"endpoint": "local", "context_tokens": 8_000}
+
+
+def test_a_panel_whose_windows_nobody_states_is_not_cut_to_a_guess(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / "review_report.json").write_text(_artifact_of(58_000), encoding="utf-8")
+    reader = _Reads()
+
+    report = _panel_of(monkeypatch, tmp_path, [reader, _Reads()], [_BOX, _HOSTED])
+
+    assert _artifact_of(58_000) in reader.shown
+    assert "evidence_sized_for" not in report
+    assert "evidence_cut" not in report
+    assert "trust_summary" not in report
+
+
+def test_a_reviewer_with_room_for_all_of_it_is_not_said_to_have_cut_it(monkeypatch, tmp_path: Path) -> None:
+    """An artifact is also cut for being larger than any one artifact is
+    allowed to be. That is nobody's window, and the report must not name the
+    panel's smallest as the reason."""
+    _windows(monkeypatch, {_ROUTER["base_url"]: (1_000_000, 65_536)})
+    (tmp_path / "review_report.json").write_text(_artifact_of(90_000), encoding="utf-8")
+
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_ROUTER, _HOSTED])
+
+    assert "evidence_sized_for" not in report
+    assert [c["left_out"] for c in report["evidence_cut"]] == [30_000]
+    assert "router" not in report["trust_summary"]
+    assert "the most one artifact is given" in report["trust_summary"]
+
+
+def test_a_server_is_asked_its_window_the_way_it_is_asked_to_review(monkeypatch, tmp_path: Path) -> None:
+    """Through the proxy in front of it and with its key. Asked without them,
+    the answer is the proxy's sign-in page, which reads as a server that says
+    nothing about itself, and the pack is then not sized for the one reviewer
+    it most needed sizing for."""
+    proxy = {"CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret-value"}
+    monkeypatch.setenv("BLPL_LLM_HEADERS_SECRET__BOX", json.dumps(proxy))
+    monkeypatch.setenv("BLPL_LLM_KEY__BOX", "k-123")
+    asked = _windows(monkeypatch, {})
+    behind = {**_BOX, "headers_env": "BLPL_LLM_HEADERS_SECRET__BOX", "key_env": "BLPL_LLM_KEY__BOX"}
+
+    _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [behind, _HOSTED])
+
+    # Only the one with a server of its own to ask.
+    assert asked == [(_BOX["base_url"], "k-123", "m", proxy)]
+
+
+def test_a_server_that_cannot_be_asked_its_window_does_not_stop_the_panel(monkeypatch, tmp_path: Path) -> None:
+    def describe(*a, **kw):
+        raise ValueError("Invalid IPv6 URL")
+
+    monkeypatch.setattr(rp.limits, "describe", describe)
+
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_BOX, _HOSTED])
+
+    assert report["summary"]["answered"] == 2
+    assert "evidence_sized_for" not in report
+
+
+def test_an_artifact_cut_for_its_size_is_named_in_the_report(monkeypatch, tmp_path: Path) -> None:
+    """The cut was said only inside the pack, to the reviewers. Whoever reads
+    the report was not told that the review was of part of an artifact."""
+    (tmp_path / "review_report.json").write_text(_artifact_of(90_000), encoding="utf-8")
+
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_BOX, _HOSTED])
+
+    assert report["evidence_cut"] == [
+        {"artifact": "review_report.json", "characters": 90_000, "left_out": 30_000}
+    ]
+    assert "review_report.json by 30,000 of 90,000 characters" in report["trust_summary"]
+    assert "evidence_sized_for" not in report
 
 
 def test_a_refused_reviewer_says_which_limit_refused_it(monkeypatch, tmp_path: Path) -> None:

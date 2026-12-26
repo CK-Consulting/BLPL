@@ -842,7 +842,7 @@ The fab banner on the Reports tab is computed from placeholders and emitter defe
 
 If several endpoints are routed to `review_panel`, each reviews the same evidence pack and the findings are merged with attribution. Agreement ranks a finding; it never suppresses one. A finding raised by only one reviewer is kept and labelled single-source, and it is often the one the others missed.
 
-The line under the reviewers says when the panel is short: a reviewer that did not answer, with its reason, and a reviewer some of whose findings could not be read and were left out. A reviewer listed with no findings and no such note read the board and found nothing.
+The line under the reviewers says when the panel is short: a reviewer that did not answer, with its reason, and a reviewer some of whose findings could not be read and were left out. It also says when the evidence was cut to fit the reviewer with the smallest context window, with which artifact was cut and by how much; every reviewer is shown the same cut evidence. A reviewer listed with no findings and no such note read the board and found nothing.
 
 The panel is not the design rules review. It is asked what is wrong with the board and is not given the design rules, so a panel run leaves the rules review as it was.
 

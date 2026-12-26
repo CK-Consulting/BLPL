@@ -120,6 +120,22 @@ the same evidence pack — built from the deterministic artifacts, so a
 disagreement is about the board and not about who read what — and the findings
 are merged with attribution.
 
+The pack is seven of the pipeline's artifacts, where they exist: the parsed
+design (the parser's reading, or a model's where there is no parser's), the
+bill of materials, library coverage, library gaps, the nets, the
+validation summary and the design review. One that does not exist is named to
+the reviewers as missing. Each goes in without its indentation, and no more
+than 60,000 characters of any one.
+
+The pack is sized to the reviewer with the least room. Each reviewer's server
+is asked how large its window is, and when the pack and the answer would not
+both fit the smallest, the largest artifacts are cut from the middle until they
+do. Every reviewer is shown that one pack. The report names the reviewer the
+pack was sized for (`evidence_sized_for`) and how much of which artifact was
+left out (`evidence_cut`), and the line under the reviewers says the same. To
+have the whole pack reviewed, start that server with a larger window or take it
+off the panel.
+
 Agreement ranks a finding; it never suppresses one. A finding only one reviewer
 raised is kept and labelled single-source, which is usually the one the others
 missed. Grouping is deterministic code; only near-duplicates go to a cheap
