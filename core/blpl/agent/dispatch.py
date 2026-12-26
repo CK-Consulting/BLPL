@@ -105,16 +105,13 @@ def _cmd_review_panel(args: argparse.Namespace) -> int:
         flush=True,
     )
 
-    adjudicator = None
-    if len(entries) > 1 and not args.no_adjudicator:
-        # The cheapest routed endpoint arbitrates near-duplicates. Last in the
-        # chain is the cheapest by the convention the chain is ordered on, and
-        # the job — "are these two sentences the same finding?" — does not need
-        # the strongest model on the panel.
-        adjudicator = _make_adjudicator(entries[-1])
-
     report = review_panel.run(
-        pipeline, entries=entries, adjudicator=adjudicator, board=board,
+        pipeline, entries=entries, board=board,
+        # Made by the panel, once it knows who answered: the cheapest routed
+        # reviewer that did arbitrates near-duplicates. Made here, before
+        # anyone was asked, it was the last routed whatever became of it, and
+        # one that could not be built ended the panel before it began.
+        adjudicator_of=None if args.no_adjudicator else _make_adjudicator,
         # Who is being asked and how each one ended, as it happens: a slow
         # reviewer is most of an hour in which this log otherwise says nothing.
         progress=lambda line: print(line, flush=True),

@@ -659,12 +659,35 @@ def _similar(a: dict, b: dict) -> float:
 # Above this, two findings in the same severity are proposed to the adjudicator
 # as possibly-the-same. Below it they stay separate. The threshold is only ever
 # a *proposal*: nothing merges on similarity alone.
-_SIMILARITY = 0.6
+#
+# It was 0.6, which two models writing about one problem do not come near. On
+# one board's 45 findings from two reviewers the most alike of 454 pairs shared
+# 0.24 of their words, so the adjudicator was not asked once and the report
+# said nothing was corroborated, when eleven pairs were the same finding read
+# side by side. Those eleven shared between 0.07 and 0.24.
+_SIMILARITY = 0.1
+
+# Or this much of the parts they name, whatever their words. Two findings about
+# the same parts are the likeliest to be one finding, and are the pairs whose
+# wording has least in common: one reviewer names the capacitor and the other
+# what it is too far from. With this, all eleven were among twenty proposed.
+_SAME_PARTS = 1 / 3
+
+# The most pairs put to the adjudicator in one run, likeliest first. Each is a
+# question to a model, and the adjudicator is as easily a local one that takes
+# a quarter of a minute over each as a hosted one that takes a second.
+_MOST_COMPARISONS = 60
 
 _SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
 
 
-def merge(panelists: list[Panelist], *, adjudicator=None) -> list[dict]:
+def merge(
+    panelists: list[Panelist],
+    *,
+    adjudicator=None,
+    tally: dict | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> list[dict]:
     """Group identical findings, propose near-identical ones, keep everything.
 
     ``adjudicator`` is an optional callable ``(a, b) -> bool`` — usually a cheap
@@ -672,6 +695,10 @@ def merge(panelists: list[Panelist], *, adjudicator=None) -> list[dict]:
     is never given the option to delete, and if it is absent or errors, the two
     findings simply stay separate. Erring toward separate keeps a duplicate on
     the report, which costs a moment; erring toward merged loses a finding.
+
+    ``tally`` is filled with how the comparing went: how many pairs were worth
+    asking about, how many were asked, how many were the same, how many were
+    left unasked, and why it stopped if it did.
     """
     groups: dict[tuple, dict] = {}
     order: list[tuple] = []
@@ -697,7 +724,7 @@ def merge(panelists: list[Panelist], *, adjudicator=None) -> list[dict]:
     merged = [groups[k] for k in order]
 
     if adjudicator is not None:
-        merged = _adjudicate(merged, adjudicator)
+        merged = _adjudicate(merged, adjudicator, tally if tally is not None else {}, progress)
 
     total = len([p for p in panelists if not p.error])
     for group in merged:
@@ -714,38 +741,136 @@ def merge(panelists: list[Panelist], *, adjudicator=None) -> list[dict]:
     return merged
 
 
-def _adjudicate(findings: list[dict], adjudicator) -> list[dict]:
-    """Fold pairs the adjudicator confirms are the same finding."""
-    out: list[dict] = []
-    absorbed: set[int] = set()
+def _same_parts(a: dict, b: dict) -> float:
+    """How much of the parts two findings name is common to both."""
+    pa = {str(c).upper() for c in a["components"]}
+    pb = {str(c).upper() for c in b["components"]}
+    if not pa or not pb:
+        return 0.0
+    return len(pa & pb) / len(pa | pb)
 
-    for i, finding in enumerate(findings):
-        if i in absorbed:
-            continue
+
+def _share_a_reviewer(a: dict, b: dict) -> bool:
+    return bool(set(a["sources"]) & set(b["sources"]))
+
+
+def _proposals(findings: list[dict]) -> list[tuple[int, int]]:
+    """The pairs worth asking about, likeliest first.
+
+    Never two findings that have a reviewer in common. A reviewer that wrote
+    two findings did not think them one, and putting them together would add
+    no second reviewer to either.
+    """
+    scored: list[tuple[float, int, int]] = []
+    for i, a in enumerate(findings):
         for j in range(i + 1, len(findings)):
-            if j in absorbed:
+            b = findings[j]
+            if b["severity"] != a["severity"] or _share_a_reviewer(a, b):
                 continue
-            other = findings[j]
-            if other["severity"] != finding["severity"]:
+            words, parts = _similar(a, b), _same_parts(a, b)
+            if words < _SIMILARITY and parts < _SAME_PARTS:
                 continue
-            if _similar(finding, other) < _SIMILARITY:
-                continue
-            try:
-                same = bool(adjudicator(finding, other))
-            except Exception:  # noqa: BLE001 — an adjudicator that fails leaves them separate
-                same = False
-            if not same:
-                continue
-            absorbed.add(j)
-            for src in other["sources"]:
-                if src not in finding["sources"]:
-                    finding["sources"].append(src)
-            finding["components"] = sorted(set(finding["components"]) | set(other["components"]))
-            finding.setdefault("merged_summaries", []).append(other["summary"])
-            if len(other.get("recommendation", "")) > len(finding.get("recommendation", "")):
-                finding["recommendation"] = other["recommendation"]
-        out.append(finding)
-    return out
+            scored.append((max(words, parts), i, j))
+    scored.sort(key=lambda t: (-t[0], t[1], t[2]))
+    return [(i, j) for _, i, j in scored]
+
+
+def _adjudicate(
+    findings: list[dict],
+    adjudicator,
+    tally: dict,
+    progress: Callable[[str], None] | None = None,
+) -> list[dict]:
+    """Fold pairs the adjudicator confirms are the same finding."""
+    pairs = _proposals(findings)
+    tally.update(
+        proposed=len(pairs), compared=0, merged=0, not_compared=0,
+        stopped=tally.get("stopped", ""),
+    )
+    if pairs and progress is not None:
+        of = f" with {tally['by']}" if tally.get("by") else ""
+        progress(
+            f"panel: comparing similar findings{of}: "
+            f"up to {min(len(pairs), _MOST_COMPARISONS)} pair(s)"
+        )
+
+    # Which finding each has been folded into, if any.
+    into: dict[int, int] = {}
+
+    def kept(i: int) -> int:
+        while i in into:
+            i = into[i]
+        return i
+
+    for i, j in pairs:
+        i, j = sorted((kept(i), kept(j)))
+        if i == j:
+            # Settled by the comparisons before it: both are one finding now.
+            continue
+        finding, other = findings[i], findings[j]
+        if _share_a_reviewer(finding, other):
+            # Not when they were proposed; one of them has since taken in a
+            # finding of the other's reviewer.
+            continue
+        if tally["stopped"] or tally["compared"] >= _MOST_COMPARISONS:
+            tally["not_compared"] += 1
+            continue
+        try:
+            same = bool(adjudicator(finding, other))
+        except Exception as exc:  # noqa: BLE001 — an adjudicator that fails leaves them separate
+            # And is not asked again. One that is refused or down is so for
+            # every pair, and one that says nothing takes its whole patience
+            # to say it, each time.
+            tally["stopped"] = llm_adapter.error_text(exc) or type(exc).__name__
+            tally["not_compared"] += 1
+            continue
+        tally["compared"] += 1
+        if not same:
+            continue
+        tally["merged"] += 1
+        into[j] = i
+        for src in other["sources"]:
+            if src not in finding["sources"]:
+                finding["sources"].append(src)
+        finding["components"] = sorted(set(finding["components"]) | set(other["components"]))
+        # Its own wording, and any it had taken in. Pairs are compared likeliest
+        # first, so ``other`` may already be two reviewers' finding.
+        finding.setdefault("merged_summaries", []).extend(
+            [other["summary"], *other.get("merged_summaries", [])]
+        )
+        if len(other.get("recommendation", "")) > len(finding.get("recommendation", "")):
+            finding["recommendation"] = other["recommendation"]
+
+    if pairs and progress is not None:
+        progress(
+            f"panel: {tally['merged']} of {tally['compared']} pair(s) compared were the same finding"
+            + (f"; stopped: {_brief(tally['stopped'])}" if tally["stopped"] else "")
+        )
+    return [f for i, f in enumerate(findings) if i not in into]
+
+
+def _compared_said(tally: dict) -> str:
+    """One sentence on similar findings that were not compared, if any were not."""
+    if not tally:
+        return ""
+    apart = (
+        "findings listed separately may be the same, and the corroborated count is the "
+        "least it could be"
+    )
+    by = tally.get("by") or "the adjudicator"
+    left = tally.get("not_compared", 0)
+    if tally.get("stopped"):
+        how_many = f" with {left} pair(s) still to compare" if left else ""
+        return (
+            f"similar findings were not all compared ({by} failed{how_many}: "
+            f"{_brief(tally['stopped'])}); {apart}"
+        )
+    if left:
+        return (
+            f"{left} pair(s) of similar findings were not compared, the least alike of them "
+            f"(at most {_MOST_COMPARISONS} are); {apart}"
+        )
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -758,11 +883,21 @@ def run(
     *,
     entries: list[dict] | None = None,
     adjudicator=None,
+    adjudicator_of: Callable[[dict], Any] | None = None,
     now: str = "",
     board: str | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Run the panel over a project's artifacts and return the report.
+
+    ``adjudicator_of`` makes the adjudicator out of a routed entry, and is
+    given the last routed reviewer that answered. Last, because that is the
+    cheapest by the convention a route is ordered on, and the question ("are
+    these two the same finding?") does not need the strongest model on the
+    panel. One that answered, because the last routed was the adjudicator
+    whatever had become of it: refused for lack of credits as a reviewer, it
+    was then to be asked to compare what the others found. ``adjudicator`` is
+    one already made.
 
     The report is written by the caller so this stays testable without a
     filesystem, and so a panel run that produces nothing still returns a report
@@ -804,8 +939,24 @@ def run(
         # this is what it is about to spend it on.
         progress(f"panel: {_cut_said(pack.cut, sized_for)}")
     panelists = ask_all(entries, evidence, progress)
-    findings = merge(panelists, adjudicator=adjudicator)
-    return _envelope(panelists, findings, included, now, cut=pack.cut, sized_for=sized_for)
+
+    tally: dict = {}
+    if adjudicator is None and adjudicator_of is not None:
+        answered = [
+            (entry, p) for entry, p in zip(entries, panelists, strict=True) if not p.error
+        ]
+        # One reviewer alone has nobody to be compared with.
+        if len(answered) > 1:
+            entry, last = answered[-1]
+            tally["by"] = last.endpoint
+            try:
+                adjudicator = adjudicator_of(entry)
+            except Exception as exc:  # noqa: BLE001 — the reviews are in; they are not lost to this
+                tally["stopped"] = llm_adapter.error_text(exc)
+    findings = merge(panelists, adjudicator=adjudicator, tally=tally, progress=progress)
+    return _envelope(
+        panelists, findings, included, now, cut=pack.cut, sized_for=sized_for, compared=tally
+    )
 
 
 def _envelope(
@@ -818,6 +969,7 @@ def _envelope(
     reason: str = "",
     cut: list[dict] | None = None,
     sized_for: dict | None = None,
+    compared: dict | None = None,
 ) -> dict:
     answered = [p for p in panelists if not p.error]
     failed = [p for p in panelists if p.error]
@@ -881,6 +1033,21 @@ def _envelope(
         # was not told the review was of part of an artifact.
         report["evidence_cut"] = cut
         said.append(_cut_said(cut, sized_for))
+    if compared:
+        # How the comparing of similar findings went. Findings left apart
+        # because nobody could be asked read exactly like findings two
+        # reviewers disagree on, and "0 corroborated" like a panel that agreed
+        # on nothing.
+        report["adjudication"] = {
+            "by": compared.get("by", ""),
+            "proposed": compared.get("proposed", 0),
+            "compared": compared.get("compared", 0),
+            "merged": compared.get("merged", 0),
+            "not_compared": compared.get("not_compared", 0),
+            "stopped": compared.get("stopped", ""),
+        }
+        if _compared_said(compared):
+            said.append(_compared_said(compared))
     if said:
         report["trust_summary"] = "; ".join(said)
     return report
