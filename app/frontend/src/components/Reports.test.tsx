@@ -112,6 +112,30 @@ describe("Reports", () => {
     expect(screen.getByText(/No design rules review yet/)).toBeTruthy();
   });
 
+  it("says who rated a finding what when the reviewers that agree on it rated it differently", async () => {
+    serve({
+      "review_panel.json": {
+        skipped: false, generated_at: "2027-01-02T03:10:00Z",
+        panel: [{ endpoint: "a", model_id: "a/m1", findings: 2, error: "" },
+                { endpoint: "b", model_id: "b/m2", findings: 1, error: "" }],
+        summary: { panelists: 2, answered: 2, failed: 0, findings: 2, agreed: 1, single_source: 1, errors: 1 },
+        findings: [
+          // Listed at the worst of the two ratings; the panel says whose each was.
+          { rule_id: "clearance-relaxed", severity: "error", summary: "hole clearance was relaxed",
+            sources: ["a/m1", "b/m2"], agreement: "2/2", single_source: false,
+            rated: { "a/m1": "warning", "b/m2": "error" } },
+          { rule_id: "no-decoupling", severity: "warning", summary: "U1 has no decoupling",
+            sources: ["a/m1"], agreement: "1/2", single_source: true },
+        ],
+      },
+    });
+    render(<Reports projectId="p" board={null} reloadToken={0} />);
+    const both = (await screen.findByText("hole clearance was relaxed")).closest("li")!;
+    expect(both.textContent).toContain("rated warning by a/m1, error by b/m2");
+    const one = screen.getByText("U1 has no decoupling").closest("li")!;
+    expect(one.textContent).not.toContain("rated");
+  });
+
   it("shows the parts without a run when the run list cannot be had", async () => {
     serve({ "review_report.json": { ok: true, skipped: false,
       summary: { emitter: 0, design: 0, expected: 0, placeholders: 0 } } });
