@@ -114,6 +114,27 @@ def _qualified(name: str, board: str | None) -> str:
     stem, _, suffix = name.rpartition(".")
     return f"{stem}.{board}.{suffix}" if stem else f"{name}.{board}"
 
+
+def _own_path(root: Path, *parts: str) -> Path | None:
+    """``root/parts``, when that is a path of the project's own; None when it,
+    or a folder between it and ``root``, is a link.
+
+    Anyone who can write to a project can commit a link in it, and a link
+    points wherever its author likes: at another project's folder, on a server
+    that keeps several. What a panel reads goes to the reviewers its author
+    routed, so a panel does not read through one. Checking the file alone is
+    not enough: under a folder that is a link, no file is one.
+
+    ``root`` may itself be reached through a link, which is whoever runs the
+    panel's business: a checkout under a linked home, a mount.
+    """
+    path = Path(root).resolve().joinpath(*parts)
+    try:
+        return path if path.resolve() == path else None
+    except OSError:
+        return None
+
+
 FINDINGS_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -219,6 +240,8 @@ class Evidence:
     # cut for being larger than any one artifact is allowed to be, and that is
     # nobody's window.
     fitted: bool = False
+    # Artifacts that are there as links, and were not read (``_own_path``).
+    linked: list[str] = field(default_factory=list)
 
 
 def build_evidence(pipeline_dir: Path, board: str | None = None) -> tuple[str, list[str]]:
@@ -254,6 +277,8 @@ def gather_evidence(
     """
     found: list[tuple[str, str]] = []
     missing: list[str] = []
+    linked: list[str] = []
+    folder = Path(pipeline_dir)
 
     for name in EVIDENCE:
         if name in _STAND_INS.values():
@@ -267,6 +292,10 @@ def gather_evidence(
                 name, path = stand_in, other
         if not path.is_file():
             missing.append(name)
+            continue
+        if _own_path(folder.parent, folder.name, path.name) is None:
+            linked.append(name)
+            missing.append(f"{name} (a link, which a panel does not read through)")
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -283,7 +312,7 @@ def gather_evidence(
             + "\nJudge accordingly: anything these would have shown is unreviewed, not clean."
         )
 
-    pack = Evidence(included=[name for name, _ in found])
+    pack = Evidence(included=[name for name, _ in found], linked=linked)
     shares = [min(len(text), _MAX_ARTIFACT_CHARS) for _, text in found]
     if budget is not None:
         fixed = len(notice) + sum(len(_headed(name, "")) + 2 + _NOTE_ROOM for name, _ in found)
@@ -954,8 +983,13 @@ def run(
         )
     if not included:
         return _envelope(
-            [], [], included, now, skipped=True,
-            reason="no pipeline artifacts to review — run the pipeline first",
+            [], [], included, now, skipped=True, linked=pack.linked,
+            reason=(
+                # Not "run the pipeline first": it has run, and that is not
+                # what is wrong.
+                f"nothing to review: {_linked_said(pack.linked)}" if pack.linked
+                else "no pipeline artifacts to review — run the pipeline first"
+            ),
         )
 
     if progress is not None and pack.cut:
@@ -979,7 +1013,16 @@ def run(
                 tally["stopped"] = llm_adapter.error_text(exc)
     findings = merge(panelists, adjudicator=adjudicator, tally=tally, progress=progress)
     return _envelope(
-        panelists, findings, included, now, cut=pack.cut, sized_for=sized_for, compared=tally
+        panelists, findings, included, now, cut=pack.cut, sized_for=sized_for, compared=tally,
+        linked=pack.linked,
+    )
+
+
+def _linked_said(linked: list[str]) -> str:
+    """One sentence on the artifacts that were links."""
+    return (
+        f"{', '.join(linked)} {'is' if len(linked) == 1 else 'are'} there as a link, which a "
+        "panel does not read through, since a link can point outside the project"
     )
 
 
@@ -994,6 +1037,7 @@ def _envelope(
     cut: list[dict] | None = None,
     sized_for: dict | None = None,
     compared: dict | None = None,
+    linked: list[str] | None = None,
 ) -> dict:
     answered = [p for p in panelists if not p.error]
     failed = [p for p in panelists if p.error]
@@ -1048,6 +1092,12 @@ def _envelope(
                 f"{p.endpoint}: {p.unread} of {p.unread + len(p.findings)} findings had no "
                 "summary and were left out"
             )
+    if linked:
+        # Said to whoever reads the report as well as to the reviewers: the
+        # review was made without these.
+        report["evidence_linked"] = linked
+        if not skipped:
+            said.append(_linked_said(linked))
     if sized_for:
         # The reviewer whose window the evidence was cut to fit.
         report["evidence_sized_for"] = sized_for

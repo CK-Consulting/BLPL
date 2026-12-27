@@ -177,7 +177,10 @@ class Pack:
     # project, and the ones this board does not have.
     artifacts: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
-    # Documents that were there and are not in it, each with why.
+    # The ones of those that are there as links, and so were not read.
+    linked: list[str] = field(default_factory=list)
+    # What was there and is not in it, each with why: a document the project
+    # keeps from models, and a file or a folder that is a link.
     left_out: list[dict] = field(default_factory=list)
     # How many lines each document has, for telling a place cited from one
     # that is not there.
@@ -234,28 +237,45 @@ def _numbered(text: str) -> tuple[str, int]:
     return "\n".join(f"{n}: {line}".rstrip() for n, line in enumerate(lines, 1)), len(lines)
 
 
-def _documents(project_dir: Path, board: str | None) -> list[Path]:
-    """The design documents a rule is answered from, in the order shown.
+_LINKED_FILE = "a link, not a file of the project"
+_LINKED_FOLDER = "a link, not a folder of the project"
+
+
+def _documents(project_dir: Path, board: str | None) -> tuple[list[str], list[dict]]:
+    """The design documents a rule is answered from, as paths from the
+    project's folder in the order shown, and the folders not looked in.
 
     What the ``rules-review`` skill has a reviewer read: the design markdown
     and ``project.yaml`` of the project and of the board, and the design
     notes. Nothing under ``datasheets/``, ``references/`` or ``retrieved/``,
     which is other people's writing and reaches a model only between the
     markers the assistant's tools put around it.
+
+    A folder that is a link is not looked in (``review_panel._own_path``), and
+    is named once: what is in it is not this project's to list.
     """
-    folders = [project_dir]
+    folders = [""]
     manifest = project_manifest.discover(project_dir)
     if board and not manifest.implicit:
-        folders.append(project_manifest.board_dir(project_dir, manifest, board))
-    found: list[Path] = []
-    for folder in folders:
-        if folder.is_dir():
-            found += project_manifest.design_markdown(folder)
-        found.append(folder / _CONFIG)
-    notes = project_dir / _NOTES
-    if notes.is_dir():
-        found += sorted(notes.glob("*.md"))
-    return found
+        folders.append(
+            project_manifest.board_dir(project_dir, manifest, board)
+            .relative_to(project_dir).as_posix()
+        )
+    names: list[str] = []
+    skipped: list[dict] = []
+    for rel in [*folders, _NOTES]:
+        folder = review_panel._own_path(project_dir, *Path(rel).parts)
+        if folder is None:
+            skipped.append({"path": rel, "why": _LINKED_FOLDER})
+            continue
+        if not folder.is_dir():
+            continue
+        found = (
+            sorted(folder.glob("*.md")) if rel == _NOTES
+            else [*project_manifest.design_markdown(folder), folder / _CONFIG]
+        )
+        names += [(Path(rel) / path.name).as_posix() for path in found]
+    return names, skipped
 
 
 def gather(project_dir: Path, board: str | None = None) -> Pack:
@@ -281,14 +301,15 @@ def gather(project_dir: Path, board: str | None = None) -> Pack:
     parts += [review_panel._headed(*_rule_text(skill)) for skill in SKILLS]
 
     kept = _kept_from_models(project_dir)
-    for path in _documents(project_dir, board):
-        name = path.relative_to(project_dir).as_posix()
+    names, pack.left_out = _documents(project_dir, board)
+    for name in names:
         if name == _OWN_REVIEW:
             continue
-        if path.is_symlink():
+        path = review_panel._own_path(project_dir, *Path(name).parts)
+        if path is None:
             # Before anything is asked of what it points at, which may be
             # anywhere on the machine.
-            pack.left_out.append({"path": name, "why": "a link, not a file of the project"})
+            pack.left_out.append({"path": name, "why": _LINKED_FILE})
             continue
         if not path.is_file():
             continue
@@ -305,9 +326,17 @@ def gather(project_dir: Path, board: str | None = None) -> Pack:
         parts.append(review_panel._headed(name, shown))
 
     reports: list[str] = []
-    pipeline = project_manifest.pipeline_dir(project_dir)
+    pipeline = project_manifest.pipeline_dir(project_dir).name
     for name in ARTIFACTS:
-        path = pipeline / review_panel._qualified(name, board)
+        qualified = review_panel._qualified(name, board)
+        path = review_panel._own_path(project_dir, pipeline, qualified)
+        if path is None:
+            # Told to the reviewers as missing, and to whoever reads the
+            # report as a link.
+            pack.missing.append(name)
+            pack.linked.append(name)
+            pack.left_out.append({"path": f"{pipeline}/{qualified}", "why": _LINKED_FILE})
+            continue
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -607,9 +636,10 @@ class Sitting:
                 "not shown to the reviewers: "
                 + ", ".join(f"{x['path']} ({x['why']})" for x in self.pack.left_out)
             )
-        if self.pack.missing:
+        unwritten = [name for name in self.pack.missing if name not in self.pack.linked]
+        if unwritten:
             said.append(
-                "answered without " + ", ".join(self.pack.missing)
+                "answered without " + ", ".join(unwritten)
                 + ", which the pipeline has not written for this board"
             )
         return said

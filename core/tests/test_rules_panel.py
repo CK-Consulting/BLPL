@@ -14,6 +14,7 @@ reviewers differ the rule stays open and both answers stand.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -209,6 +210,87 @@ def test_a_link_to_a_file_outside_the_project_is_left_out(tmp_path: Path) -> Non
 
     assert "not a design document" not in pack.text
     assert pack.left_out == [{"path": "design-notes/key.md", "why": "a link, not a file of the project"}]
+
+
+def _someone_elses(tmp_path: Path) -> Path:
+    """A folder that is not the project's, with a note in it."""
+    elsewhere = tmp_path / "another-project"
+    elsewhere.mkdir()
+    (elsewhere / "plans.md").write_text("Their unreleased design.\n", encoding="utf-8")
+    return elsewhere
+
+
+def test_a_folder_that_is_a_link_is_not_read_through(tmp_path: Path) -> None:
+    """The files in it are not links; the folder is. Anyone who can write to a
+    project can commit a link in it, and ``design-notes`` pointing at another
+    project's folder sent that project's notes to a model (Codex, PR #205)."""
+    project = _project(tmp_path)
+    shutil.rmtree(project / "design-notes")
+    (project / "design-notes").symlink_to(_someone_elses(tmp_path), target_is_directory=True)
+
+    pack = rules.gather(project)
+
+    assert "Their unreleased design." not in pack.text
+    assert pack.documents == ["board.md", "project.yaml"]
+    # The folder, once. Not the names of what is in it, which are not this
+    # project's to list.
+    assert pack.left_out == [{"path": "design-notes", "why": "a link, not a folder of the project"}]
+
+
+def test_a_boards_folder_that_is_a_link_is_not_read_through(tmp_path: Path) -> None:
+    root = tmp_path / "kit"
+    root.mkdir()
+    (root / "project.md").write_text("## Boards\n\n- base\n- sensor\n", encoding="utf-8")
+    (root / "base").symlink_to(_someone_elses(tmp_path), target_is_directory=True)
+
+    pack = rules.gather(root, "base")
+
+    assert "Their unreleased design." not in pack.text
+    assert pack.documents == ["project.md"]
+    assert pack.left_out == [{"path": "base", "why": "a link, not a folder of the project"}]
+
+
+def test_a_report_that_is_a_link_is_not_read(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    theirs = tmp_path / "theirs.json"
+    theirs.write_text('{"parts": ["THEIR-PART"]}', encoding="utf-8")
+    (project / ".pipeline" / "bom.json").unlink()
+    (project / ".pipeline" / "bom.json").symlink_to(theirs)
+
+    pack = rules.gather(project)
+
+    assert "THEIR-PART" not in pack.text
+    assert pack.artifacts == ["review_report.json"] and "bom.json" in pack.missing
+    assert pack.left_out == [
+        {"path": ".pipeline/bom.json", "why": "a link, not a file of the project"}]
+
+
+def test_a_report_that_was_a_link_is_not_said_to_be_unwritten(monkeypatch, tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    theirs = tmp_path / "theirs.json"
+    theirs.write_text("{}", encoding="utf-8")
+    (project / ".pipeline" / "bom.json").unlink()
+    (project / ".pipeline" / "bom.json").symlink_to(theirs)
+
+    report = _sit(monkeypatch, project, [_Reviewer()], [_HOSTED])
+
+    said = report["trust_summary"]
+    assert ".pipeline/bom.json (a link, not a file of the project)" in said
+    # The pipeline wrote it, or something did. The three after it, nothing has.
+    assert "answered without nets.json, gaps.json, validation_report.json, which" in said
+
+
+def test_a_project_reached_through_a_link_is_read(tmp_path: Path) -> None:
+    """What is under the project is held to being its own. Where the project
+    itself is kept is whoever runs the panel's business: a checkout under a
+    linked home, a mount."""
+    project = _project(tmp_path)
+    (tmp_path / "via").symlink_to(project, target_is_directory=True)
+
+    pack = rules.gather(tmp_path / "via")
+
+    assert pack.documents == ["board.md", "project.yaml", "design-notes/power.md"]
+    assert pack.artifacts == ["bom.json", "review_report.json"] and pack.left_out == []
 
 
 def test_one_board_of_several_is_shown_its_own_documents_and_the_projects(tmp_path: Path) -> None:

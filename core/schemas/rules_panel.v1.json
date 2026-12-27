@@ -103,10 +103,10 @@
         "rules": {"type": "array", "items": {"type": "string"}, "description": "The skills whose rules were shown."},
         "documents": {"type": "array", "items": {"type": "string"}, "description": "Design documents, as paths from the project's folder."},
         "artifacts": {"type": "array", "items": {"type": "string"}, "description": "Pipeline reports, by the name each has on a single-board project."},
-        "missing": {"type": "array", "items": {"type": "string"}, "description": "Reports the board did not have."},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "Reports the reviewers answered without: ones the board did not have, and ones that were links."},
         "left_out": {
           "type": "array",
-          "description": "Documents that were there and were not shown.",
+          "description": "What was there and was not shown, each with why: a document on the project's LLM-ignore list, and a file or a folder that is a link.",
           "items": {
             "type": "object",
             "required": ["path", "why"],

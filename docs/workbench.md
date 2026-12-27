@@ -125,7 +125,10 @@ design (the parser's reading, or a model's where there is no parser's), the
 bill of materials, library coverage, library gaps, the nets, the
 validation summary and the design review. One that does not exist is named to
 the reviewers as missing. Each goes in without its indentation, and no more
-than 60,000 characters of any one.
+than 60,000 characters of any one. An artifact that is a link, or a
+`.pipeline/` folder that is one, is not read through: a link can point outside
+the project, and what a panel reads goes to its reviewers. The reviewers are
+told, and the report lists it under `evidence_linked`.
 
 The pack is sized to the reviewer with the least room. Each reviewer's server
 is asked how large its window is, and when the pack and the answer would not
@@ -185,8 +188,9 @@ answered from the design documents, so they are shown, in one request:
 
 Not shown: `design-notes/rules-review.md` and `.json`, which answer the same
 rules and would be handed back; anything under `datasheets/`, `references/` or
-`retrieved/`; a file on the project's LLM-ignore list; and a link. The last two
-are listed in the report under `shown.left_out`.
+`retrieved/`; a file on the project's LLM-ignore list; and anything that is a
+link or is in a folder that is one, since a link can point outside the project.
+The last two are listed in the report under `shown.left_out`.
 
 All of it is shown whole, or the reviewer is not asked. A document cut to fit
 would be answered "nothing in the project says" about what was cut. The report
