@@ -71,6 +71,9 @@ type PanelFinding = {
   agreement: string;
   single_source: boolean;
   merged_summaries?: string[];
+  // Present when reviewers that agree on the finding rated it differently.
+  // The finding is listed at the worst of them; this says whose each was.
+  rated?: Record<string, string>;
 };
 
 type Panel = {
@@ -354,7 +357,13 @@ function PanelSection({
             {f.merged_summaries && f.merged_summaries.length > 0 && (
               <div className="muted small">also reported as: {f.merged_summaries.join(" / ")}</div>
             )}
-            <div className="muted small">{f.sources.join(", ")}</div>
+            {f.rated && Object.keys(f.rated).length > 0 ? (
+              <div className="muted small">
+                rated {Object.entries(f.rated).map(([who, sev]) => `${sev} by ${who}`).join(", ")}
+              </div>
+            ) : (
+              <div className="muted small">{f.sources.join(", ")}</div>
+            )}
           </li>
         ))}
       </ul>
