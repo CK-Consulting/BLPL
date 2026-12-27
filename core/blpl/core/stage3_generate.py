@@ -324,6 +324,27 @@ def _padless(fp_ref: str, footprints_root) -> bool:
     return bool(pads) and all(not sexpr.unquote(str(p[1])).strip() for p in pads if len(p) > 1)
 
 
+def _doc_map_moved(bom_row: dict, doc_pin_maps: dict[str, dict[str, str]]) -> bool:
+    """Whether a row's pin_map was read from the document and no longer says
+    what the document does.
+
+    Stage 1 carries a row over from the last bom.json when the inputs it
+    resolves from have not moved (``reusable_rows``), and a pin_map rides
+    along with the row. One read from the document's pinout table is a copy
+    of that table, and "this row already has a pin_map" kept the copy for
+    good: a signal moved to another pad, the board was wired from the table
+    (Stage 5 reads the table first) and was right, and bom.json went on
+    giving the old pad to everyone who read it, a review among them.
+
+    Only a map this stage read from the document. One given by hand
+    (``user_provided``), looked up for a connector or derived from a symbol
+    is somebody's answer and stays.
+    """
+    if not bom_row.get("pin_map") or bom_row.get("pin_map_source") != "design_artifact":
+        return False
+    return bom_row["pin_map"] != (doc_pin_maps.get(bom_row["local_id"]) or {})
+
+
 def _classify_and_resolve_pin_map(
     bom_row: dict,
     paths: Stage3Paths,
@@ -592,7 +613,8 @@ def run(
     from . import explicit_pins
 
     explicit_pins.apply(bom["rows"], project_dir, board)
-    doc_pin_maps = explicit_pins.pin_maps(project_dir, board)
+    doc_read = explicit_pins.read_pin_maps(project_dir, board)
+    doc_pin_maps = doc_read or {}
     bom_mutated = False
     matched_fp = {r["local_id"]: f"{r['footprint_match']['lib']}:{r['footprint_match']['name']}"
                   for r in coverage.get("rows", []) if r.get("footprint_match")}
@@ -627,6 +649,13 @@ def run(
                         ),
                     }
                 )
+        if doc_read is not None and _doc_map_moved(bom_row, doc_pin_maps):
+            # Taken off the row, and written back whatever happens next: a
+            # part nothing can resolve again is then a part with no pin_map,
+            # which Stage 3 says, and not one wired from a table that is gone.
+            del bom_row["pin_map"]
+            bom_row.pop("pin_map_source", None)
+            bom_mutated = True
         pin_map_gap = _classify_and_resolve_pin_map(
             bom_row,
             paths,

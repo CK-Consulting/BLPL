@@ -404,6 +404,126 @@ def test_a_doc_pinout_beats_the_classifier_and_survives_a_stage1_rerun(tmp_path)
     assert gap["auto_generated"] is True
 
 
+def _doc_pinout(proj: Path, pins: dict[str, str] | None) -> None:
+    """The parsed design document: one part, with this pinout table or none."""
+    (proj / ".pipeline").mkdir(exist_ok=True)
+    (proj / ".pipeline" / "design_artifact.deterministic.json").write_text(json.dumps({
+        "components": [],
+        "connectors": ([{"local_id": "U_RADIO", "pins": [
+            {"pin": pin, "signal": signal} for signal, pin in pins.items()]}] if pins else []),
+    }))
+
+
+def _radio_project(proj: Path, row: dict | None = None) -> tuple[Path, Path]:
+    (proj / ".pipeline").mkdir(exist_ok=True)
+    bom_path = proj / ".pipeline" / "bom.json"
+    bom_path.write_text(json.dumps({
+        "project_id": "p", "schema_version": 1,
+        "rows": [{"local_id": "U_RADIO", "mpn": "FAKE-RADIO-1", "package": "LGA-4",
+                  "description": "Radio module", "pin_count": 4, **(row or {})}],
+    }))
+    cov_path = proj / ".pipeline" / "coverage_report.json"
+    cov_path.write_text(json.dumps({
+        "project_id": "p", "schema_version": 1,
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "library_roots": {"symbols": "s", "footprints": "f"},
+        "rows": [{"local_id": "U_RADIO", "mpn": "FAKE-RADIO-1", "status": "hit",
+                  "symbol_match": {"lib": "L", "name": "RADIO", "match_type": "exact"},
+                  "footprint_match": {"lib": "P", "name": "LGA4", "match_type": "exact"}}],
+        "summary": {"total": 1, "hit": 1, "needs_variant": 0, "miss": 0},
+    }))
+    return cov_path, bom_path
+
+
+def test_a_pin_map_read_from_the_document_follows_the_document(tmp_path):
+    """Stage 1 carries a row over from the last bom.json when its inputs have
+    not moved, and the pin_map Stage 3 read from the document's pinout table
+    rides along. A row with a pin_map was "nothing to do", so the map was
+    never read again: the enable moved from pad A1 to pad B2, the board was
+    wired from the table and was right, and bom.json went on saying A1 to
+    everyone who read it."""
+    proj = tmp_path
+    _doc_pinout(proj, {"GND": "A2", "EN": "A1", "NC_B2": "B2", "VDD": "B1"})
+    cov_path, bom_path = _radio_project(proj)
+    s3.run(cov_path, bom_path, proj)
+    assert json.loads(bom_path.read_text())["rows"][0]["pin_map"]["EN"] == "A1"
+
+    # The document changes: the enable moves, and a sense line takes its pad.
+    _doc_pinout(proj, {"GND": "A2", "SENSE": "A1", "EN": "B2", "VDD": "B1"})
+    out = s3.run(cov_path, bom_path, proj)
+
+    row = json.loads(bom_path.read_text())["rows"][0]
+    assert row["pin_map"] == {"GND": "A2", "SENSE": "A1", "EN": "B2", "VDD": "B1"}
+    assert row["pin_map_source"] == "design_artifact"
+    (gap,) = [g for g in out["gaps"] if g["local_id"] == "U_RADIO"]
+    assert gap["status"] == "resolved" and gap["auto_generated"] is True
+
+
+def test_a_pin_map_that_still_matches_the_document_is_left_alone(tmp_path):
+    proj = tmp_path
+    _doc_pinout(proj, {"GND": "A2", "EN": "A1"})
+    cov_path, bom_path = _radio_project(proj)
+    s3.run(cov_path, bom_path, proj)
+    before = bom_path.read_text()
+
+    out = s3.run(cov_path, bom_path, proj)
+
+    assert bom_path.read_text() == before
+    assert [g for g in out["gaps"] if g["local_id"] == "U_RADIO"] == []
+
+
+def test_a_pin_map_the_user_gave_is_not_replaced_by_the_documents(tmp_path):
+    """Only a map this stage read from the document is the document's to
+    change. One given by hand (resolve-pin-map) stays as given."""
+    proj = tmp_path
+    _doc_pinout(proj, {"GND": "A2", "EN": "B2"})
+    cov_path, bom_path = _radio_project(
+        proj, {"pin_map": {"GND": "A2", "EN": "A1"}, "pin_map_source": "user_provided"})
+
+    s3.run(cov_path, bom_path, proj)
+
+    row = json.loads(bom_path.read_text())["rows"][0]
+    assert row["pin_map"] == {"GND": "A2", "EN": "A1"} and row["pin_map_source"] == "user_provided"
+
+
+def test_a_pin_map_whose_table_left_the_document_is_not_kept(tmp_path):
+    """Stage 5 wires a part from its row's pin_map when the document has no
+    table for it. A map read from a table that has since been deleted would
+    wire the board from text nobody can see any more."""
+    proj = tmp_path
+    _doc_pinout(proj, {"GND": "A2", "EN": "A1"})
+    cov_path, bom_path = _radio_project(proj)
+    s3.run(cov_path, bom_path, proj)
+    assert json.loads(bom_path.read_text())["rows"][0]["pin_map_source"] == "design_artifact"
+
+    _doc_pinout(proj, None)
+    out = s3.run(cov_path, bom_path, proj)
+
+    row = json.loads(bom_path.read_text())["rows"][0]
+    assert "pin_map" not in row and "pin_map_source" not in row
+    # And the part is asked about again, as any part with no pin_map is.
+    (gap,) = [g for g in out["gaps"] if g["local_id"] == "U_RADIO"]
+    assert gap["kind"] == "pin_map" and gap["status"] != "resolved"
+
+
+def test_a_document_that_cannot_be_read_takes_no_pin_map_away(tmp_path):
+    """No parsed document is not a document without the table. Run without
+    one (a stage run on its own, a half-written file), the maps stay."""
+    proj = tmp_path
+    _doc_pinout(proj, {"GND": "A2", "EN": "A1"})
+    cov_path, bom_path = _radio_project(proj)
+    s3.run(cov_path, bom_path, proj)
+    before = json.loads(bom_path.read_text())["rows"][0]["pin_map"]
+
+    (proj / ".pipeline" / "design_artifact.deterministic.json").write_text("{ not json")
+    s3.run(cov_path, bom_path, proj)
+    assert json.loads(bom_path.read_text())["rows"][0]["pin_map"] == before
+
+    (proj / ".pipeline" / "design_artifact.deterministic.json").unlink()
+    s3.run(cov_path, bom_path, proj)
+    assert json.loads(bom_path.read_text())["rows"][0]["pin_map"] == before
+
+
 def test_a_not_placed_row_needs_no_pin_map(tmp_path):
     """Never on the board, never in the netlist — the DOC-011 exemption,
     applied where Stage 3 asks its own version of the question."""

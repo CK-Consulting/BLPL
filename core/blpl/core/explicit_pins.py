@@ -87,11 +87,24 @@ def pin_maps(project_dir: Path, board: str | None = None) -> dict[str, dict[str,
     collapse the CSV path has always performed; Stage 4 wires multi-pin nets
     from the pinout tables themselves, not from this map.
     """
+    return read_pin_maps(project_dir, board) or {}
+
+
+def read_pin_maps(project_dir: Path, board: str | None = None) -> dict[str, dict[str, str]] | None:
+    """``pin_maps``, and None when the parsed document could not be read.
+
+    The two are different answers. A document read and holding no table for
+    a part says the part has none; a document that is not there, or is half
+    written, says nothing about any part. Stage 3 drops a pin_map whose table
+    has left the document, and must not take the second for the first.
+    """
     path = _artifact(project_dir, board)
     try:
         artifact = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return None
+    if not isinstance(artifact, dict):
+        return None
     out: dict[str, dict[str, str]] = {}
     for conn in artifact.get("connectors", []):
         pin_map: dict[str, str] = {}
