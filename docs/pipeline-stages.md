@@ -470,6 +470,7 @@ That classification is the whole point. kicad-happy assumes a human drew the boa
 | `LC-007` lifecycle audit not run | no distributor credentials are configured (the reason names the variables) | credentials exist, or `--lifecycle` is passed; the audit runs and the finding does not appear |
 | `TE-001` test-point coverage | never — it is a design issue whose recommendation names `test_points.policy` | always |
 | `RS-001` undriven rail | the rail carries a PWR_FLAG and the kicad-happy checkout predates the fix that lets its rail audit see one | the net is a rail by its name alone: no power input pin on it and not classed `Power_Bulk`, so the emitter had nothing to flag (`VBAT_SENSE`, a divider tap). Otherwise it is an emitter defect |
+| `PS-002` plane split | the net it names has no copper zone on the board, as read from the board file: a net routed as tracks has no plane to split, and whether it is all joined is KiCad's open-connection count's to say | the net has a zone, or the board could not be read |
 
 Cross-checks invisible to the analyzers, because they compare against artifacts the analyzers never see:
 

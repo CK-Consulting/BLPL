@@ -424,19 +424,42 @@ def plane_layers(pcb: Path) -> dict[str, list[str]]:
         return {}
     out: dict[str, set[str]] = {}
     for zone in sexpr.find_all(board, "zone"):
-        if sexpr.find(zone, "keepout") is not None:
-            continue
         layer = sexpr.find(zone, "layer")
-        name = sexpr.find(zone, "net_name")
-        if name is None:
-            net = sexpr.find(zone, "net")
-            name = net if net is not None and len(net) > 1 and not str(net[1]).isdigit() else None
-        if layer is None or name is None:
+        net = _zone_net(zone)
+        if layer is None or not net:
             continue
-        net = sexpr.unquote(str(name[-1]))
-        if net:
-            out.setdefault(net, set()).add(sexpr.unquote(str(layer[1])))
+        out.setdefault(net, set()).add(sexpr.unquote(str(layer[1])))
     return {n: sorted(v) for n, v in sorted(out.items())}
+
+
+def _zone_net(zone) -> str:
+    """The net a zone's copper is on, in either spelling of it; "" for a
+    keep-out and for a zone on no net."""
+    if sexpr.find(zone, "keepout") is not None:
+        return ""
+    name = sexpr.find(zone, "net_name")
+    if name is None:
+        net = sexpr.find(zone, "net")
+        name = net if net is not None and len(net) > 1 and not str(net[1]).isdigit() else None
+    return sexpr.unquote(str(name[-1])) if name is not None and len(name) > 1 else ""
+
+
+def zone_nets(pcb: Path) -> set[str] | None:
+    """The nets with a copper zone on the board, on whatever layers; None
+    when the board cannot be read.
+
+    Not ``plane_layers``, for two reasons that both matter to whoever asks
+    "does this net have a plane at all" in order to disbelieve something.
+    That one answers {} for a board it could not read, which is the safe
+    answer for a router and the wrong one here: unknown is not none. And it
+    passes over a zone drawn on several layers at once, which is still copper
+    poured on that net.
+    """
+    try:
+        board = sexpr.parse(Path(pcb).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — whatever went wrong, the zones are not known
+        return None
+    return {net for net in (_zone_net(zone) for zone in sexpr.find_all(board, "zone")) if net}
 
 
 def plane_nets(pcb: Path) -> list[str]:

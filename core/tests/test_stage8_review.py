@@ -31,6 +31,7 @@ def _ctx(evidence: dict | None = None, pwr_flag_nets: set[str] | None = None, **
         lifecycle_reason=kw.get("lifecycle_reason"),
         emitter_evidence=evidence or {},
         bulk_power_nets=kw.get("bulk_power_nets"),
+        zone_nets=kw.get("zone_nets"),
     )
 
 
@@ -394,3 +395,73 @@ def test_placement_waivers_stay_on_stage8s_record(tmp_path: Path, monkeypatch) -
     assert waived["accepted_reason"] == "Wire pads at the edge for soldering."
     assert report["summary"]["accepted"] == 1
     assert "Wire pads at the edge for soldering." in (pipeline / "review.md").read_text()
+
+
+# --- PS-002: a plane split needs a plane ------------------------------------
+
+
+def _split(net: str, crossing: str = "SPI_SCK") -> dict:
+    return {"rule_id": "PS-002", "severity": "warning", "nets": [net, crossing],
+            "summary": f"{net} plane split: 4 islands, 1 signals crossing"}
+
+
+def test_a_plane_split_on_a_net_with_no_zone_is_not_the_boards() -> None:
+    """kicad-happy calls every rail a plane: a net named like a supply or a
+    ground whose copper it counts in more than one piece is a "plane split".
+    On one board that was a supply routed as tracks, which the count had in
+    four pieces because it does not join a via to the pad it sits in, on a
+    board whose only zones were ground. The review said "plane split: 4
+    islands" of a net with no plane, on a board KiCad found nothing open on."""
+    ctx = _ctx(zone_nets={"GND"})
+    assert s8._classify(_split("VCC_3V3"), ctx) == ("expected", None)
+    assert "no copper zone" in ctx.reasons["PS-002"]
+    # A board with no zones at all is known to have none.
+    assert s8._classify(_split("VCC_3V3"), _ctx(zone_nets=set())) == ("expected", None)
+    # On a net that is poured it is a statement about a plane, and stays.
+    kept = _ctx(zone_nets={"GND"})
+    assert s8._classify(_split("GND"), kept) == ("design", None) and not kept.reasons
+
+
+def test_a_plane_split_is_left_alone_when_the_boards_zones_are_not_known() -> None:
+    """No board, or one that could not be read, is not a board without zones."""
+    ctx = _ctx()
+    assert s8._classify(_split("VCC_3V3"), ctx) == ("design", None) and not ctx.reasons
+    # And a finding that names no net has nothing to look up.
+    assert s8._classify({"rule_id": "PS-002", "nets": []}, _ctx(zone_nets=set())) == ("design", None)
+
+
+def _review_of(tmp_path: Path, monkeypatch, board_text: str) -> dict:
+    """Stage 8 over a board whose analyzer reports a split on VCC_3V3 and on GND."""
+    pipeline = tmp_path / ".pipeline"
+    pipeline.mkdir(parents=True, exist_ok=True)
+    (pipeline / "bom.json").write_text(json.dumps(_bom([{"local_id": "U1", "mpn": "M", "package": "P"}])))
+    pcb = pipeline / "b.kicad_pcb"
+    pcb.write_text(board_text)
+    monkeypatch.setattr(s8, "_find_kicad_happy", lambda: tmp_path)
+
+    def _fake_run(script: Path, args: list[str], out_path: Path, env=None,
+                  timeout: float | None = None) -> dict:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps({"footprints": [{"reference": "U1"}],
+                                        "findings": [_split("VCC_3V3"), _split("GND")]}))
+        return {"ok": True, "skipped": False, "exit_code": 0, "report_json": str(out_path)}
+
+    monkeypatch.setattr(s8, "_run_analyzer", _fake_run)
+    return s8.run(tmp_path, pcb_path=pcb, spice=False, lifecycle=False)
+
+
+def test_the_review_reads_the_boards_zones_for_itself(tmp_path: Path, monkeypatch) -> None:
+    """The zones come from the board file, not from the analyzer whose finding
+    is being weighed."""
+    report = _review_of(tmp_path, monkeypatch, (
+        '(kicad_pcb (net 1 "GND") (net 2 "VCC_3V3")\n'
+        '  (zone (net 1) (net_name "GND") (layers "F.Cu" "B.Cu") (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))))\n'))
+    assert report["expected"] == [{"rule_id": "PS-002", "count": 1}]
+    assert "no copper zone" in report["expected_reasons"]["PS-002"]
+    assert [d["nets"][0] for d in report["design_issues"] if d["rule_id"] == "PS-002"] == ["GND"]
+
+
+def test_a_board_that_cannot_be_read_excuses_no_plane_split(tmp_path: Path, monkeypatch) -> None:
+    report = _review_of(tmp_path, monkeypatch, "(kicad_pcb (zone")
+    assert report["expected"] == []
+    assert sorted(d["nets"][0] for d in report["design_issues"] if d["rule_id"] == "PS-002") == ["GND", "VCC_3V3"]

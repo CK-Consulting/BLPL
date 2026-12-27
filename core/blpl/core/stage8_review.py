@@ -44,6 +44,7 @@ from pathlib import Path
 
 import yaml
 
+from . import autoroute as _autoroute
 from . import board_geometry, board_models, enclosure_handoff, impedance, krt_route, project_manifest, schema
 from .project_manifest import artifact_path
 
@@ -91,7 +92,7 @@ _EMITTER_RULES: dict[str, tuple[str, str]] = {
 # Rules that are excused only conditionally — each `_classify` branch below
 # states the condition and the reason lands in the report next to the count.
 # Nothing in here is excused unconditionally any more.
-_CONDITIONAL_RULES = ("RS-001", "RT-001", "TE-001", "LC-007", "DS-001")
+_CONDITIONAL_RULES = ("RS-001", "RT-001", "TE-001", "LC-007", "DS-001", "PS-002")
 
 # The three names kicad-happy's lifecycle audit reads its credentials under.
 # The mapping from this deployment's own names lives in agent/kicad_happy.py.
@@ -272,6 +273,7 @@ class _Context:
         emitter_evidence: dict,
         hinted: set[str] | None = None,
         bulk_power_nets: set[str] | None = None,
+        zone_nets: set[str] | None = None,
     ) -> None:
         self.pwr_flag_nets = pwr_flag_nets
         #: Nets Stage 4 classed as power rails, which the emitter flags whether
@@ -283,6 +285,10 @@ class _Context:
         self.emitter_evidence = emitter_evidence
         #: Parts placed by an x/y hint, which the placer takes as given.
         self.hinted = hinted or set()
+        #: The nets with a copper zone on the board, read from the board file.
+        #: None is not known (no board, or one that could not be read), which
+        #: is not the same as a board with no zones and excuses nothing.
+        self.zone_nets = zone_nets
         # rule_id -> the sentence that explains why it is excused this run.
         self.reasons: dict[str, str] = {}
 
@@ -327,6 +333,28 @@ def _classify(finding: dict, ctx: _Context) -> tuple[str, str | None]:
 
     if rule == "DS-001":
         return ctx.excuse("DS-001", "datasheet corpus is not synced by default.")
+
+    if rule == "PS-002":
+        # "<net> plane split: N islands". kicad-happy raises it for any net
+        # named like a supply or a ground whose copper it counts in more than
+        # one piece, whether or not the net has a plane. On one board it was a
+        # supply routed as tracks, counted in four pieces because that count
+        # does not join a via to the pad it sits in, and the board's only
+        # zones were ground: a plane split reported of a net with no plane, on
+        # a board KiCad found nothing open on. So the finding stands only for
+        # a net that has a zone. Whether a net with none is all joined is not
+        # this rule's to say and not lost by excusing it: KiCad's own count of
+        # open connections is in the validation report. The first net is the
+        # one called a plane; the rest are signals said to cross the split.
+        nets = finding.get("nets") or []
+        if nets and ctx.zone_nets is not None and nets[0] not in ctx.zone_nets:
+            return ctx.excuse(
+                "PS-002",
+                "reported on a net with no copper zone on this board, so there is no "
+                "plane to split. Whether that net's tracks all join is for KiCad's count "
+                "of open connections to say (the validation report), not this rule.",
+            )
+        return "design", None
 
     if rule == "KO-001":
         # A part placed by an x/y hint is where someone said to put it; the
@@ -1227,6 +1255,7 @@ def run(
         emitter_evidence=emitter_evidence,
         hinted=set(((hdm.get("synthesis") or {}).get("placement") or {})
                    .get("hinted_positions") or []) if isinstance(hdm, dict) else set(),
+        zone_nets=_autoroute.zone_nets(pcb_path) if pcb_path is not None else None,
     )
 
     # Partition every analyzer finding by provenance.
