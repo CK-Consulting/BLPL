@@ -374,6 +374,32 @@ Adding one is a line in `SEARCH_FLAGS` (`core/blpl/core/krt_route.py`), an
 entry under `krt_search` in `core/schemas/project_config.v1.json`, and a row
 in this document.
 
+## The router's log and the finished board
+
+`autoroute_report.json` keeps the end of the router's own output in `log`.
+That output describes the router's copy of the board at the moment it was
+printed. Two things it says are not true of what ships, and the report
+measures both:
+
+- **The project file.** The router lowers the minimums in the `.kicad_pro`
+  beside the board to what it routed at and says so (`FAB FLOOR RELAXED`,
+  `PROJECT_WRITES_JSON`). BLPL puts the file back after every step.
+  `project_file.router_wrote` lists what the router wrote, and
+  `project_file.kept` is true when the file after the route is byte for byte
+  the file before it.
+- **Power widths.** The router reports each power net it laid under width
+  when it lays it: a length, the net's total, and `min`. The length is all
+  of the net's track under the width asked for, and `min` is the narrowest
+  of it, not the width of that whole length. BLPL widens narrow track
+  afterwards. `under_width` is measured on the finished board: one row for
+  each net, of a class other than Default, with track narrower than its
+  class's width, giving `length_mm`, `under_mm`, `narrowest` and the length
+  at each width in `by_width`. An empty list is none. The Default class's
+  narrow track is in `track_widths`.
+
+A line in the log that starts `blpl:` is BLPL's, written after the step
+whose output it answers.
+
 ## Tuning a board that does not route clean
 
 1. Open `.pipeline/open_connections.json`: which net, which two ends, how far

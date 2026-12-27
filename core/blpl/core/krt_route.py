@@ -2482,6 +2482,123 @@ def layer_violations(pcb: Path, class_layers: dict[str, list[str]] | None) -> li
     return [found[n] for n in sorted(found)]
 
 
+def width_shortfalls(pcb: Path) -> list[dict]:
+    """Each net with track narrower than its class's width, on the board as
+    it stands: one entry per net, with the length of all its track
+    (``length_mm``), how much of that is under the class's width
+    (``under_mm``), the narrowest width it has, and the length at each width.
+
+    Read from the board file after the router and every BLPL pass after it,
+    as the layer guard is, because the router's own figure is of another
+    moment. It reports the power nets it laid under width when it lays them,
+    and BLPL widens narrow track after that (``_widen``), so on one board the
+    router's "min 0.1" for a rail described a board whose narrowest track on
+    that rail ended at 0.2 mm. Its figure is also easy to misread: the length
+    it gives is of everything under the requested width and the width beside
+    it is the narrowest, and "delivered 0.1, length_mm 30.06" was taken for
+    30 mm at 0.1 mm on a net with 4.5 mm of it.
+
+    The Default class is left out. Its track is narrow only where a fine
+    part's entry routes it narrow, and the report's ``track_widths`` counts
+    that for the whole class; listed here it is a row for every signal that
+    reaches the part. A pair class is judged by the narrower of its two
+    widths, as the layer guard judges it.
+    """
+    from ..emitter import sexpr
+
+    pcb = Path(pcb)
+    groups, classes = nets_by_class(pcb, pcb.with_suffix(".kicad_pro"))
+    wanted = {net: (name, min(_class_widths(classes[name])))
+              for name, nets in groups.items() if name != "Default" and name in classes for net in nets}
+    if not wanted:
+        return []
+    board = sexpr.parse(pcb.read_text(encoding="utf-8", errors="replace"))
+    # Both spellings of an item's net, as in _strays.
+    numbered = {str(n[1]): sexpr.unquote(str(n[2])) for n in sexpr.find_all(board, "net") if len(n) >= 3}
+    lengths: dict[str, dict[float, float]] = {}
+    for node in board:
+        if sexpr.head(node) not in ("segment", "arc"):
+            continue
+        tag, w = sexpr.find(node, "net"), sexpr.find(node, "width")
+        if tag is None or len(tag) < 2 or w is None or len(w) < 2:
+            continue
+        value = str(tag[-1])
+        net = sexpr.unquote(value) if value.startswith('"') else numbered.get(value)
+        if net not in wanted:
+            continue
+        # Chords through start, mid and end, as layer_violations measures.
+        pts = [p for p in (sexpr.find(node, k) for k in ("start", "mid", "end")) if p is not None and len(p) >= 3]
+        pts = [(float(p[1]), float(p[2])) for p in pts]
+        mm = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(pts, pts[1:]))
+        at = lengths.setdefault(net, {})
+        at[float(w[1])] = at.get(float(w[1]), 0.0) + mm
+    out = []
+    for net in sorted(lengths):
+        name, want = wanted[net]
+        under = sum(mm for width, mm in lengths[net].items() if width < want - WIDTH_SLACK_MM)
+        if under <= 0:
+            continue
+        out.append({
+            "net": net, "class": name, "class_width": want,
+            "length_mm": round(sum(lengths[net].values()), 2), "under_mm": round(under, 2),
+            "narrowest": min(lengths[net]),
+            "by_width": [{"width": width, "length_mm": round(mm, 2)} for width, mm in sorted(lengths[net].items())]})
+    return out
+
+
+#: Added to the report's log after a step in which the router says it wrote
+#: the project file. The router lowers the file's floors to what it routed at
+#: and says "the output project declares a smaller minimum ... every checker
+#: grades against the NEW value". BLPL puts the file back after every step
+#: (see the module docstring), so that is true of the router's copy for the
+#: length of one step and of nothing that ships. The log is the router's own
+#: output and it is read as a statement about the board: reviewers reported a
+#: fab floor relaxed from 0.25 to 0.15 mm on a project that declared 0.25.
+PROJECT_KEPT = ("blpl: the router's changes to the project file, reported above, did not stay. BLPL put the "
+                "file back as it was after this step, so the project that ships declares its own rules, "
+                "unchanged, and KiCad's checks grade the board against those.")
+#: The same, when there was no project file to put back.
+PROJECT_NOT_KEPT = ("blpl: there was no project file beside the board before this route to put back, so what "
+                    "the router wrote, reported above, stands.")
+#: And after a step in which the router reports power nets under width.
+WIDTHS_ARE_THE_ROUTERS = ("blpl: the widths above are the router's own, of the board as it left it at this step. "
+                          "In them a length is all of a net's track under the width asked for, and the width "
+                          "beside it is the narrowest of that track, not the width of that whole length. BLPL "
+                          "widens narrow track afterwards where it fits. The board as it ships is measured in "
+                          "this report's under_width.")
+
+_PROJECT_WRITES = re.compile(r"^PROJECT_WRITES_JSON:\s*(\{.*\})\s*$", re.M)
+
+
+def _project_writes(stdout: str) -> list[str]:
+    """What the router says it wrote into the project file, from its own
+    PROJECT_WRITES_JSON lines; nothing where it wrote none or says so another way."""
+    out: list[str] = []
+    for found in _PROJECT_WRITES.finditer(stdout or ""):
+        try:
+            writes = json.loads(found.group(1)).get("writes")
+        except (ValueError, AttributeError):
+            continue
+        out += [str(w) for w in writes or [] if str(w) not in out]
+    return out
+
+
+def _notes(shown: str, put_back: bool) -> str:
+    """BLPL's own lines for the log, after a step's output as the log shows it.
+
+    Keyed on what is shown, not on all the router printed: a note that
+    answers a line cut from the log answers nothing the reader can see.
+    """
+    notes = []
+    if "PROJECT_WRITES_JSON:" in shown or "FAB FLOOR" in shown or ".kicad_pro to match" in shown:
+        notes.append(PROJECT_KEPT if put_back else PROJECT_NOT_KEPT)
+    if "Power widths:" in shown or "power copper shipped under width" in shown:
+        notes.append(WIDTHS_ARE_THE_ROUTERS)
+    if not notes:
+        return ""
+    return ("" if shown.endswith("\n") or not shown else "\n") + "\n".join(notes)
+
+
 def _enforce_layers(pcb: Path, result, class_layers: dict[str, list[str]] | None, work: Path):
     """Hold the kept board to its classes' layers, and say so loudly when it is not.
 
@@ -2589,6 +2706,7 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     pad_gap = fab_rules.limit(asked["rules"], "Pad to Trace", "clearance") if asked else None
     ok, _why = available()
     pro = pcb.with_suffix(".kicad_pro")
+    project_before = pro.read_bytes() if pro.is_file() else None
 
     def pads(on: bool) -> str:
         """The fab's pad clearance put on or taken off; what went wrong."""
@@ -2619,6 +2737,19 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         result.reason = f"{result.reason}; and {left}" if result.reason else left
     if not result.attempted:
         return result
+    # The project file read again, not assumed: every step above is meant to
+    # leave it as it was, and the log now says it did. ``kept`` false is the
+    # file beside the board changed while it was routed, so the rules KiCad
+    # grades against next are not the project's.
+    project_after = pro.read_bytes() if pro.is_file() else None
+    result.extra["project_file"] = {"kept": project_after == project_before,
+                                    **result.extra.get("project_file", {})}
+    if result.ok:
+        # An empty list is measured and none; no key is not measured.
+        try:
+            result.extra["under_width"] = width_shortfalls(pcb)
+        except (OSError, ValueError):
+            pass
     try:
         written = write_part_rules(pcb, fanout, fab)
     except (OSError, ValueError) as exc:
@@ -2955,9 +3086,12 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     if pro.is_file():
         shutil.copyfile(pro, kept_pro)
 
-    def restore_pro() -> None:
+    def restore_pro() -> bool:
+        """The project file put back as it was; False when there was none."""
         if kept_pro.is_file():
             shutil.copyfile(kept_pro, pro)
+            return True
+        return False
 
     result = autoroute.RouteResult(False, "", pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     log: list[str] = []
@@ -3087,8 +3221,13 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
             before = work / f"{pcb.stem}.pre-fanout.kicad_pcb"
             shutil.copyfile(pcb, before)
         proc = _run([sys.executable, script, *target, *step["args"]], timeout)
-        restore_pro()
-        log.append(f"$ {step['script']} {' '.join(step['args'])}\n{(proc.stdout or '')[-4000:]}{(proc.stderr or '')[-2000:]}")
+        put_back = restore_pro()
+        shown = f"{(proc.stdout or '')[-4000:]}{(proc.stderr or '')[-2000:]}"
+        log.append(f"$ {step['script']} {' '.join(step['args'])}\n{shown}{_notes(shown, put_back)}")
+        for write in _project_writes(proc.stdout):
+            wrote = result.extra.setdefault("project_file", {"router_wrote": []})["router_wrote"]
+            if write not in wrote:
+                wrote.append(write)
         if proc.returncode != 0 and step.get("optional"):
             shutil.copyfile(before, pcb)
             ref = step["args"][step["args"].index("--component") + 1]
