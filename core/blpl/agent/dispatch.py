@@ -153,6 +153,7 @@ def _make_adjudicator(entry: dict):
         api_key=os.environ.get(key_env) if key_env else None,
         base_url=entry.get("base_url") or None,
         headers=entry_headers(entry),
+        max_output_tokens=llm_adapter.entry_output_limit(entry),
     )
 
     def adjudicate(a: dict, b: dict) -> bool:

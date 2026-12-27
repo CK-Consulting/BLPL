@@ -14,6 +14,7 @@ Provider SDKs are imported lazily so they are only required when that provider i
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -22,6 +23,8 @@ import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
+
+from . import limits
 
 
 class LLMAdapter(Protocol):
@@ -48,7 +51,18 @@ _DEFAULT_MODELS = {
 
 # Structured BOM output runs ~250 tokens per component, so a 46-component board
 # needs ~12k. The old 8192 cap silently truncated those responses.
+#
+# Where an endpoint starts when nothing says how much it gives, and not the
+# limit on every endpoint, which it was: a model that thinks before it writes
+# can spend this much before its first word. See ``_OpenAIAdapter._size``.
 _DEFAULT_MAX_TOKENS = 16384
+
+# How far a limit nobody stated is raised when replies keep being cut. Past
+# the 128,000 that the largest hosted model asked so far said it gives, and
+# a bound for the case nothing else bounds: a server that takes any number,
+# in front of a model that never answers, is otherwise asked for twice as much
+# on every attempt for as long as the adapter lives.
+_MOST_ON_ITS_OWN = 8 * _DEFAULT_MAX_TOKENS
 
 # Three is enough for a provider having a bad moment and few enough that a
 # model which simply cannot answer this prompt fails quickly rather than
@@ -161,9 +175,10 @@ def _no_content_reason(resp: object, choice: object) -> str:
     why += ")"
     if finish == "length":
         why += (
-            " — the budget ran out before the answer began; raise max_tokens, ask for"
-            " fewer items per request, or use a model that does not reason before"
-            " answering, since structured extraction gains little from it"
+            " — the budget ran out before the answer began; raise the endpoint's output"
+            " limit (max_output_tokens), ask for fewer items per request, or use a model"
+            " that does not reason before answering, since structured extraction gains"
+            " little from it"
         )
     return why
 
@@ -203,6 +218,19 @@ def entry_headers(entry: dict) -> dict[str, str] | None:
     return held or None
 
 
+def entry_output_limit(entry: dict) -> int | None:
+    """The most tokens of reply a chain entry's endpoint was said to give, or None.
+
+    ``max_output_tokens`` on the entry, put there by whoever set the endpoint
+    up. A whole number above zero, or it says nothing: a chain is JSON, and
+    one written by hand can hold anything.
+    """
+    said = entry.get("max_output_tokens") if isinstance(entry, dict) else None
+    if isinstance(said, bool) or not isinstance(said, int) or said <= 0:
+        return None
+    return said
+
+
 def _build_one(
     provider: str,
     model: str | None,
@@ -210,6 +238,7 @@ def _build_one(
     api_key: str | None = None,
     base_url: str | None = None,
     headers: Mapping[str, str] | None = None,
+    max_output_tokens: int | None = None,
 ) -> LLMAdapter:
     """One adapter for one chain entry.
 
@@ -217,17 +246,19 @@ def _build_one(
     optional and default to the SDK's own environment lookup, which is what
     keeps the plain CLI path (and every legacy chain) working byte-for-byte.
     ``headers`` are sent on every request beside the key — see entry_headers.
+    ``max_output_tokens`` is how much reply the endpoint was said to give —
+    see entry_output_limit. Ollama is sent no limit, so it has no use for one.
     """
     provider = provider.lower()
     if provider == "anthropic":
         return _AnthropicAdapter(
             model=model or _DEFAULT_MODELS["anthropic"], api_key=api_key, base_url=base_url,
-            headers=headers,
+            headers=headers, max_output_tokens=max_output_tokens,
         )
     if provider in ("openai", "openai-compatible"):
         return _OpenAIAdapter(
             model=model or _DEFAULT_MODELS["openai"], api_key=api_key, base_url=base_url,
-            headers=headers,
+            headers=headers, max_output_tokens=max_output_tokens,
         )
     if provider == "ollama":
         return _OllamaAdapter(
@@ -243,6 +274,7 @@ def build_adapter(
     api_key: str | None = None,
     base_url: str | None = None,
     headers: Mapping[str, str] | None = None,
+    max_output_tokens: int | None = None,
 ) -> LLMAdapter:
     """One adapter for one endpoint, with no fallback behaviour.
 
@@ -251,7 +283,10 @@ def build_adapter(
     these", and each member has to be addressable on its own — a fallback there
     would silently review the board twice with one model.
     """
-    return _build_one(kind, model, api_key=api_key, base_url=base_url, headers=headers)
+    return _build_one(
+        kind, model, api_key=api_key, base_url=base_url, headers=headers,
+        max_output_tokens=max_output_tokens,
+    )
 
 
 def _adapter_for_chain(chain) -> "LLMAdapter | None":
@@ -267,6 +302,7 @@ def _adapter_for_chain(chain) -> "LLMAdapter | None":
             api_key=os.environ.get(c["key_env"]) if c.get("key_env") else None,
             base_url=c.get("base_url") or None,
             headers=entry_headers(c),
+            max_output_tokens=entry_output_limit(c),
         )
         for c in chain
         if isinstance(c, dict) and (c.get("provider") or c.get("kind"))
@@ -371,11 +407,20 @@ class _AnthropicAdapter:
     provider = "anthropic"
 
     def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
-                 headers: Mapping[str, str] | None = None):
+                 headers: Mapping[str, str] | None = None,
+                 max_output_tokens: int | None = None):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
         self._headers = dict(headers or {})
+        # Less than the usual amount where the endpoint gives less: a model
+        # whose limit is 4,096 refuses a request for 16,384, every time. Not
+        # more, however much it gives. The reply is asked for whole, and the
+        # SDK will not wait for a whole reply of more than about 21,000 tokens
+        # ("Streaming is required for operations that may take longer than 10
+        # minutes"), so a larger limit is one this request cannot use until
+        # the reply is streamed.
+        self._most = min(max_output_tokens or _DEFAULT_MAX_TOKENS, _DEFAULT_MAX_TOKENS)
 
     def complete_json(
         self,
@@ -383,10 +428,11 @@ class _AnthropicAdapter:
         user: str,
         output_schema: dict,
         model: str | None = None,
-        max_tokens: int = _DEFAULT_MAX_TOKENS,
+        max_tokens: int | None = None,
     ) -> dict:
         import anthropic  # lazy import; optional dep
 
+        max_tokens = max_tokens or self._most
         kwargs = {}
         if self.api_key:
             kwargs["api_key"] = self.api_key
@@ -493,6 +539,19 @@ def _other_limit_name(exc: Exception, sent: str) -> str | None:
     return next(n for n in _LIMIT_NAMES if n != sent)
 
 
+def _lower_limit(exc: Exception, asked: int) -> int | None:
+    """The limit a refusal names, when it is lower than the one asked for.
+
+    A provider that refuses a limit as too large says how much the model
+    gives, and is the only party that knows. One that names nothing lower was
+    refusing something else, or would refuse the same request again.
+    """
+    if not _is_bad_request(exc):
+        return None
+    named = limits.limit_in(str(exc))
+    return named if named and named < asked else None
+
+
 def _refuses_strict_schema(exc: Exception) -> bool:
     """Whether the provider refused the schema itself, before generating.
 
@@ -591,7 +650,8 @@ class _OpenAIAdapter:
     provider = "openai"
 
     def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None,
-                 headers: Mapping[str, str] | None = None):
+                 headers: Mapping[str, str] | None = None,
+                 max_output_tokens: int | None = None):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
@@ -602,6 +662,13 @@ class _OpenAIAdapter:
         self._strict = True
         self._usage = True
         self._stream = True
+        # How much reply it is asked for: found by ``_size`` on the first
+        # request, and kept like the rest. ``_stated`` is whether someone who
+        # knows said so, which is a limit that is not raised.
+        self._declared = max_output_tokens
+        self._most = 0
+        self._stated = False
+        self._window: int | None = None
 
     def _first_limit_name(self) -> str:
         """The name to try first for the output limit.
@@ -622,18 +689,98 @@ class _OpenAIAdapter:
         host = urllib.parse.urlparse(self.base_url or "").hostname
         return host in (None, "api.openai.com")
 
+    def _size(self, model: str) -> None:
+        """Find out how much reply this endpoint is asked for, once.
+
+        Every endpoint was asked for ``_DEFAULT_MAX_TOKENS``. A reviewer that
+        thinks before it writes spent all 16,384 on thinking, was asked again
+        for the same, and never began a review it wrote in full when asked
+        for 40,000. So, in order:
+
+        1. What its owner said it gives. Nothing here raises that.
+        2. What its server states for the model, where the server has an
+           address of its own to be asked at. A router's listing quotes the
+           provider behind it. A figure no smaller than the window is the
+           window said twice (a local server listed 81,920 for both) and says
+           nothing about the reply.
+        3. ``_DEFAULT_MAX_TOKENS``, as a place to start: ``_raise`` doubles it
+           when a reply is cut, and a refusal that names the real limit
+           replaces it.
+
+        The window is kept whichever it was. It is the question and the answer
+        together, so it bounds how far past the usual amount a request goes.
+        """
+        if self._most:
+            return
+        window = stated = None
+        if not self._is_openai_itself():
+            try:
+                window, stated = limits.describe(
+                    self.base_url, self.api_key, model, self._headers
+                )
+            except Exception:  # noqa: BLE001 — found out, and reported, by the request itself
+                window = stated = None
+        self._window = window or None
+        if self._declared:
+            self._most, self._stated = self._declared, True
+        elif stated and not (window and stated >= window):
+            self._most, self._stated = stated, True
+        else:
+            self._most = _DEFAULT_MAX_TOKENS
+
+    def _ask_for(self, messages: list[dict]) -> int:
+        """How many tokens of reply to ask for beside these messages.
+
+        As much as the endpoint gives, unless its window is known and has
+        less room than that beside the question: a model with 128,000 tokens
+        of window and 64,000 of reply, asked a long question and for the whole
+        64,000, is asked for more than it holds, and its server refuses a
+        request it answers when asked for less.
+
+        The room is an estimate, made with the figure a review pack is sized
+        by, which errs towards counting too many tokens. So it decides how far
+        past ``_DEFAULT_MAX_TOKENS`` to go, and never that a request which was
+        answered at that amount should now ask for less.
+        """
+        if not self._window or self._most <= _DEFAULT_MAX_TOKENS:
+            return self._most
+        written = sum(len(m.get("content") or "") for m in messages)
+        room = self._window - math.ceil(written / limits.CHARS_PER_TOKEN)
+        return max(_DEFAULT_MAX_TOKENS, min(self._most, room))
+
+    def _raise(self, messages: list[dict]) -> bool:
+        """Double the limit after a reply that was cut, if that asks for more.
+
+        Asked again for the same amount, a model that thought its budget away
+        thinks it away again. Not when the limit was stated by someone who
+        knows, not past ``_MOST_ON_ITS_OWN``, and not when the window has no
+        more room beside the question: then twice the limit is the same
+        request, and saying it was raised would be untrue.
+        """
+        if self._stated:
+            return False
+        before, kept = self._ask_for(messages), self._most
+        self._most = min(self._most * 2, _MOST_ON_ITS_OWN)
+        if self._ask_for(messages) > before:
+            return True
+        self._most = kept
+        return False
+
     def _create(
         self, client, *, model: str, messages: list[dict], output_schema: dict
     ) -> _Reply:
         """One request, re-asked when the refusal is about how it was phrased.
 
-        Four refusals are about the request rather than the model's answer,
+        Five refusals are about the request rather than the model's answer,
         and each has one other way to ask: the output limit under its other
         name, the schema without strict mode, the reply without a usage
-        count, and the reply whole instead of streamed. Each is tried once,
+        count, the reply whole instead of streamed, and a limit the provider
+        says is too large at the limit it names instead. Each is tried once,
         and what worked is remembered. Any other error is the caller's.
         """
-        for _ in range(5):
+        lowered = False
+        for _ in range(6):
+            asked = self._ask_for(messages)
             request = {
                 "model": model,
                 "messages": messages,
@@ -643,7 +790,7 @@ class _OpenAIAdapter:
                 # consumed entirely, and what comes back is a well-formed
                 # response whose content is null. Stage 1 asks for ~250 tokens
                 # per component and batches twelve, so the answer alone is ~3k.
-                self._limit_name: _DEFAULT_MAX_TOKENS,
+                self._limit_name: asked,
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {
@@ -665,7 +812,7 @@ class _OpenAIAdapter:
             try:
                 made = client.chat.completions.create(**request)
                 return self._read(made, model) if self._stream else _whole(made)
-            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the four
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it is one of the five
                 other = _other_limit_name(exc, self._limit_name)
                 if other and self._limit_name == self._first_limit_name():
                     self._limit_name = other
@@ -679,6 +826,12 @@ class _OpenAIAdapter:
                     continue
                 if self._strict and _refuses_strict_schema(exc):
                     self._strict = False
+                    continue
+                # Last, so that a number in one of the refusals above is never
+                # taken for a limit.
+                lower = None if lowered else _lower_limit(exc, asked)
+                if lower:
+                    self._most, self._stated, lowered = lower, True, True
                     continue
                 raise
         raise RuntimeError("unreachable: each way of asking is tried once")
@@ -804,24 +957,15 @@ class _OpenAIAdapter:
             # In the system message, where it is the same for every attempt and
             # a server that keeps what it has read does not read it again.
             system = f"{system}\n\n{_shape_in_words(output_schema)}"
+        self._size(model or self.model)
         last: str = ""
+        more = False
         for attempt in range(1, _JSON_ATTEMPTS + 1):
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ]
             if attempt > 1:
-                # Said where the run's log is, as it happens. What was wrong
-                # with a reply was kept only for the error raised if every
-                # attempt failed, so a reply that took a slow model half an
-                # hour was thrown away and asked for again without a word, and
-                # nothing but the model's own server showed a second request.
-                print(
-                    f"{model or self.model}: {last}; asking again "
-                    f"({attempt} of {_JSON_ATTEMPTS})",
-                    file=sys.stderr,
-                    flush=True,
-                )
                 # Say it plainly on the retry. `response_format` is advisory on
                 # several providers — they accept the schema and answer in
                 # whatever shape they think best, and the one that prompted this
@@ -837,6 +981,18 @@ class _OpenAIAdapter:
                         "code fences, no commentary before or after it."
                     ),
                 })
+                # Said where the run's log is, as it happens. What was wrong
+                # with a reply was kept only for the error raised if every
+                # attempt failed, so a reply that took a slow model half an
+                # hour was thrown away and asked for again without a word, and
+                # nothing but the model's own server showed a second request.
+                room = f" for up to {self._ask_for(messages):,} tokens" if more else ""
+                print(
+                    f"{model or self.model}: {last}; asking again{room} "
+                    f"({attempt} of {_JSON_ATTEMPTS})",
+                    file=sys.stderr,
+                    flush=True,
+                )
             reply = self._create(
                 client,
                 model=model or self.model,
@@ -854,8 +1010,12 @@ class _OpenAIAdapter:
                 except json.JSONDecodeError as exc:
                     # Usually a fenced block or a sentence before the object.
                     last = f"attempt {attempt}: reply was not JSON ({exc}); {_ends_of(content)}"
-                    continue
-            last = f"attempt {attempt}: {_no_content_reason(reply, reply)}"
+            else:
+                last = f"attempt {attempt}: {_no_content_reason(reply, reply)}"
+            # A reply that ran out of room is asked for again with more of it,
+            # where there is more to ask for. After the last attempt too: what
+            # it took is where this endpoint's next request starts.
+            more = reply.finish_reason == "length" and self._raise(messages)
 
         raise RuntimeError(
             f"{model or self.model} gave no usable JSON in {_JSON_ATTEMPTS} attempts. {last}"

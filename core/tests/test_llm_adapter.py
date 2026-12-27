@@ -11,7 +11,16 @@ import json
 
 import pytest
 
+from blpl.core import limits
 from blpl.core import llm_adapter as la
+
+
+@pytest.fixture(autouse=True)
+def _no_server_states_its_limits(monkeypatch):
+    """An adapter asks a server with an address of its own how much it reads
+    and writes. No test here has a server to ask; the ones about how much reply
+    is asked for say what theirs answers."""
+    monkeypatch.setattr(limits, "describe", lambda *a, **kw: (None, None))
 
 
 def test_get_adapter_rejects_unknown_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,7 +241,9 @@ def test_a_limit_that_is_too_large_is_not_a_reason_to_rename_it(monkeypatch) -> 
 
     with pytest.raises(_Refusal, match="too large"):
         la._OpenAIAdapter("m", base_url="http://box:8000/v1").complete_json("s", "u", _SCHEMA)
-    assert _limits(requests) == ["max_tokens"]
+    # Asked once more, for the amount the refusal named, and under the same name.
+    assert _limits(requests) == ["max_tokens", "max_tokens"]
+    assert _asked(requests) == [16_384, 8_192]
 
 
 def test_a_schema_refused_by_strict_mode_is_asked_again_without_it(monkeypatch) -> None:
@@ -780,3 +791,316 @@ def test_anthropic_and_ollama_clients_carry_the_headers_too(monkeypatch) -> None
 
     assert built["anthropic"]["default_headers"] == _PROXY_SAYS_WHO
     assert built["ollama"]["headers"] == _PROXY_SAYS_WHO
+
+
+# ---------------------------------------------------------------------------
+# How much reply an endpoint is asked for
+# ---------------------------------------------------------------------------
+
+_USUAL = la._DEFAULT_MAX_TOKENS
+
+
+def _asked(requests: list[dict]) -> list[int]:
+    """The most tokens of reply each request asked for."""
+    return [next(r[n] for n in la._LIMIT_NAMES if n in r) for r in requests]
+
+
+def _cut():
+    """A reply that ran out before it began: thinking, and then the limit."""
+    return [_chunk(reasoning="…"), _chunk(finish="length")]
+
+
+def _states(monkeypatch, window, output) -> list[tuple]:
+    """A server that says this of its model. Returns what it was asked with."""
+    asked: list[tuple] = []
+
+    def describe(base_url, api_key, model, headers=None):
+        asked.append((base_url, api_key, model, dict(headers or {})))
+        return window, output
+
+    monkeypatch.setattr(limits, "describe", describe)
+    return asked
+
+
+def test_an_endpoint_is_asked_for_as_much_as_its_owner_said_it_gives(monkeypatch) -> None:
+    """Every endpoint was asked for 16,384, a figure sized for a bill of
+    materials written by a model that did not think first. A reviewer that
+    thinks spent all of it before its first word and was asked again for the
+    same; asked for 40,000 it wrote the whole review."""
+    requests = _provider(monkeypatch, lambda r: None)
+
+    adapter = la.build_adapter("openai", "gpt-test", api_key="k", max_output_tokens=40_000)
+    adapter.complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [40_000]
+
+
+def test_a_chain_entry_says_how_much_its_endpoint_gives(monkeypatch) -> None:
+    requests = _provider(monkeypatch, lambda r: None)
+    monkeypatch.setenv(
+        "HDM_LLM_CHAIN",
+        json.dumps([{"provider": "openai", "model": "m", "max_output_tokens": 40_000}]),
+    )
+
+    la.get_adapter().complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [40_000]
+
+
+@pytest.mark.parametrize("said", [None, 0, -5, "40000", True, 1.5])
+def test_an_entry_that_states_no_usable_limit_has_none(said) -> None:
+    """A chain is JSON that someone may have written by hand."""
+    assert la.entry_output_limit({"provider": "openai", "max_output_tokens": said}) is None
+    assert la.entry_output_limit({"provider": "openai"}) is None
+
+
+def test_a_router_that_states_a_models_output_cap_is_asked_for_it(monkeypatch) -> None:
+    """A router's listing says what the model behind it will write, and it is
+    the only party that knows. It is asked once for the adapter's life, and
+    the way the model will be: with the endpoint's key, through whatever
+    stands in front of it."""
+    asked = _states(monkeypatch, 1_048_576, 65_536)
+    requests = _provider(monkeypatch, lambda r: None)
+    adapter = la.build_adapter(
+        "openai-compatible", "vendor/m", api_key="k",
+        base_url="https://router.example/v1", headers=_PROXY_SAYS_WHO,
+    )
+
+    adapter.complete_json("s", "u", _SCHEMA)
+    adapter.complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [65_536, 65_536]
+    assert asked == [("https://router.example/v1", "k", "vendor/m", _PROXY_SAYS_WHO)]
+
+
+def test_what_its_owner_said_beats_what_the_server_states(monkeypatch) -> None:
+    _states(monkeypatch, 1_048_576, 65_536)
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la.build_adapter(
+        "openai-compatible", "m", base_url="https://router.example/v1", max_output_tokens=20_000
+    ).complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [20_000]
+
+
+def test_a_server_that_gives_its_window_as_its_cap_is_asked_for_the_usual(monkeypatch) -> None:
+    """A local server listed 81,920 for both. That is its window said twice:
+    asked for all of it, there is no room left for the question."""
+    _states(monkeypatch, 81_920, 81_920)
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la.build_adapter("openai-compatible", "m", base_url="http://box:8000/v1").complete_json(
+        "s", "u", _SCHEMA)
+
+    assert _asked(requests) == [_USUAL]
+
+
+def test_a_hosted_provider_at_its_usual_address_is_not_asked_about_itself(monkeypatch) -> None:
+    asked = _states(monkeypatch, 1_000, 1_000)
+    requests = _provider(monkeypatch, lambda r: None)
+
+    la.build_adapter("openai", "gpt-test", api_key="k").complete_json("s", "u", _SCHEMA)
+
+    assert asked == [] and _asked(requests) == [_USUAL]
+
+
+def test_a_server_that_cannot_be_asked_about_itself_is_still_sent_the_request(monkeypatch) -> None:
+    def describe(*a, **kw):
+        raise OSError("no route to host")
+
+    monkeypatch.setattr(limits, "describe", describe)
+    requests = _provider(monkeypatch, lambda r: None)
+
+    got = la.build_adapter("openai-compatible", "m", base_url="http://box:8000/v1").complete_json(
+        "s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]} and _asked(requests) == [_USUAL]
+
+
+def test_a_reply_cut_before_it_could_be_used_is_asked_again_for_twice_as_much(
+    monkeypatch, capsys
+) -> None:
+    """Asked again for the same amount, a model that thought its budget away
+    thinks it away again: three attempts, three times the cost, nothing kept."""
+    replies = iter([_cut(), _answer(), _answer()])
+    requests = _provider(monkeypatch, lambda r: None, lambda: next(replies))
+    adapter = la.build_adapter("openai", "gpt-test", api_key="k")
+
+    assert adapter.complete_json("s", "u", _SCHEMA) == {"rows": [1]}
+    assert _asked(requests) == [_USUAL, 2 * _USUAL]
+    assert f"asking again for up to {2 * _USUAL:,} tokens (2 of 3)" in capsys.readouterr().err
+
+    # What it took is where the next request starts.
+    adapter.complete_json("s", "u", _SCHEMA)
+    assert _asked(requests)[2:] == [2 * _USUAL]
+
+
+def test_a_reply_cut_part_way_through_its_answer_is_asked_again_for_more_too(monkeypatch) -> None:
+    replies = iter([[_chunk('{"rows": [1, 2', finish="length")], _answer()])
+    requests = _provider(monkeypatch, lambda r: None, lambda: next(replies))
+
+    got = la.build_adapter("openai", "gpt-test", api_key="k").complete_json("s", "u", _SCHEMA)
+
+    assert got == {"rows": [1]}
+    assert _asked(requests) == [_USUAL, 2 * _USUAL]
+
+
+def test_a_reply_that_was_whole_and_unusable_is_asked_again_for_the_same(monkeypatch) -> None:
+    """It did not run out of room. It wrote something else."""
+    replies = iter([[_chunk("## Findings", finish="stop")], _answer()])
+    requests = _provider(monkeypatch, lambda r: None, lambda: next(replies))
+
+    la.build_adapter("openai", "gpt-test", api_key="k").complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [_USUAL, _USUAL]
+
+
+@pytest.mark.parametrize("by", ["its owner", "its server"])
+def test_a_limit_that_was_stated_is_not_raised_when_a_reply_is_cut(monkeypatch, by) -> None:
+    """Someone who knows said how much there is. More than that is a request
+    the server refuses, or one whoever pays for it did not agree to."""
+    requests = _provider(monkeypatch, lambda r: None, _cut)
+    if by == "its owner":
+        adapter = la.build_adapter("openai", "gpt-test", api_key="k", max_output_tokens=20_000)
+    else:
+        _states(monkeypatch, 200_000, 20_000)
+        adapter = la.build_adapter("openai-compatible", "m", base_url="https://router.example/v1")
+
+    with pytest.raises(RuntimeError, match="no usable JSON in 3 attempts"):
+        adapter.complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests) == [20_000, 20_000, 20_000]
+
+
+def test_more_is_not_asked_for_than_the_window_has_room_for(monkeypatch) -> None:
+    """A window is the question and the answer together. A server that does
+    not refuse the sum writes until the window is full and stops part-way, and
+    a slow one takes an hour to do it."""
+    _states(monkeypatch, 30_000, None)
+    requests = _provider(monkeypatch, lambda r: None, _cut)
+    question = "x" * 28_000  # 10,000 tokens, at the 2.8 characters a pack is sized by
+
+    with pytest.raises(RuntimeError):
+        la.build_adapter("openai-compatible", "m", base_url="http://box:8000/v1").complete_json(
+            "s", question, _SCHEMA)
+
+    first, second, third = _asked(requests)
+    assert first == _USUAL
+    # Raised, to what the question leaves of the window and no further.
+    assert _USUAL < second <= 30_000 - 10_000
+    assert third == second
+
+
+def test_no_less_is_asked_for_than_before_however_little_room_there_is(monkeypatch) -> None:
+    """The room is an estimate, made to err towards too little. It decides how
+    far past the usual amount to go, and never that a request which was being
+    answered should now ask for less."""
+    _states(monkeypatch, 20_000, None)
+    requests = _provider(monkeypatch, lambda r: None, _cut)
+
+    with pytest.raises(RuntimeError):
+        la.build_adapter("openai-compatible", "m", base_url="http://box:8000/v1").complete_json(
+            "s", "x" * 28_000, _SCHEMA)
+
+    assert _asked(requests) == [_USUAL, _USUAL, _USUAL]
+
+
+def test_a_stated_cap_is_asked_for_only_as_far_as_the_question_leaves_room(monkeypatch) -> None:
+    """A model with 100,000 tokens of window and 64,000 of reply, asked a
+    question past half its window and for the whole cap, is asked for more
+    than it holds. Its server refuses a request it answered when every
+    endpoint was asked for 16,384."""
+    _states(monkeypatch, 100_000, 64_000)
+    requests = _provider(monkeypatch, lambda r: None)
+    adapter = la.build_adapter("openai-compatible", "m", base_url="https://router.example/v1")
+
+    adapter.complete_json("s", "x" * 140_000, _SCHEMA)  # 50,000 tokens
+    adapter.complete_json("s", "u", _SCHEMA)
+
+    long_question, short_question = _asked(requests)
+    assert _USUAL < long_question <= 100_000 - 50_000
+    assert short_question == 64_000
+
+
+def test_a_refusal_that_names_the_real_limit_is_asked_again_at_it(monkeypatch) -> None:
+    """The provider is the only party that knows, and says so when it refuses.
+    That is one more way of asking, and what it taught is kept."""
+    def refuse(r):
+        asked = _asked([r])[0]
+        if asked > 32_000:
+            return (f"Error code: 400 - max_tokens is too large: {asked}. This model supports "
+                    f"at most 32000 completion tokens, whereas you provided {asked}.")
+        return None
+
+    requests = _provider(monkeypatch, refuse)
+    adapter = la.build_adapter("openai", "gpt-test", api_key="k", max_output_tokens=40_000)
+
+    assert adapter.complete_json("s", "u", _SCHEMA) == {"rows": [1]}
+    assert _asked(requests) == [40_000, 32_000]
+
+    adapter.complete_json("s", "u", _SCHEMA)
+    assert _asked(requests)[2:] == [32_000]
+
+
+def test_a_limit_is_not_raised_without_end(monkeypatch) -> None:
+    """A server that takes any number and a model that never answers would be
+    asked for twice as much on every attempt, for as long as the adapter lives."""
+    requests = _provider(monkeypatch, lambda r: None, _cut)
+    adapter = la.build_adapter("openai", "gpt-test", api_key="k")
+
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            adapter.complete_json("s", "u", _SCHEMA)
+
+    assert _asked(requests)[:4] == [_USUAL, 2 * _USUAL, 4 * _USUAL, 8 * _USUAL]
+    assert set(_asked(requests)[4:]) == {la._MOST_ON_ITS_OWN} == {8 * _USUAL}
+
+
+def _anthropic(monkeypatch) -> list[dict]:
+    """Stand in for the ``anthropic`` package, and record each request made."""
+    import sys
+    import types
+
+    requests: list[dict] = []
+
+    class _Messages:
+        def create(self, **kwargs):
+            requests.append(kwargs)
+            block = types.SimpleNamespace(
+                type="tool_use", name="emit_structured_output", input={"rows": [1]}
+            )
+            return types.SimpleNamespace(
+                stop_reason="tool_use", content=[block],
+                usage=types.SimpleNamespace(output_tokens=5),
+            )
+
+    class Anthropic:
+        def __init__(self, **kwargs):
+            self.messages = _Messages()
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Anthropic))
+    return requests
+
+
+def test_an_anthropic_endpoint_that_gives_less_is_asked_for_less(monkeypatch) -> None:
+    """A model whose limit is 4,096 refuses a request for 16,384, every time."""
+    requests = _anthropic(monkeypatch)
+
+    la.build_adapter("anthropic", "m", api_key="k", max_output_tokens=4_096).complete_json(
+        "s", "u", _SCHEMA)
+
+    assert requests[0]["max_tokens"] == 4_096
+
+
+def test_an_anthropic_endpoint_that_gives_more_is_asked_for_the_usual(monkeypatch) -> None:
+    """Its reply is asked for whole, and the SDK refuses to wait for a whole
+    reply of more than about 21,000 tokens. Until that reply is streamed, a
+    larger limit is one this request cannot use."""
+    requests = _anthropic(monkeypatch)
+
+    la.build_adapter("anthropic", "m", api_key="k", max_output_tokens=64_000).complete_json(
+        "s", "u", _SCHEMA)
+    la.build_adapter("anthropic", "m", api_key="k").complete_json("s", "u", _SCHEMA)
+
+    assert [r["max_tokens"] for r in requests] == [_USUAL, _USUAL]

@@ -65,6 +65,15 @@ _BY_NAME: tuple[tuple[str, int], ...] = (
 
 _FALLBACK = 16_384
 
+# Characters to a token, for sizing a request to a window. Measured on one real
+# board's seven artifacts, written compactly: 3.09 by two hosted tokenizers.
+# A local model counted four tokens in a hundred more than they did on that
+# board's earlier pack, which puts it near 2.98. Lower than either, because the
+# two ways of being wrong are not alike: a request smaller than it could have
+# been loses a little, and one that does not fit is refused, or cut off
+# part-way through its answer and asked again.
+CHARS_PER_TOKEN = 2.8
+
 # What a provider says when the ceiling is too high. Each pattern's first group
 # is the real limit.
 _REFUSALS: tuple[re.Pattern[str], ...] = (
@@ -73,6 +82,11 @@ _REFUSALS: tuple[re.Pattern[str], ...] = (
     re.compile(r"max_model_len[=: ]+(\d+)"),
     # Anthropic: "max_tokens: 100000 > 64000, which is the maximum allowed"
     re.compile(r"max_tokens:?\s*\d+\s*>\s*(\d+)"),
+    # OpenAI: "max_tokens is too large: 40000. This model supports at most
+    # 32000 completion tokens, whereas you provided 40000." Before the
+    # phrasings below, which take the first number after "max_tokens": here
+    # that is the one that was asked for.
+    re.compile(r"at most\s+(\d+)"),
     # OpenAI-ish phrasings.
     re.compile(r"maximum(?:\s+\w+){0,4}\s+(\d+)\s*(?:output\s*)?tokens"),
     re.compile(r"max(?:imum)?[_ ](?:completion[_ ])?tokens[^0-9]{0,24}(\d+)"),
