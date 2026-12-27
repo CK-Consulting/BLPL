@@ -269,6 +269,7 @@ def give_endpoint(
     auth: str = "vault",
     vision=None,
     tasks: dict | None = None,
+    max_output_tokens: int | None = None,
 ):
     """Configure one endpoint for a user, where the app now keeps them, and
     return its id.
@@ -296,6 +297,7 @@ def give_endpoint(
             base_url=base_url,
             auth=auth,
             vision=vision,
+            max_output_tokens=max_output_tokens,
         )
         s.add(row)
         s.flush()

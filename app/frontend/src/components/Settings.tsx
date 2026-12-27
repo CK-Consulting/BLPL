@@ -184,6 +184,11 @@ function Endpoints({
     await save(data.endpoints.map((e) => (e.id === id ? { ...e, auth } : e)));
   };
 
+  // How much reply it is asked for. Null takes the limit away, and the amount
+  // is worked out again.
+  const setLimit = (id: string, max_output_tokens: number | null) =>
+    save(data.endpoints.map((e) => (e.id === id ? { ...e, max_output_tokens } : e)));
+
   const setVision = async (id: string, vision: boolean) => {
     // Clearing the flag on an endpoint a vision task still routes to would be
     // refused server-side; drop it from those routes here so the message is
@@ -246,6 +251,7 @@ function Endpoints({
           onVision={setVision}
           onAuth={setAuth}
           onRename={rename}
+          onLimit={setLimit}
         />
       ))}
       {adding ? (
@@ -396,6 +402,85 @@ function HeaderEditor({
   );
 }
 
+// The most tokens an endpoint is asked to write in one reply: shown, and a box
+// to change it. The endpoint could always state one and nothing here said so,
+// so a model that thinks before it answers was asked for the amount every
+// endpoint was, spent it thinking, and there was no setting to give it more.
+function OutputLimit({
+  of,
+  limit,
+  onSave,
+}: {
+  // What the limit belongs to, as the controls name it: an endpoint's name.
+  of: string;
+  limit: number | null;
+  /** Resolves to whether it was saved. Null takes the limit away. */
+  onSave: (limit: number | null) => Promise<boolean>;
+}) {
+  // null while the limit is only being shown; the text of the box while it is
+  // being changed.
+  const [draft, setDraft] = useState<string | null>(null);
+  const typed = (draft ?? "").trim();
+  const amount = /^[1-9][0-9]*$/.test(typed) ? Number(typed) : null;
+  // Empty is a thing to save: it takes the limit away.
+  const usable = typed === "" || amount !== null;
+  const help =
+    "The most tokens this endpoint is asked to write in one reply, thinking included. " +
+    "Not set, it is what the endpoint's server states for its model, or 16,384 to start with " +
+    "and more when a reply is cut short. Set it for a model that thinks before it answers and " +
+    "runs out, or to hold a slow model to less.";
+
+  if (draft === null) {
+    return (
+      <div className="row wrap muted small">
+        <span title={help}>
+          Output limit: {limit ? `${limit.toLocaleString("en-US")} tokens` : "not set"}
+        </span>
+        <button
+          className="link"
+          aria-label={`${limit ? "Change" : "Set"} the output limit of ${of}`}
+          title={help}
+          onClick={() => setDraft(limit ? String(limit) : "")}
+        >
+          {limit ? "change" : "set"}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="row"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!usable) return;
+        // Refused, the box stays open with what was typed, under the reason
+        // the save gave.
+        if (await onSave(amount)) setDraft(null);
+      }}
+    >
+      <input
+        autoFocus
+        inputMode="numeric"
+        placeholder="tokens, or empty for none"
+        aria-label={`Output limit for ${of}, in tokens`}
+        title={help}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      <button
+        type="submit"
+        disabled={!usable}
+        title={usable ? "Save this endpoint's output limit" : "A whole number of tokens above zero"}
+      >
+        Save limit
+      </button>
+      <button type="button" className="link" onClick={() => setDraft(null)}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
 function EndpointRow({
   endpoint,
   otherNames,
@@ -407,6 +492,7 @@ function EndpointRow({
   onVision,
   onAuth,
   onRename,
+  onLimit,
 }: {
   endpoint: EndpointConfig;
   /** The names of this person's other endpoints, which a new name may not repeat. */
@@ -420,6 +506,8 @@ function EndpointRow({
   onAuth: (id: string, auth: string) => Promise<void>;
   /** Resolves to whether the new name was saved. */
   onRename: (id: string, name: string) => Promise<boolean>;
+  /** Resolves to whether the limit was saved. Null takes it away. */
+  onLimit: (id: string, limit: number | null) => Promise<boolean>;
 }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -692,6 +780,11 @@ function EndpointRow({
         busy={busy}
         onAdd={addHeader}
         onRemove={removeHeader}
+      />
+      <OutputLimit
+        of={endpoint.name}
+        limit={endpoint.max_output_tokens ?? null}
+        onSave={(limit) => onLimit(endpoint.id, limit)}
       />
     </div>
   );

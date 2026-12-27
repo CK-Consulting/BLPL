@@ -142,6 +142,8 @@ These are the places a new user is most likely to lose data or get stuck.
 | `Settings.tsx` | Add header | Save this header for the endpoint. |
 | `Settings.tsx` | Header chip | Sent with every request to this endpoint. Its value is stored encrypted and is never shown again; add it again to replace it. |
 | `Settings.tsx` | remove (header) | Stop sending this header and forget its value. |
+| `Settings.tsx` | Output limit, set / change | The most tokens this endpoint is asked to write in one reply, thinking included. Not set, it is what the endpoint's server states for its model, or 16,384 to start with and more when a reply is cut short. Set it for a model that thinks before it answers and runs out, or to hold a slow model to less. |
+| `Settings.tsx` | Save limit | Save this endpoint's output limit. Saved empty, the limit is taken away. Disabled, with the reason as its title, while the box holds anything but a whole number of tokens above zero. |
 | `Settings.tsx:730` | reset to default | Restore this task's endpoint order to the default. |
 | `Settings.tsx:934` | Git presets | Fill in the host for this service. |
 | `Settings.tsx:828` | Name this device | A label for this passkey, so you can tell devices apart when removing one. |

@@ -72,6 +72,10 @@ class ResolvedProvider:
     base_url: str = ""
     needs_key: bool = True
     id: str = ""
+    #: The most tokens its owner said it writes in one reply, or None. A run
+    #: is told, so that the pipeline asks for that much and not for the one
+    #: amount it asks of an endpoint it knows nothing about.
+    max_output_tokens: int | None = None
 
     @property
     def key_env(self) -> str:
@@ -128,6 +132,7 @@ def resolve_chain(
                 base_url=ep.base_url,
                 needs_key=ep.needs_key,
                 id=endpoint_id,
+                max_output_tokens=ep.max_output_tokens,
             )
         )
     return chain

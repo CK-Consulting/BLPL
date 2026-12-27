@@ -354,6 +354,10 @@ export type EndpointConfig = {
    *  key, for a server behind a proxy that asks for a credential of its own.
    *  Names only: a value is stored write-only, like a key. */
   headers?: string[];
+  /** The most tokens it is asked to write in one reply, where its owner said.
+   *  Null or absent is "work it out": what its server states for the model,
+   *  else a usual amount that is raised when a reply is cut short. */
+  max_output_tokens?: number | null;
 };
 
 export type Settings = {

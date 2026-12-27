@@ -1789,6 +1789,17 @@ def put_llm_settings(
                 raise HTTPException(
                     status_code=400, detail=f"endpoint id {endpoint_id!r} appears twice"
                 )
+            if e.max_output_tokens is not None and e.max_output_tokens < 1:
+                # Stored, it would be asked of the model by the chat, which
+                # takes what an endpoint declares as it stands, and shown on
+                # the settings screen as the endpoint's limit.
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"endpoint {e.name!r}: max_output_tokens is {e.max_output_tokens}; "
+                        "it is a number of tokens above zero, or left out to be worked out"
+                    ),
+                )
             endpoints[endpoint_id] = appconfig.Endpoint(
                 name=e.name,
                 kind=e.kind,
@@ -9093,6 +9104,13 @@ def _inject_llm_env(
                 # Named only where there are some, so every other entry reads
                 # as it always has.
                 **({"headers_env": rp.headers_env} if rp.id in with_headers else {}),
+                # How much reply the endpoint gives, where its owner said. The
+                # chat has asked for that much all along; a run was never told,
+                # and asked every endpoint for the same 16,384.
+                **(
+                    {"max_output_tokens": rp.max_output_tokens}
+                    if rp.max_output_tokens and rp.max_output_tokens > 0 else {}
+                ),
             }
             for rp in chain
         ]

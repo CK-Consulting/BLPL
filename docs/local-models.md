@@ -209,6 +209,31 @@ on the panel. A local server started with a small context therefore decides
 how much of the evidence the hosted reviewers beside it see, and the panel's
 report says when it did.
 
+## How much reply a model is asked for
+
+Every request says the most tokens the model may write, and a model that
+thinks before it answers spends that budget on thinking first. Each endpoint
+has its own figure, **Output limit** on its row in Settings.
+
+- **Set**, it is the most any request to that endpoint asks for, in the chat
+  and in a pipeline run, and nothing raises it.
+- **Not set**, a pipeline request asks for what the endpoint's server states
+  for the model, which a router such as OpenRouter does. A server that states
+  nothing, or gives its whole window as the figure, is asked for 16,384, and
+  for twice as much when a reply is cut short at that, as far as its window
+  has room beside the question.
+
+Two kinds differ in a pipeline run. An `ollama` endpoint is sent no limit
+there, so the server's own setting decides. An `anthropic` endpoint is asked
+for 16,384 at most, whatever it gives: its reply is read whole, which holds
+it to that. A lower limit is honoured.
+
+There are two reasons to set it for a server of your own. A model that thinks
+and runs out needs more, or its thinking turned off (a model name can do
+that; see above). And a slow one is worth holding to less: a model that
+writes five tokens a second takes most of an hour to spend 16,384, and as
+long again when it is asked a second time.
+
 ## Getting large files onto the Thor
 
 Two facts measured on this network, both worth knowing before waiting hours:
