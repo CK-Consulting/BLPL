@@ -516,3 +516,24 @@ def test_a_route_is_refused_when_the_board_cannot_be_measured(monkeypatch, tmp_p
 
     assert result.ok is False
     assert "could not be measured" in _report(tmp_path / "r.json")["reason"]
+
+
+def test_the_nets_with_a_zone_are_read_on_any_layers_and_unknown_is_not_none(tmp_path):
+    """What Stage 8 asks before it believes a "plane split": does this net
+    have a plane at all. ``plane_layers`` cannot answer it: it says {} for a
+    board it could not read, and it passes over a zone drawn on several
+    layers at once, and either would excuse a finding about a real plane."""
+    pcb = tmp_path / "b.kicad_pcb"
+    pcb.write_text('(kicad_pcb\n'
+                   '  (zone (net 1) (net_name "GND") (layers "F.Cu" "B.Cu"))\n'   # one zone on two layers
+                   '  (zone (net "VBAT") (layer "In2.Cu"))\n'                     # KiCad 10: the net by name
+                   '  (zone (net 0) (net_name "") (layer "F.Cu") (keepout (tracks not_allowed)))\n'
+                   '  (zone (net 3) (net_name "VCC_3V3") (layer "F.Cu") (keepout (copperpour not_allowed)))\n'  # no copper
+                   '  (zone (net 0) (net_name "") (layer "B.Cu")))\n')            # copper on no net
+    assert autoroute.zone_nets(pcb) == {"GND", "VBAT"}
+    assert autoroute.plane_layers(pcb) == {"VBAT": ["In2.Cu"]}                     # as it was
+    pcb.write_text("(kicad_pcb)")
+    assert autoroute.zone_nets(pcb) == set()
+    pcb.write_text("(kicad_pcb (zone")
+    assert autoroute.zone_nets(pcb) is None and autoroute.plane_layers(pcb) == {}
+    assert autoroute.zone_nets(tmp_path / "none.kicad_pcb") is None

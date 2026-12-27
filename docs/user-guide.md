@@ -1107,6 +1107,7 @@ The tool prints the authoritative severity for each finding; only errors make `d
 | `LC-007` | Lifecycle audit not run (no distributor credentials). |
 | `TE-001` | Test-point coverage; see `test_points.policy`. |
 | `RS-001` | Undriven rail. An emitter defect on a net with a power input pin. On a net that only has a rail's name (a divider tap called `VBAT_SENSE`) it is a design finding: accept it with that reason, or rename the net. |
+| `PS-002` | Plane split. `expected` on a net with no copper zone, which has no plane to split; a design finding on a net that is poured. |
 | `ZC-001` to `ZC-011` | Controlled-impedance setup problems; all but `ZC-004` are errors and block release. |
 
 ---
