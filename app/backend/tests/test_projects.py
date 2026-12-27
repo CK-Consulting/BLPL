@@ -148,6 +148,108 @@ def test_pull_brings_down_a_remote_commit(tmp_path: Path, projects: Projects) ->
     assert (projects.project_dir("dev04") / "new.md").is_file()
 
 
+# -- the commit log ---------------------------------------------------------
+
+
+def _edit_and_commit(projects: Projects, d: Path, text: str, message: str) -> None:
+    (d / "design.md").write_text(text)
+    projects.commit_all(d.name, message, identity=IDENT)
+
+
+def test_the_log_lists_commits_newest_first_and_says_which_origin_has(
+    tmp_path: Path, projects: Projects
+) -> None:
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    _edit_and_commit(projects, d, "# design\none\n", "first local edit")
+    _edit_and_commit(projects, d, "# design\ntwo\n", "second local edit")
+
+    log = projects.log("dev04")
+    assert log["branch"] == "main" and log["more"] is False
+    assert [c["subject"] for c in log["commits"]] == [
+        "second local edit", "first local edit", "initial"]
+    # What the strip counts as "not pushed", commit by commit.
+    assert [c["pushed"] for c in log["commits"]] == [False, False, True]
+    newest = log["commits"][0]
+    assert newest["author"] == "Test"
+    assert len(newest["sha"]) == 40 and newest["sha"].startswith(newest["short"])
+    assert 7 <= len(newest["short"]) < 40
+    # ISO 8601 with its offset, so the browser can say it in the reader's zone.
+    assert newest["date"][4] == "-" and "T" in newest["date"]
+    # A name and nothing else of the author's: no address in what members read.
+    assert "test@example.com" not in str(log)
+
+    projects.push("dev04")
+    assert [c["pushed"] for c in projects.log("dev04")["commits"]] == [True, True, True]
+
+
+def test_the_log_stops_at_its_limit_and_says_there_is_more(tmp_path: Path, projects: Projects) -> None:
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    _edit_and_commit(projects, d, "# design\none\n", "first local edit")
+    _edit_and_commit(projects, d, "# design\ntwo\n", "second local edit")
+
+    two = projects.log("dev04", limit=2)
+    assert [c["subject"] for c in two["commits"]] == ["second local edit", "first local edit"]
+    assert two["more"] is True
+    assert projects.log("dev04", limit=3)["more"] is False
+    # A limit nobody meant is brought into range, not passed to git.
+    assert len(projects.log("dev04", limit=0)["commits"]) == 1
+    assert len(projects.log("dev04", limit=10_000)["commits"]) == 3
+
+
+def test_the_log_of_a_project_with_no_remote_says_nothing_about_pushed(projects: Projects) -> None:
+    d = projects.init_local("scratch", identity=IDENT)
+    _edit_and_commit(projects, d, "# scratch\n", "a local edit")
+    log = projects.log("scratch")
+    assert log["commits"] and all(c["pushed"] is None for c in log["commits"])
+
+
+def test_the_log_of_a_repository_with_no_commit_is_empty(projects: Projects) -> None:
+    d = projects.root / "unborn"
+    d.mkdir(parents=True)
+    _git(d, "init", "-b", "main")
+    assert projects.log("unborn") == {"branch": "main", "commits": [], "more": False}
+
+
+def test_a_subject_is_one_line_whatever_it_holds(tmp_path: Path, projects: Projects) -> None:
+    """The fields are cut on bytes no subject can hold, not on a character a
+    commit message is free to use."""
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    _edit_and_commit(projects, d, "# design\none\n", "fix | the \"R1\" value; see <notes>\n\nand a body")
+    (newest, _) = projects.log("dev04")["commits"]
+    assert newest["subject"] == 'fix | the "R1" value; see <notes>'
+
+
+def test_a_remote_with_a_problem_is_not_evidence_of_what_was_pushed(
+    tmp_path: Path, projects: Projects
+) -> None:
+    """Status measures nothing against an origin that pushes somewhere other
+    than it fetches from, and the log does not either: "pushed" would be a
+    statement about a repository the push never reaches."""
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    _edit_and_commit(projects, d, "# design\none\n", "a local edit")
+    _git(d, "config", "--add", "remote.origin.pushurl", f"file://{remote}")
+    _git(d, "config", "--add", "remote.origin.pushurl", f"file://{tmp_path / 'elsewhere.git'}")
+    assert projects.status("dev04").remote_problem
+    assert [c["pushed"] for c in projects.log("dev04")["commits"]] == [None, None]
+
+
+def test_a_branch_origin_has_never_seen_marks_only_what_origin_lacks(
+    tmp_path: Path, projects: Projects
+) -> None:
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    _git(d, "checkout", "-q", "-b", "rework")
+    _edit_and_commit(projects, d, "# design\nrework\n", "start the rework")
+    log = projects.log("dev04")
+    assert log["branch"] == "rework"
+    assert [(c["subject"], c["pushed"]) for c in log["commits"]] == [
+        ("start the rework", False), ("initial", True)]
+
+
 def test_operations_on_a_non_git_dir_are_rejected(projects: Projects) -> None:
     projects.project_dir("plain")  # resolves, but never gets a .git
     (projects.root / "plain").mkdir()

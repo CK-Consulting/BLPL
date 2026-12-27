@@ -1115,6 +1115,64 @@ class Projects:
                          has_remote=has_remote, remote_name=remote_name, remote_url=remote_url,
                          unpublished=unpublished, remote_problem=remote_problem)
 
+    # -- log -----------------------------------------------------------------
+
+    #: The most commits one answer lists. The log is read to see what was done
+    #: lately; anything older is a question for git itself.
+    LOG_MAX = 200
+
+    def log(self, name: str, *, limit: int = 30, checkout: Path | None = None) -> dict:
+        """The newest commits of the checked-out branch, newest first.
+
+        Each says whether origin has it, measured as ``status`` measures
+        ``ahead``: against origin's copy of this branch when there is one, else
+        against everything origin has (a branch never pushed, whose older
+        commits came from a branch that was). ``pushed`` is None where that
+        cannot be said: no remote, or a remote ``status`` reports a problem
+        with, whose tracking refs are not evidence of what a push would reach.
+
+        A commit gives its author's name and not the address: the log is read
+        by every member of the project, and the name is what tells them who.
+        """
+        d = self._checkout(name, checkout)
+        limit = max(1, min(self.LOG_MAX, int(limit)))
+        branch = self._git(d, "branch", "--show-current").strip()
+        # An unborn branch has no HEAD to log from, and that is a state to
+        # report on, as it is for status.
+        if not self._git_allow_fail(d, "rev-parse", "--verify", "--quiet", "HEAD"):
+            return {"branch": branch, "commits": [], "more": False}
+
+        lacking: set[str] | None = None
+        if self._primary_remote(d) is not None:
+            try:
+                for op in ("fetch", "push"):
+                    self._single_destination(d, op)
+            except ProjectError:
+                pass
+            else:
+                published = f"refs/remotes/{self.REMOTE}/{branch}"
+                if branch and self._git_allow_fail(d, "rev-parse", "--verify", "--quiet", published):
+                    spec = [f"{published}..HEAD"]
+                else:
+                    spec = ["HEAD", "--not", f"--remotes={self.REMOTE}"]
+                lacking = set(self._git_allow_fail(d, "rev-list", *spec).split())
+
+        # Cut on bytes git writes for us and no subject can hold: a commit
+        # message is free to use any character a separator could be. One more
+        # than asked for, to know whether there is more without counting all.
+        out = self._git(d, "log", f"-n{limit + 1}", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e")
+        commits = []
+        for record in out.split("\x1e"):
+            fields = record.strip("\n").split("\x1f")
+            if len(fields) != 5:
+                continue
+            sha, short, author, date, subject = fields
+            commits.append({
+                "sha": sha, "short": short, "subject": subject, "author": author, "date": date,
+                "pushed": None if lacking is None else sha not in lacking,
+            })
+        return {"branch": branch, "commits": commits[:limit], "more": len(commits) > limit}
+
     # -- diff ----------------------------------------------------------------
 
     def diff(

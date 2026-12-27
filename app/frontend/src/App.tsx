@@ -75,6 +75,9 @@ const WORKFLOW: { stage: Stage; tab?: TabId; label: string; name: string; hint: 
   { stage: "ship", label: "Ship", name: "Ship", hint: "Build the package a fab quotes from" },
 ];
 import { Preflight } from "./components/Preflight";
+import { GitHistoryButton } from "./components/GitHistory";
+import { Popout } from "./components/Popout";
+import { parsePopout } from "./popout";
 import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
 import { ReleasePanel } from "./components/ReleasePanel";
@@ -123,9 +126,14 @@ export default function App() {
   // reopening whatever was last open quietly puts someone else's shared design
   // on screen because you happened to look at it on Friday.
   const [open, setOpen] = useState<string | null>(null);
+  // An address that names one view of one project (popout.ts) is that view
+  // and nothing else. Read once: nothing in the app changes the path.
+  const [popout] = useState(() => parsePopout(window.location.pathname));
   return (
     <AuthGate>
-      {open === null ? (
+      {popout ? (
+        <Popout {...popout} />
+      ) : open === null ? (
         <Dashboard onOpen={setOpen} />
       ) : (
         <Workspace projectId={open} onLeave={() => setOpen(null)} />
@@ -894,6 +902,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                     Ship, and are neither: what came in and what changed are
                     about the repository, like the row they now sit under. */}
                 <div className="repo-views" role="group" aria-label="Repository" hidden={!phone && railCollapsed}>
+                  <GitHistoryButton projectId={selected} reloadToken={reloadToken + gitToken} />
                   {repoViews.map((v) => (
                     <button
                       key={v.id}

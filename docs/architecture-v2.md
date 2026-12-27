@@ -331,7 +331,7 @@ and file contents keep the UNTRUSTED framing they have today.
   - Files: `fs/list|stat|read|write|mkdir|delete|rename`.
   - `quarantine/accept_upload`: the pipeline's own quarantine, so PDF
     inspection and ClamAV run in the workspace.
-  - Git: `git/status|diff|commit|remote_of|recoverable|pull|push`. These run the
+  - Git: `git/status|diff|log|commit|remote_of|recoverable|pull|push`. These run the
     backend's own `projects.py`, which is stdlib only and is copied into the
     image beside the agent, so git behaves identically.
   - Runs: `runs` (start), `runs/<id>?offset=` (log and exit) and
