@@ -216,6 +216,29 @@ def test_git_status_reports_clean_after_clone(tmp_path, client) -> None:
     assert st["branch"] == "main" and st["dirty"] is False and st["has_remote"] is True
 
 
+def test_the_commit_log_is_served_newest_first_with_what_origin_lacks(tmp_path, client) -> None:
+    sign_in(client)
+    remote = _seed_remote(tmp_path)
+    client.post("/api/projects/clone", json=clone_body("dev04", remote))
+    # An editor save commits itself, and manual pushing keeps it here.
+    w = client.put("/api/projects/dev04/files/design.md", json={"content": "# design\nmore\n"})
+    assert w.status_code == 200 and w.json()["committed"] is True
+
+    r = client.get("/api/projects/dev04/git/log")
+    assert r.status_code == 200, r.text
+    log = r.json()
+    assert log["branch"] == "main" and log["more"] is False
+    assert [(c["subject"], c["pushed"]) for c in log["commits"]] == [
+        ("edit: design.md", False), ("init", True)]
+    assert log["commits"][0]["author"] == "Test Cloner"
+    # The address a commit carries is not part of what the log serves.
+    assert "cloner@example.com" not in r.text
+
+    one = client.get("/api/projects/dev04/git/log", params={"limit": 1}).json()
+    assert len(one["commits"]) == 1 and one["more"] is True
+    assert client.get("/api/projects/dev04/git/log", params={"limit": "many"}).status_code == 422
+
+
 def test_init_creates_a_project_pointed_at_its_remote(client) -> None:
     # It used to create a local-only project, whose one copy was this server.
     sign_in(client)

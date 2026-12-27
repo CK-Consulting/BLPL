@@ -76,8 +76,8 @@ logger = logging.getLogger("blpl.wsagent")
 
 # The protocol this agent speaks, reported by /health. Raised with every verb
 # the control plane may call that an older agent does not have, and equal to
-# agentclient.PROTOCOL in the same image. 2: /fs/read_range.
-VERSION = 2
+# agentclient.PROTOCOL in the same image. 2: /fs/read_range. 3: /git/log.
+VERSION = 3
 MAX_BODY = 160 * 1024 * 1024  # an upload's cap plus headroom
 # The most one ranged read returns: a large file goes out as a run of these.
 READ_RANGE_MAX = 8 * 1024 * 1024
@@ -1281,6 +1281,9 @@ class Agent:
     def git_diff(self, b: dict) -> dict:
         return self.git.diff("", checkout=self._checkout_path(b))
 
+    def git_log(self, b: dict) -> dict:
+        return self.git.log("", limit=int(b.get("limit", 30)), checkout=self._checkout_path(b))
+
     def git_remote_of(self, b: dict) -> dict:
         return {"url": self.git.remote_of("", operation=b.get("operation", ""),
                                           checkout=self._checkout_path(b))}
@@ -1451,6 +1454,7 @@ _JSON_ROUTES = {
     "/fs/list": Agent.fs_list, "/fs/stat": Agent.fs_stat, "/fs/mkdir": Agent.fs_mkdir,
     "/fs/delete": Agent.fs_delete, "/fs/rename": Agent.fs_rename,
     "/git/status": Agent.git_status, "/git/diff": Agent.git_diff,
+    "/git/log": Agent.git_log,
     "/git/remote_of": Agent.git_remote_of, "/git/commit": Agent.git_commit,
     "/git/recoverable": Agent.git_recoverable, "/git/pull": Agent.git_pull,
     "/git/push": Agent.git_push, "/git/hold": Agent.git_hold,

@@ -38,6 +38,7 @@ def test_a_non_member_gets_404_not_403(unlocked, second_user):
 
     for path in (
         "/api/projects/mine/git/status",
+        "/api/projects/mine/git/log",
         "/api/projects/mine/files",
         "/api/projects/mine/members",
         "/api/projects/mine/runs",

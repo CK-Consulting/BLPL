@@ -50,6 +50,10 @@ vi.mock("./components/ProjectControls", () => ({
   },
   ProjectSync: ({ compact }: { compact?: boolean }) => <div>{compact ? "commit status, folded" : "commit status"}</div>,
 }));
+vi.mock("./components/GitHistory", () => ({
+  GitHistory: () => null,
+  GitHistoryButton: ({ projectId }: { projectId: string }) => <button>history of {projectId}</button>,
+}));
 vi.mock("./components/IncomingFiles", () => ({ IncomingFiles: () => <div>incoming view</div> }));
 vi.mock("./components/DiffView", () => ({ DiffView: () => <div>changes view</div> }));
 vi.mock("./components/Outputs", () => ({ Outputs: () => <div>outputs view</div> }));
@@ -451,7 +455,12 @@ describe("the left of a wide screen", () => {
     expect(column).not.toBeNull();
     expect(column).toContainElement(side());
     expect(column).toContainElement(repo());
-    expect(within(repo()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Incoming files", "Changes"]);
+    expect(within(repo()).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      // The repository's history first, for this project, then its two views.
+      "history of tag",
+      "Incoming files",
+      "Changes",
+    ]);
     // Out of the stage tabs: neither is a stage of the work.
     expect(tabOrder()).not.toContain("Changes");
     expect(tabOrder()).not.toContain("Incoming files");

@@ -233,6 +233,42 @@ def test_commit_and_push_go_through_the_agent(client, via_agent):
     assert main.PROJECTS_ROOT.exists()
 
 
+def test_the_commit_log_comes_through_the_agent(client, via_agent):
+    sign_in(client)
+    client.post("/api/projects/init", json=init_body("scratch"))
+    client.put("/api/projects/scratch/files/design.md", json={"content": "# d\n"})
+    served = via_agent.served
+    r = client.get("/api/projects/scratch/git/log", params={"limit": 5})
+    assert r.status_code == 200, r.text
+    assert via_agent.served > served
+    log = r.json()
+    assert log["commits"][0]["subject"] == "edit: design.md"
+    assert log["commits"][0]["author"] == "Test Creator"
+    # Manual pushing (init_body): the edit has not left this server.
+    assert log["commits"][0]["pushed"] is False
+
+
+def test_an_older_agent_has_no_commit_log_and_the_answer_says_so(client, via_agent, monkeypatch):
+    """A workspace an older backend started runs an agent with no /git/log
+    until it is replaced (agentclient.PROTOCOL). Asked its version first, it
+    is not sent a verb it would answer with a bare 404; the caller is told
+    what is the matter and that waiting mends it."""
+    from app.sandbox import agent as agent_mod
+
+    def no_route(self, b):
+        raise agent_mod.AgentError(404, "no route POST /git/log", "notfound")
+
+    monkeypatch.setattr(agent_mod, "VERSION", 2)
+    monkeypatch.setattr(agent_mod.Agent, "git_log", no_route, raising=False)
+    sign_in(client)
+    client.post("/api/projects/init", json=init_body("scratch"))
+    r = client.get("/api/projects/scratch/git/log")
+    assert r.status_code == 503, r.text
+    assert "workspace" in r.json()["detail"] and "no route" not in r.text
+    # The rest of the git row is not taken down with it.
+    assert client.get("/api/projects/scratch/git/status").status_code == 200
+
+
 def test_a_folder_is_made_through_the_agent(client):
     sign_in(client)
     client.post("/api/projects/init", json=init_body("scratch"))
@@ -370,6 +406,7 @@ def test_the_migrated_routes_need_no_project_mount(client, monkeypatch, via_agen
             "data": {"meta": _json.dumps([{"kind": "reference"}])}}),
         ("get", "/api/projects/scratch/git/status", {}),
         ("get", "/api/projects/scratch/git/diff", {}),
+        ("get", "/api/projects/scratch/git/log", {}),
         ("post", "/api/projects/scratch/git/commit", {"json": {"message": "m"}}),
         ("post", "/api/projects/scratch/files/move", {"json": {"path": "power", "to": "psu"}}),
         ("put", "/api/projects/scratch/llm-ignore", {"json": {"path": "psu/notes.yaml",

@@ -92,7 +92,7 @@ NETWORK_TIMEOUT_S = 690.0
 # same image). It is part of every workspace's spec, so raising it marks a
 # workspace started by an older backend stale, to be replaced once idle; until
 # then a caller asks AgentClient.version() before using a newer verb.
-PROTOCOL = 2
+PROTOCOL = 3
 
 
 class AgentClient:
@@ -204,6 +204,9 @@ class AgentClient:
 
     def git_diff(self, checkout: str) -> dict:
         return self.call("/git/diff", {"checkout": checkout})
+
+    def git_log(self, checkout: str, limit: int) -> dict:
+        return self.call("/git/log", {"checkout": checkout, "limit": limit})
 
     def git_remote_of(self, checkout: str, operation: str) -> str:
         return self.call("/git/remote_of", {"checkout": checkout,

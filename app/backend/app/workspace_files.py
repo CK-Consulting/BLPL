@@ -577,6 +577,26 @@ def git_diff(checkout: Path) -> dict:
             raise
 
 
+def git_log(checkout: Path, limit: int) -> dict:
+    with agent(checkout) as c:
+        if c.version() < 3:
+            # A workspace an older backend started, not yet replaced
+            # (agentclient.PROTOCOL): its agent has no log, and would answer
+            # the verb with a bare 404. It is replaced as soon as nothing is
+            # using it, so this is a state that ends by itself; say so.
+            raise HTTPException(
+                status_code=503,
+                detail="This project's workspace was started before commit history "
+                       "could be read. It is restarted once nothing is running in it; "
+                       "try again then.")
+        try:
+            return c.git_log(str(checkout), limit)
+        except AgentCallError as exc:
+            if exc.kind == "project":
+                raise ProjectError(str(exc)) from exc
+            raise
+
+
 def remote_of(checkout: Path, operation: str) -> str:
     with agent(checkout) as c:
         try:

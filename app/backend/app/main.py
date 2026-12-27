@@ -4670,6 +4670,21 @@ def git_diff(project_id: str, user: User = Depends(require_onboarded),
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/projects/{project_id}/git/log")
+def git_log(project_id: str, limit: int = 30, user: User = Depends(require_onboarded),
+    session: Session = Depends(session_scope)) -> dict:
+    """The newest commits of the caller's checkout, newest first, each with
+    whether origin has it: what the git row's history shows. Read from the
+    caller's own checkout, as status is, so it is their branch's history."""
+    checkout = _project_dir(session, user, project_id, agent_ready=workspace_files.enabled())
+    try:
+        if workspace_files.enabled():
+            return workspace_files.git_log(checkout, limit)
+        return projects.log(project_id, limit=limit, checkout=checkout)
+    except ProjectError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/projects/{project_id}/git/pull")
 def git_pull(project_id: str, user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope),

@@ -271,7 +271,7 @@ On a wide screen the workspace has a header that carries the workflow, a left co
 - Drag the borders between panes to resize them; double-click a border to reset it. **Chat agent panel**, at the right above the view, shows or hides the chat. These choices are remembered in your browser.
 - Tabs that do not fit fold into **More ▾**.
 - Above every tab, **Ask chat agent about this** puts a reference to what you are looking at into the chat box (it never sends by itself).
-- On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. The header has no workflow buttons there: the run controls and the run history are tabs of View like the rest. Settings, sharing, new project, the KiCad link, the git row, **Incoming files** and **Changes** live under More.
+- On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. The header has no workflow buttons there: the run controls and the run history are tabs of View like the rest. Settings, sharing, new project, the KiCad link, the git row, **Commit history**, **Incoming files** and **Changes** live under More.
 
 ### Header
 
@@ -304,7 +304,13 @@ At the top of the left column, above the side panel, a strip shows the project's
 
 **Pull** and **Commit + Push** do what they say; Commit asks for a message.
 
-Under them, **Incoming files** and **Changes** open those views in the centre. They are about the repository, not a stage of the work, so no stage is lit in the header while one is showing.
+Under them, three buttons about the repository:
+
+- **Commit history** opens a small panel over the view, without leaving the tab you are on: the branch, the remote and its address, how the branch stands against the remote (commits not pushed, commits to pull, never pushed, or the reason the remote could not be asked), whether there are uncommitted changes, and the latest 30 commits, newest first. Each commit shows its short hash (hover for the full one), its subject, who wrote it and when, in your own time zone. A commit the remote does not have yet is marked **not pushed**. **Refresh** reads it all again. Escape, the `×`, or a click anywhere else closes it.
+- The arrow in the panel's corner opens the same thing **in a browser tab of its own**, at an address you can keep or put on a second screen (`/view/<project>/git`). That tab is not told when the repository changes, so use its **Refresh**. It asks for sign-in and the passphrase like the rest of the app.
+- **Incoming files** and **Changes** open those views in the centre. They are about the repository, not a stage of the work, so no stage is lit in the header while one is showing.
+
+If a project's workspace was started before this version, the panel shows the branch and remote and says the commits cannot be read yet. The workspace is replaced once nothing is running in it, and the commits appear then.
 
 When the left column is collapsed the strip folds to a single `⎇` mark. A dot on it means something in the table above wants attention (uncommitted changes, commits not pushed, a failed push, a remote that needs fixing, no commit identity), and its tooltip says what. Clicking it opens the column again.
 

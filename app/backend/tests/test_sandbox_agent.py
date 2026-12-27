@@ -299,6 +299,9 @@ def test_git_through_the_agent(ag, projects, tmp_path):
     c.write(B(projects), "design.md", b"# board v2\n")
     assert c.git_recoverable(B(projects)) == set()  # changed: no longer restorable as-is
     assert "design.md" in str(c.git_diff(B(projects)))
+    log = c.git_log(B(projects), 10)
+    assert [x["subject"] for x in log["commits"]] == ["edit: design.md"]
+    assert log["commits"][0]["author"] == "Ada Lovelace" and log["commits"][0]["pushed"] is False
 
     url = c.git_remote_of(B(projects), "push")
     assert url == f"file://{remote}"

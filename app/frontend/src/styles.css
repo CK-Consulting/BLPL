@@ -2036,6 +2036,66 @@ button.primary:hover:not(:disabled) {
   background: var(--warn);
 }
 
+/* --- Commit history and git info (GitHistory.tsx) ---
+   A panel under the git row's button, over whatever is below it, and the same
+   content on a page of its own (Popout.tsx). The panel is as wide as it needs
+   to be to read a commit's subject, which is wider than the column it opens
+   from, so it is placed from the column's left edge and laid over the view. */
+.repo-views { position: relative; }
+.git-history { display: inline-flex; }
+.git-history-pop {
+  position: absolute;
+  top: calc(100% + .3rem);
+  left: .5rem;
+  z-index: 60;
+  width: min(34rem, calc(100vw - 1.5rem));
+  max-height: min(70vh, 42rem);
+  overflow: auto;
+  padding: .6rem .8rem .8rem;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  font-size: 13px;
+}
+.git-history-head { display: flex; align-items: center; gap: .4rem; margin-bottom: .5rem; }
+.git-history-head strong { flex: 1; }
+.git-history-head .link { font-size: 18px; line-height: 1; color: var(--muted); }
+.pop-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.pop-out:hover { background: var(--hover); color: var(--ink); }
+.git-history-body .mono { font-family: ui-monospace, monospace; }
+.git-history-body .small { font-size: 12px; }
+.git-history-error { color: var(--danger); margin: .3rem 0; }
+.git-facts { list-style: none; margin: 0 0 .7rem; padding: 0; display: grid; gap: .25rem; }
+.git-facts li { display: grid; grid-template-columns: 7.5rem 1fr; gap: .5rem; align-items: baseline; }
+.git-fact-name { color: var(--muted); font-size: 12px; }
+.git-remote-url { overflow-wrap: anywhere; }
+.git-commits-head { display: flex; align-items: baseline; justify-content: space-between; padding-top: .5rem; border-top: 1px solid var(--line-subtle); }
+.git-commits { list-style: none; margin: .3rem 0 .4rem; padding: 0; }
+.git-commit { padding: .35rem 0; border-bottom: 1px solid var(--line-subtle); }
+.git-commit:last-child { border-bottom: 0; }
+.git-commit-line { display: flex; align-items: baseline; gap: .5rem; }
+.git-commit-hash { font: 12px ui-monospace, monospace; color: var(--muted); flex: 0 0 auto; }
+.git-commit-subject { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.git-commit-line .badge { flex: 0 0 auto; font-size: 11px; white-space: nowrap; }
+.git-commit-meta { font-size: 12px; margin-top: .1rem; }
+
+/* --- One view on a page of its own (Popout.tsx) --- */
+.app.popout > header { gap: .6rem; }
+.popout-home { display: inline-flex; color: inherit; }
+.popout-project { font-weight: 600; color: var(--ink); }
+.popout-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.popout-body { display: block; overflow: auto; padding: 1rem 1.25rem; }
+.popout-body > .git-history-body { max-width: 52rem; font-size: 13.5px; }
+
 /* --- A view of the centre that is a panel, not a document: the run controls
    and the run history. They were drawn for the side column, and a row of
    options the width of the screen is no easier to read, so they keep a
