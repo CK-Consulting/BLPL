@@ -862,6 +862,178 @@ def test_the_adjudicator_can_fold_near_duplicates() -> None:
     assert merged[0]["merged_summaries"] == ["U1 decoupling capacitor is missing entirely"]
 
 
+def test_one_problem_rated_differently_by_two_reviewers_is_put_to_the_adjudicator() -> None:
+    """One reviewer calls it an error and the other a warning. Only pairs of
+    one severity were compared, so on one board a clearance the router had
+    relaxed, reported by two reviewers in nearly the same words, stayed two
+    findings raised by one reviewer each."""
+    asked: list[tuple[str, str]] = []
+
+    def same(a, b):
+        asked.append((a["severity"], b["severity"]))
+        return True
+
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(rule="clearance-relaxed", sev="warning",
+                                     summary="the router relaxed the hole clearance to 0.15 mm")]),
+            _panelist("b", [_finding(rule="unqualified-clearance", sev="error",
+                                     summary="hole clearance was relaxed from 0.25 mm to 0.15 mm")]),
+        ],
+        adjudicator=same,
+    )
+
+    assert asked == [("warning", "error")]
+    (finding,) = merged
+    assert finding["sources"] == ["a/m", "b/m"] and finding["agreement"] == "2/2"
+    # The finding is as severe as the reviewer that thought worst of it, and
+    # says who rated it what: they agreed on the problem, not on its weight.
+    assert finding["severity"] == "error"
+    assert finding["rated"] == {"a/m": "warning", "b/m": "error"}
+
+
+def test_a_third_reviewer_joining_a_finding_keeps_every_rating() -> None:
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(rule="one", sev="info")]),
+            _panelist("b", [_finding(rule="two", sev="warning")]),
+            _panelist("c", [_finding(rule="three", sev="info")]),
+        ],
+        adjudicator=lambda a, b: True,
+    )
+
+    (finding,) = merged
+    assert finding["severity"] == "warning"
+    assert finding["rated"] == {"a/m": "info", "b/m": "warning", "c/m": "info"}
+
+
+def test_reviewers_that_rated_a_finding_alike_leave_no_note_of_it() -> None:
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(rule="decoupling-missing")]),
+            _panelist("b", [_finding(rule="no-decoupling")]),
+        ],
+        adjudicator=lambda a, b: True,
+    )
+
+    (finding,) = merged
+    assert "rated" not in finding and finding["severity"] == "warning"
+
+
+def test_the_pair_alike_in_most_ways_is_compared_first() -> None:
+    """In their words, in the parts they name and in what each reviewer called
+    the rule. Pairs were ordered by the larger of words and parts, so two
+    findings that named the same parts and had nothing else in common came
+    before two that were a little alike in every way. Comparisons are capped,
+    and the order decides which pairs a run that reaches the cap leaves out:
+    on one board the ten pairs that were one finding were spread as far as
+    82nd of 85 proposed, and by all three together were in the first 43."""
+    asked: list[tuple[str, str]] = []
+
+    def never(a, b):
+        asked.append((a["rule_id"], b["rule_id"]))
+        return False
+
+    rp.merge(
+        [
+            _panelist("a", [_finding(rule="via-in-pad-untented",
+                                     summary="vias in pads are open and will wick solder",
+                                     components=("U1", "C10", "R15", "U7"))]),
+            _panelist("b", [
+                # The same parts and nothing else in common.
+                _finding(rule="thermal-margin",
+                         summary="regulator heat spreads into nearby passives",
+                         components=("U1", "C10", "R15", "U7")),
+                # Half the parts, some of the words, most of the rule's name.
+                _finding(rule="via-in-pad-handoff",
+                         summary="vias in pads need filling or solder will wick",
+                         components=("U1", "C10")),
+            ]),
+        ],
+        adjudicator=never,
+    )
+
+    assert asked == [
+        ("via-in-pad-untented", "via-in-pad-handoff"),
+        ("via-in-pad-untented", "thermal-margin"),
+    ]
+
+
+def test_the_same_two_findings_are_not_compared_twice() -> None:
+    """A finding that has taken another in stands for both. A third finding
+    proposed against each of the two was compared with the one that remained
+    once for each: seven of 56 comparisons on one board were a question
+    already answered, and each counts toward the most a run may make."""
+    asked: list[tuple[str, str]] = []
+
+    def same(a, b):
+        asked.append((a["rule_id"], b["rule_id"]))
+        return "thermal" in a["rule_id"] and "thermal" in b["rule_id"]
+
+    tally: dict = {}
+    merged = rp.merge(
+        [
+            _panelist("a", [_finding(rule="stale-pin-map", summary="U1 pin map in the BOM is stale",
+                                     components=("U1", "U2"))]),
+            _panelist("b", [_finding(rule="thermal-u1", summary="U1 runs hot at full load",
+                                     components=("U1", "U2"))]),
+            _panelist("c", [_finding(rule="u1-thermal", summary="U1 runs hot at full load today",
+                                     components=("U1", "U2"))]),
+        ],
+        adjudicator=same, tally=tally,
+    )
+
+    assert asked == [("thermal-u1", "u1-thermal"), ("stale-pin-map", "thermal-u1")]
+    assert len(merged) == 2
+    assert (tally["proposed"], tally["compared"], tally["not_compared"]) == (3, 2, 0)
+
+
+def test_the_adjudicator_is_shown_each_finding_whole(monkeypatch) -> None:
+    """Rule, parts, summary, evidence and what to do about it. Shown the two
+    summaries alone and told to answer false when unsure, a reviewer kept
+    apart two findings that cited the same line of the same report and asked
+    for the same fix, because their one-line summaries stressed different
+    things. Twelve of fifteen such pairs on one board stayed apart."""
+    from blpl.agent import dispatch
+
+    seen: dict = {}
+
+    class Adapter:
+        def complete_json(self, system, user, schema):
+            seen.update(system=system, user=json.loads(user), schema=schema)
+            return {"why": "one report line, one fix", "same": True}
+
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **kw: Adapter())
+    a = _finding(rule="no-inrush-limit", summary="nothing limits inrush into the bulk capacitors",
+                 components=("F1", "C1"), evidence="the BOM has no soft-start part",
+                 recommendation="add a soft-start or confirm the fuse's pulse rating")
+    b = _finding(rule="fuse-inrush", sev="info", summary="a fast fuse feeds 200 uF directly",
+                 components=("F1", "C1", "Q1"), evidence="F1 and C1 to C3 in the BOM",
+                 recommendation="check the fuse's I2t against the charging pulse")
+
+    assert dispatch._make_adjudicator({"kind": "openai", "model": "m"})(a, b) is True
+
+    assert seen["user"] == {
+        "a": {"rule": "no-inrush-limit", "parts": ["F1", "C1"],
+              "summary": "nothing limits inrush into the bulk capacitors",
+              "evidence": "the BOM has no soft-start part",
+              "recommendation": "add a soft-start or confirm the fuse's pulse rating"},
+        "b": {"rule": "fuse-inrush", "parts": ["F1", "C1", "Q1"],
+              "summary": "a fast fuse feeds 200 uF directly",
+              "evidence": "F1 and C1 to C3 in the BOM",
+              "recommendation": "check the fuse's I2t against the charging pulse"},
+    }
+    # What makes two findings one, and what does not make them two.
+    question = " ".join(seen["system"].split())
+    assert "one line on a list of things to fix would cover both" in question
+    assert "how severe they think it is" in question
+    assert "adds a detail or a further point" in question
+    assert "When you cannot tell, answer false" in question
+    # Every property required: a hosted API in strict mode refuses a schema
+    # with an optional one before the model reads anything.
+    assert sorted(seen["schema"]["required"]) == sorted(seen["schema"]["properties"]) == ["same", "why"]
+
+
 def test_an_adjudicator_that_declines_leaves_both_findings() -> None:
     merged = rp.merge(
         [

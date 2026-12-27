@@ -144,11 +144,20 @@ raised is kept and labelled single-source, which is usually the one the others
 missed. Grouping is deterministic code; only near-duplicates go to a cheap
 adjudicator, which may fold two findings together or decline, and cannot delete.
 
-A pair of findings is put to the adjudicator when the two have the same
-severity, come from different reviewers, and share a tenth of the words of
-their summaries or a third of the parts they name. The adjudicator is the last
-routed reviewer that answered. At most 60 pairs are compared in a run, the
-likeliest first, and an adjudicator that fails is not asked again. The report
+A pair of findings is put to the adjudicator when the two come from different
+reviewers and share a tenth of the words of their summaries or a third of the
+parts they name, whatever severity each reviewer gave. The adjudicator is shown
+each finding whole (rule, parts, summary, evidence and recommendation) and
+asked whether one line on a list of things to fix would cover both: wording,
+which evidence is cited, severity, and one finding saying more than the other
+do not make them two. Reviewers that agree on a finding and rated it
+differently leave it at the worst of their ratings, with each reviewer's own
+under `rated`.
+
+The adjudicator is the last routed reviewer that answered. At most 60 pairs
+are compared in a run, likeliest first: the pair most alike in words, in parts
+and in what each reviewer called the rule, taken together. No two findings are
+compared twice, and an adjudicator that fails is not asked again. The report
 records how it went under `adjudication`: who compared, and how many pairs were
 proposed, compared, found the same and left uncompared. When pairs were left,
 the line under the reviewers says so: two findings listed separately may then

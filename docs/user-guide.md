@@ -840,7 +840,7 @@ The fab banner on the Reports tab is computed from placeholders and emitter defe
 
 ### The review panel
 
-If several endpoints are routed to `review_panel`, each reviews the same evidence pack and the findings are merged with attribution. Agreement ranks a finding; it never suppresses one. A finding raised by only one reviewer is kept and labelled single-source, and it is often the one the others missed.
+If several endpoints are routed to `review_panel`, each reviews the same evidence pack and the findings are merged with attribution. Agreement ranks a finding; it never suppresses one. A finding raised by only one reviewer is kept and labelled single-source, and it is often the one the others missed. Two reviewers that describe one problem are counted as agreeing on it even when they rate it differently; the finding is then listed at the worse rating.
 
 The line under the reviewers says when the panel is short: a reviewer that did not answer, with its reason, and a reviewer some of whose findings could not be read and were left out. It also says when the evidence was cut to fit the reviewer with the smallest context window, with which artifact was cut and by how much; every reviewer is shown the same cut evidence. And it says when similar findings could not all be compared with each other, in which case two findings listed separately may be the same one and the corroborated count is the least it could be. A reviewer listed with no findings and no such note read the board and found nothing.
 
