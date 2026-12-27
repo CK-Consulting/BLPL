@@ -194,17 +194,9 @@ def _write_rules(rules_panel, sitting, pipeline: Path, board: str | None, review
 
 
 def _make_adjudicator(entry: dict):
+    from blpl.agent import review_panel
     from blpl.core import llm_adapter
 
-    schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["same"],
-        "properties": {
-            "same": {"type": "boolean"},
-            "why": {"type": "string"},
-        },
-    }
     key_env = entry.get("key_env") or ""
     adapter = llm_adapter.build_adapter(
         entry.get("provider") or entry.get("kind"),
@@ -217,12 +209,7 @@ def _make_adjudicator(entry: dict):
 
     def adjudicate(a: dict, b: dict) -> bool:
         result = adapter.complete_json(
-            "Two reviewers of the same board wrote these findings. Answer only whether they "
-            "describe the SAME underlying problem, such that fixing one fixes the other. "
-            "When unsure, answer false: leaving a duplicate on the report costs a reader a "
-            "moment, and wrongly merging loses a finding.",
-            json.dumps({"a": a["summary"], "b": b["summary"]}, indent=2),
-            schema,
+            review_panel.SAME_FINDING, review_panel.side_by_side(a, b), review_panel.SAME_SCHEMA,
         )
         return bool(result.get("same"))
 

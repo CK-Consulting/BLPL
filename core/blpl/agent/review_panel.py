@@ -731,9 +731,25 @@ def _similar(a: dict, b: dict) -> float:
     return len(sa & sb) / len(sa | sb)
 
 
-# Above this, two findings in the same severity are proposed to the adjudicator
-# as possibly-the-same. Below it they stay separate. The threshold is only ever
-# a *proposal*: nothing merges on similarity alone.
+def _same_rule(a: dict, b: dict) -> float:
+    """Overlap of the words in what each reviewer called the rule.
+
+    Reviewers make the name up, so it is never a reason to propose a pair, but
+    two that saw one problem often call it nearly the same thing:
+    ``pin-map-stale`` and ``stale-pin-map``.
+    """
+    ra, rb = (
+        frozenset(w for w in _WORD.findall(f["rule_id"].lower()) if w not in _STOP and len(w) >= 2)
+        for f in (a, b)
+    )
+    if not ra or not rb:
+        return 0.0
+    return len(ra & rb) / len(ra | rb)
+
+
+# Above this, two findings are proposed to the adjudicator as possibly-the-same.
+# Below it they stay separate. The threshold is only ever a *proposal*: nothing
+# merges on similarity alone.
 #
 # It was 0.6, which two models writing about one problem do not come near. On
 # one board's 45 findings from two reviewers the most alike of 454 pairs shared
@@ -754,6 +770,57 @@ _SAME_PARTS = 1 / 3
 _MOST_COMPARISONS = 60
 
 _SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
+
+# What the adjudicator is asked of a pair, and what it is shown of each.
+#
+# It was shown the two summaries and told to answer false when unsure. A
+# summary is one line, and two reviewers put different things in theirs: of
+# fifteen pairs on one board that read as one finding (the same line of the
+# same report cited, the same fix asked for), it called three the same. Shown
+# the whole of each and told what does not make two findings two, the same
+# reviewer called ten of them the same, and still kept apart all twelve pairs
+# tried that shared parts and were about different things. The five it left
+# were one finding that covered more than the other, which is arguable.
+SAME_FINDING = """Two reviewers of the same board each wrote one of these findings, without \
+seeing the other's. Say whether they are the same finding: the same problem, or the same \
+thing left unverified, on the same parts or nets, so that one line on a list of things to fix \
+would cover both.
+
+They are the same when their subject is the same and they differ only in wording, in which \
+part of the evidence they cite, in how severe they think it is, or in that one of them adds a \
+detail or a further point the other does not make.
+
+They are different when their subjects are different parts, different nets or different \
+faults, even if they name some of the same parts; and when doing what one recommends would \
+leave the subject of the other untouched.
+
+When you cannot tell, answer false. Give your reason in a sentence, then the answer."""
+
+# Both required, which is what a hosted API in strict mode takes (see
+# FINDINGS_SCHEMA). The reason comes first so that it is given before the
+# answer and not made to fit it.
+SAME_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["why", "same"],
+    "properties": {
+        "why": {"type": "string"},
+        "same": {"type": "boolean"},
+    },
+}
+
+
+def side_by_side(a: dict, b: dict) -> str:
+    """Two findings as the adjudicator is shown them."""
+    def shown(finding: dict) -> dict:
+        return {
+            "rule": finding["rule_id"],
+            "parts": list(finding["components"]),
+            "summary": finding["summary"],
+            "evidence": finding.get("evidence", ""),
+            "recommendation": finding.get("recommendation", ""),
+        }
+    return json.dumps({"a": shown(a), "b": shown(b)}, indent=2)
 
 
 def merge(
@@ -829,23 +896,42 @@ def _share_a_reviewer(a: dict, b: dict) -> bool:
     return bool(set(a["sources"]) & set(b["sources"]))
 
 
+def _ratings(finding: dict) -> dict[str, str]:
+    """What each reviewer of a finding rated it."""
+    return finding.get("rated") or dict.fromkeys(finding["sources"], finding["severity"])
+
+
 def _proposals(findings: list[dict]) -> list[tuple[int, int]]:
     """The pairs worth asking about, likeliest first.
 
     Never two findings that have a reviewer in common. A reviewer that wrote
     two findings did not think them one, and putting them together would add
     no second reviewer to either.
+
+    Whatever each was rated. Only pairs of one severity were proposed, and two
+    reviewers that see one problem often weigh it differently: a clearance the
+    router had relaxed was an error to one and a warning to the other, in
+    nearly the same words, and the two were never compared.
     """
     scored: list[tuple[float, int, int]] = []
     for i, a in enumerate(findings):
         for j in range(i + 1, len(findings)):
             b = findings[j]
-            if b["severity"] != a["severity"] or _share_a_reviewer(a, b):
+            if _share_a_reviewer(a, b):
                 continue
             words, parts = _similar(a, b), _same_parts(a, b)
             if words < _SIMILARITY and parts < _SAME_PARTS:
                 continue
-            scored.append((max(words, parts), i, j))
+            # Likeliest first is the pair alike in the most ways together, and
+            # what each reviewer called the rule is one of them. By the larger
+            # of words and parts, two findings that named the same parts and
+            # had nothing else in common came before two a little alike in
+            # every way: on one board the ten pairs that were one finding were
+            # spread as far as 82nd of 85 proposed, and by the three together
+            # all ten were in the first 43. That run stayed under
+            # _MOST_COMPARISONS either way; the order decides what a run that
+            # reaches it leaves uncompared.
+            scored.append((words + parts + _same_rule(a, b), i, j))
     scored.sort(key=lambda t: (-t[0], t[1], t[2]))
     return [(i, j) for _, i, j in scored]
 
@@ -877,10 +963,19 @@ def _adjudicate(
             i = into[i]
         return i
 
+    # Pairs compared and found to be two findings.
+    apart: set[tuple[int, int]] = set()
+
     for i, j in pairs:
         i, j = sorted((kept(i), kept(j)))
         if i == j:
             # Settled by the comparisons before it: both are one finding now.
+            continue
+        if (i, j) in apart:
+            # And so is this. A finding that has taken another in stands for
+            # both, so a third proposed against each of the two comes here once
+            # for each: seven of 56 comparisons on one board were a question
+            # already answered.
             continue
         finding, other = findings[i], findings[j]
         if _share_a_reviewer(finding, other):
@@ -901,9 +996,17 @@ def _adjudicate(
             continue
         tally["compared"] += 1
         if not same:
+            apart.add((i, j))
             continue
         tally["merged"] += 1
         into[j] = i
+        rated = {**_ratings(finding), **_ratings(other)}
+        if len(set(rated.values())) > 1:
+            # They agree on the problem and not on its weight. The finding is
+            # as severe as the reviewer that thought worst of it, and says who
+            # rated it what.
+            finding["rated"] = rated
+            finding["severity"] = min(rated.values(), key=lambda s: _SEVERITY_RANK.get(s, 3))
         for src in other["sources"]:
             if src not in finding["sources"]:
                 finding["sources"].append(src)
