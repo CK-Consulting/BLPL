@@ -42,7 +42,8 @@ class Rule:
 RULES: tuple[Rule, ...] = (
     Rule("P7", "Reverse polarity on every power input", "protection-circuits"),
     Rule("P6", "ESD on every external line and touchable metal", "protection-circuits"),
-    Rule("P5", "Overcurrent: a fuse or resettable fuse on every supply", "protection-circuits", True),
+    Rule("P5", "Overcurrent: each source limited, and what limits a short on each rail",
+         "protection-circuits", True),
     Rule("P4", "Overvoltage on the input", "protection-circuits"),
     Rule("P3", "Inductive kickback on every switched coil", "protection-circuits"),
     Rule("P2", "Battery and charging", "protection-circuits", True),

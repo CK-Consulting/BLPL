@@ -127,6 +127,34 @@ def test_the_rules_themselves_are_shown(tmp_path: Path) -> None:
         assert f"{rule.id}: {rule.title}" in pack.text, rule.id
 
 
+def test_overcurrent_is_judged_by_each_source_and_what_limits_each_rail() -> None:
+    """Not by counting fuses. The check asked "what limits current on a dead
+    short?" while its sign-off row asked for a PTC or eFuse on every rail, so
+    of two reviewers reading one board with a fuse at its only source and a
+    converter whose data sheet states its short-circuit limit, one passed the
+    rule and one called a gap, and both could quote the rule for it."""
+    _, text = rules._rule_text("protection-circuits")
+    # Wrapped lines: the words are what is asserted, not where they break.
+    check = " ".join(text[text.index("### #5 Overcurrent"):text.index("### #4 Overvoltage")].split())
+    row = next(line for line in text.splitlines() if line.startswith("| 5 | Overcurrent |"))
+
+    # A source is limited where it enters, and a rail says what limits its short.
+    assert "**Each source**" in check and "**Each rail behind it**" in check
+    # A part's own limit is an answer when its data sheet states it ...
+    assert "counts when its data sheet states it" in check
+    # ... and a guess still is not.
+    assert "probably folds back" in check
+    # Where a limiter on the rail itself is called for, and where it is not.
+    for when in ("more than one source", "leaves the board", "cannot carry"):
+        assert when in check, when
+    assert "does not need one on every rail" in check
+    # The sign-off row asks for the same thing as the check.
+    assert "per rail" not in row
+    assert "at each source" in row and "what limits a short" in row
+    assert next(r for r in design_rules.RULES if r.id == "P5").title == (
+        "Overcurrent: each source limited, and what limits a short on each rail")
+
+
 def _review_skill() -> str:
     return (Path(rules.__file__).resolve().parent.parent
             / "skills" / "rules-review" / "SKILL.md").read_text(encoding="utf-8")
@@ -658,7 +686,8 @@ def test_every_rule_is_reported_in_the_order_the_skills_give_them(monkeypatch, t
     assert [r["id"] for r in report["rules"]] == IDS
     p5 = _rule(report, "P5")
     assert (p5["title"], p5["skill"], p5["blocking"]) == (
-        "Overcurrent: a fuse or resettable fuse on every supply", "protection-circuits", True)
+        "Overcurrent: each source limited, and what limits a short on each rail",
+        "protection-circuits", True)
 
 
 def test_reviewers_that_agree_give_the_rule_their_status(monkeypatch, tmp_path: Path) -> None:

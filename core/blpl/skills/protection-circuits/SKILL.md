@@ -89,10 +89,29 @@ artifacts — not from memory of what the design "probably" has:
   defense — permanent is what you want when the alternative is fire.
   Size it for the traces and wiring behind it, not for the load (21
   rules): the fuse must open before the copper does.
-- **BLPL check**: trace each rail from source (VBUS, VBAT, VSYS, 3V3) —
-  what limits current on a dead short? "The regulator probably folds
-  back" is not an answer found in the BOM. Rails leaving the board
-  (sub-board power over receptacles) count double: users short those.
+- **BLPL check**: judge it by where fault current can come from and what
+  stops it, not by counting fuses. How much protection a board needs
+  follows from its parts and from the design as a whole.
+  - **Each source** (a cell, VBUS, an adapter, a rail arriving from
+    another board): a BOM row limits or interrupts what that source can
+    drive into a dead short anywhere behind it. A fuse, PTC or eFuse where
+    the source enters, or a protected cell whose protection is cited.
+  - **Each rail behind it** (VSYS, 3V3, a switched rail): say what limits
+    a short on that rail and cite it. The current limit or short-circuit
+    protection of the converter or load switch feeding the rail counts
+    when its data sheet states it and the project cites it ("U3 limits a
+    shorted output to 1.2 A, data sheet section 7.3"). "The regulator
+    probably folds back" is not an answer found in the BOM. A rail fed
+    through a part with no limit of its own (a plain FET, a ferrite, a
+    trace) has only what is upstream of it, and that part must open before
+    the thinnest copper on the rail does.
+  - **A PTC or eFuse on the rail itself** is called for where one limiter
+    upstream cannot do the job: the rail has more than one source (USB and
+    a battery, a backup supply), it leaves the board (sub-board power over
+    a receptacle: users short those), or its copper or wiring cannot carry
+    what the part at the source lets through. A board with one source and
+    a few rails behind parts that limit themselves does not need one on
+    every rail.
 
 ### #4 Overvoltage & transients — power inputs and USB-C
 - **Failure**: the 12 V junk-drawer adapter that fits your 5 V jack;
@@ -260,7 +279,7 @@ and here is the BOM row / doc statement that proves it":
 |---|---|---|
 | 7 | Reverse polarity | P-FET/ideal-diode row on each power input |
 | 6 | ESD | ESD diode row at every exposed connector, power pins included |
-| 5 | Overcurrent | PTC/eFuse row per rail; one-time fuse on safety-critical rails |
+| 5 | Overcurrent | Fuse, PTC, eFuse or protected-cell row at each source; for each rail behind it, what limits a short, cited (the feeding part's stated limit, or the rail's own PTC/eFuse where it has a second source, leaves the board, or its copper cannot carry what the source lets through); one-time fuse on safety-critical rails |
 | 4 | Overvoltage | TVS row at power entries + OVP for sustained faults, PD worst-case checked |
 | 3 | Kickback | Flyback diode row at every coil (or datasheet-verified integrated driver, noted) |
 | 2 | Battery | Protected cell noted in BOM; charger termination matches cell; charger thermistor pin reaches a thermistor on the cell; UN38.3 planned |
