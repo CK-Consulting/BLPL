@@ -222,6 +222,25 @@ def test_a_subject_is_one_line_whatever_it_holds(tmp_path: Path, projects: Proje
     assert newest["subject"] == 'fix | the "R1" value; see <notes>'
 
 
+def test_a_subject_holding_a_separator_byte_is_still_one_commit(tmp_path: Path, projects: Projects) -> None:
+    """Git allows any byte but NUL in a message, the ASCII unit and record
+    separators included. Cut on those, a commit whose subject held one came
+    back as too few or too many fields and was dropped without a word: a
+    repository with one such commit read as "No commits yet" (Codex, PR #217).
+    """
+    remote = _make_remote(tmp_path)
+    d = projects.clone("dev04", f"file://{remote}", "main")
+    before = len(projects.log("dev04")["commits"])
+    odd = "one\x1ftwo\x1ethree"
+    _edit_and_commit(projects, d, "# design\none\n", odd)
+    _edit_and_commit(projects, d, "# design\ntwo\n", "after it")
+    commits = projects.log("dev04")["commits"]
+    assert [c["subject"] for c in commits[:2]] == ["after it", odd]
+    assert len(commits) == before + 2
+    # Whole records: every field of the odd one is its own.
+    assert len(commits[1]["sha"]) == 40 and commits[1]["author"] and commits[1]["date"]
+
+
 def test_a_remote_with_a_problem_is_not_evidence_of_what_was_pushed(
     tmp_path: Path, projects: Projects
 ) -> None:

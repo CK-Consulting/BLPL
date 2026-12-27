@@ -1157,16 +1157,24 @@ class Projects:
                     spec = ["HEAD", "--not", f"--remotes={self.REMOTE}"]
                 lacking = set(self._git_allow_fail(d, "rev-list", *spec).split())
 
-        # Cut on bytes git writes for us and no subject can hold: a commit
-        # message is free to use any character a separator could be. One more
-        # than asked for, to know whether there is more without counting all.
-        out = self._git(d, "log", f"-n{limit + 1}", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e")
+        # Framed with NUL, between fields and (-z) after each commit: the one
+        # byte no commit message and no author name can hold. The ASCII
+        # separators this used first are ordinary bytes to git, so a subject
+        # holding one made a record of the wrong length, which was dropped
+        # without a word (Codex, PR #217). Counted off five at a time and not
+        # split per record, so an empty subject is a field like any other.
+        # One more than asked for, to know whether there is more without
+        # counting all.
+        out = self._git(d, "log", "-z", f"-n{limit + 1}", "--format=%H%x00%h%x00%an%x00%aI%x00%s")
+        fields = out.split("\x00")
+        if fields and fields[-1].strip() == "":
+            fields.pop()  # after the last commit's terminator
+        if len(fields) % 5:
+            raise ProjectError("git log answered in a shape that could not be read")
         commits = []
-        for record in out.split("\x1e"):
-            fields = record.strip("\n").split("\x1f")
-            if len(fields) != 5:
-                continue
-            sha, short, author, date, subject = fields
+        for i in range(0, len(fields), 5):
+            sha, short, author, date, subject = fields[i : i + 5]
+            sha = sha.strip()
             commits.append({
                 "sha": sha, "short": short, "subject": subject, "author": author, "date": date,
                 "pushed": None if lacking is None else sha not in lacking,
