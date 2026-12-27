@@ -586,19 +586,28 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         {tab === "edit" && openFile && destinationFor(openFile) === "pdf" && (
           <PdfView projectId={selected} path={openFile.path} />
         )}
-        {tab === "edit" && !(openFile && destinationFor(openFile) === "pdf") && (
-          <FileView
-            projectId={selected}
-            onSaved={refresh}
-            reloadToken={reloadToken}
-            path={
-              openFile && destinationFor(openFile) === "text" ? openFile.path : null
-            }
-            renamedFrom={renamedFrom}
-            onDirtyChange={setEditorDirty}
-            onSavingChange={setEditorSaving}
-            saveHandle={editorSave}
-          />
+        {/* Mounted whatever view is showing, like the run controls. The draft
+            is the editor's own state, so a view that took its place took the
+            draft with it, without a word. That was true of every tab; it
+            became pressing when the run controls and the run history became
+            tabs, because starting a run is what one does in the middle of an
+            edit (Codex, PR #214). Hidden, it still reports unsaved work, so
+            leaving the project asks first from any view. */}
+        {!(openFile && destinationFor(openFile) === "pdf") && (
+          <div className="viewer-keep" hidden={tab !== "edit"}>
+            <FileView
+              projectId={selected}
+              onSaved={refresh}
+              reloadToken={reloadToken}
+              path={
+                openFile && destinationFor(openFile) === "text" ? openFile.path : null
+              }
+              renamedFrom={renamedFrom}
+              onDirtyChange={setEditorDirty}
+              onSavingChange={setEditorSaving}
+              saveHandle={editorSave}
+            />
+          </div>
         )}
         {tab === "kicad" && openFile && (
           <KicadFileView projectId={selected} path={openFile.path} />

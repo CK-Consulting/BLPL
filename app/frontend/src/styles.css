@@ -2041,6 +2041,9 @@ button.primary:hover:not(:disabled) {
    options the width of the screen is no easier to read, so they keep a
    measure. */
 .viewer-pane { overflow: auto; padding: .8rem 1rem; }
+/* The editor, kept while another view is showing (App.tsx). In the way of
+   nothing: the editor inside lays itself out as it did as a direct child. */
+.viewer-keep { display: flex; flex-direction: column; }
 .viewer-pane > .panel { max-width: 52rem; }
 
 /* --- The chat panel's own button, beside "Ask chat agent about this" --- */

@@ -27,7 +27,17 @@ vi.mock("./components/StageRunner", () => ({
 vi.mock("./components/RunHistory", () => ({ RunHistory: () => <div>runs</div> }));
 vi.mock("./components/Visualizer", () => ({ DesignView: () => <div>design view</div> }));
 vi.mock("./components/FileView", () => ({
-  FileView: ({ path }: { path: string | null }) => <div>editor {path ?? "empty"}</div>,
+  // Counts, standing in for an unsaved draft: an editor that was unmounted
+  // comes back at 0.
+  FileView: ({ path }: { path: string | null }) => {
+    const [n, setN] = useState(0);
+    return (
+      <div>
+        <span>editor {path ?? "empty"}</span>
+        <button onClick={() => setN(n + 1)}>draft {n}</button>
+      </div>
+    );
+  },
   useUnsavedGuard: () => ({ guard: (go: () => void) => go(), dialog: null }),
 }));
 vi.mock("./components/LaunchKicad", () => ({ LaunchKicad: () => <a>Open in KiCad</a> }));
@@ -271,6 +281,29 @@ describe("the header on a wide screen", () => {
     expect(stage("Run pipeline")).toHaveAttribute("aria-selected", "false");
     await userEvent.click(stage("Run pipeline"));
     expect(shown("run output 1")).toBe(true);
+  });
+
+  it("keeps the editor and its draft while another view is showing", async () => {
+    // The editor's draft is its own state. Starting a run is what one does in
+    // the middle of an edit, and the run controls are a view of the centre
+    // now: a view that took the editor's place would take the draft with it
+    // (Codex, PR #214).
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    const header = await screen.findByRole("banner");
+    await userEvent.click(screen.getByText("open board.md"));
+    expect(shown("editor board.md")).toBe(true);
+    await userEvent.click(screen.getByText("draft 0"));
+
+    for (const name of ["Run pipeline", "Run history", "Build"]) {
+      await userEvent.click(within(header).getByRole("tab", { name }));
+      expect(shown("editor board.md")).toBe(false);
+    }
+    await userEvent.click(viewTab("Reports"));
+    expect(shown("editor board.md")).toBe(false);
+
+    await userEvent.click(viewTab("View/Edit"));
+    expect(shown("editor board.md")).toBe(true);
+    expect(screen.getByText("draft 1")).toBeInTheDocument();
   });
 
   it("unmounts the run history, which polls, when it is not the view showing", async () => {
