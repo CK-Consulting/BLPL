@@ -145,6 +145,23 @@ describe("the Outputs tab", () => {
   });
 });
 
+describe("the Outputs tab before any run", () => {
+  it("says where a run is started, by the name that place has", async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true, status: 200, statusText: "OK",
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ runs: [], unrecorded: [] }),
+      text: async () => "",
+    })) as unknown as typeof fetch;
+    render(<Outputs projectId="p" board={null} reloadToken={0} />);
+
+    // The run controls are a tab of the centre, not a section on the left.
+    const empty = await screen.findByText(/Nothing yet/);
+    expect(empty.textContent).toMatch(/Run pipeline/);
+    expect(empty.textContent).not.toMatch(/on the left/);
+  });
+});
+
 describe("JsonTree", () => {
   it("pages a long list instead of drawing all of it", async () => {
     render(<JsonTree data={Array.from({ length: 450 }, (_, i) => `v${i}`)} />);

@@ -16,7 +16,7 @@ From nothing to a reviewed board in the web app. Each step links to the full sec
 4. **Write the design** in a `.md` file: a BOM table, one pinout table per IC and connector with the refdes in its heading, and a Connections table for the passives. The chat can draft it with you, starting from a block diagram. [Template](#start-from-this-template)
 5. **Check it.** Open **Preflight** and fix every error. Read every warning.
 6. **Describe the board.** Wrench > **Board**: outline, layers, net classes. **Save board config** writes `project.yaml`. [More](#projectyaml-everything-that-is-not-markdown)
-7. **Run it.** Rail > **Pipeline** > **Pipeline**, `stage0` to `stage8`, **Run pipeline**. If Stage 3 stops, give the named IC a pinout. [More](#running-the-pipeline)
+7. **Run it.** **Run** in the header > **Pipeline**, `stage0` to `stage8`, **Run pipeline**. If Stage 3 stops, give the named IC a pinout. [More](#running-the-pipeline)
 8. **Read the result.** **Board** shows the board; **Reports** shows the review. Fix `design` findings in your markdown, report `emitter` findings, and enable whatever an `expected` finding says is missing. [More](#reading-the-results)
 9. **Release.** When Reports says no blockers, **Release** > **Build release package** (tick **Look up LCSC part numbers** for JLCPCB, **Include ODB++ package as a .zip file** if your fab takes ODB++, and **Export CircuitHub design package** for a CircuitHub quote) and download `release_<date-time>.zip`. [More](#from-a-reviewed-board-to-a-fab-order)
 
@@ -237,7 +237,7 @@ The panel has two views of the same file. **Common** has the outline, stackup, n
 
 ### 6. Run the pipeline
 
-In the left rail open **Pipeline**, choose **Pipeline**, from `stage0` to `stage8`, and press **Run pipeline**. Watch the progress bar and log. Then open **Board** to see the result and **Reports** to read the review.
+Press **Run** in the header (it opens the **Run pipeline** tab), choose **Pipeline**, from `stage0` to `stage8`, and press **Run pipeline**. Watch the progress bar and log. Then open **Board** to see the result and **Reports** to read the review.
 
 ---
 
@@ -245,31 +245,33 @@ In the left rail open **Pipeline**, choose **Pipeline**, from `stage0` to `stage
 
 ### The layout
 
-On a wide screen the workspace has an icon column, a side panel, the viewer and the chat:
+On a wide screen the workspace has a header that carries the workflow, a left column (the git row over the side panel), the viewer and the chat:
 
 ```
-┌──┬────────────┬──────────────────────────────────────┬────────────┐
-│  │ Workflow:  Design | Build | Verify | Ship      Jump to view ⌘K │
-├──┼────────────┼──────────────────────────────────────┼────────────┤
-│▣ │ Side panel │  Viewer tabs                         │  Chat      │
-│▣ │ (one of    │  Board | Schematic | Preflight | ... │            │
-│▣ │ Explorer,  │                                      │            │
-│▣ │ Boards,    ├──────────────────────────────────────┤            │
-│▣ │ Pipeline,  │  Status: Pipeline logs | Preflight   │            │
-│▣ │ Runs)      │                                      │            │
-└──┴────────────┴──────────────────────────────────────┴────────────┘
+┌───────────────────────────────────────────────────────────────────────┐
+│ ← ▣ / project ⚙ │ Design Build Run History Verify Ship │ Jump ⌘K   …  │
+├───────────────┬──────────────────────────────────────┬────────────────┤
+│ ⎇ main  Pull  │  Viewer tabs, grouped by stage       │  Chat          │
+│ Commit + Push │  Preflight View/Edit │ BOM ... │ Run │                │
+│ Incoming Chgs │                                      │                │
+├──┬────────────┤                                      │                │
+│▣ │ Side panel │                                      │                │
+│▣ │ (Explorer  ├──────────────────────────────────────┤                │
+│  │ or Boards) │  Status: Pipeline logs | Preflight   │                │
+└──┴────────────┴──────────────────────────────────────┴────────────────┘
 ```
 
-- **Icon column.** The top four icons choose what the side panel shows: **Explorer** (the board list and the files), **Boards**, **Pipeline** and **Runs**. Clicking the icon of the panel that is showing collapses the side panel; clicking any icon brings it back. The last two icons open the Modules and Release tabs.
-- **A run keeps going when you look elsewhere.** The Pipeline panel keeps its live output while another panel is showing or the side panel is collapsed, so you can open a file in the middle of a run and come back to the log.
-- **Workflow bar.** Design, Build, Verify and Ship each jump to the first tab of that stage of the work. The tabs themselves stay in one order.
-- **Jump to view** (Ctrl+K, or ⌘K on a Mac) opens a list of every tab to type into.
+- **Workflow, in the header.** **Design**, **Build**, **Run**, **History**, **Verify** and **Ship**, in the order the work goes. Design, Build, Verify and Ship open that stage's tabs on the tab you last used there (the first time: Preflight, BOM, Reports, Release). **Run** opens the run controls and **History** the run history. On a narrower window the labels fold away and the icons stay; hover one for its name and what it holds.
+- **Tabs, grouped by stage.** The tabs stay in one order, with a line where one stage's tabs end and the next begin: Design (Preflight, View/Edit), Build (BOM, Lifecycle, Modules, Board, Schematic, and KiCad while a KiCad file is open), Run (Run pipeline, Run history, Pipeline Outputs), Verify (Pipeline Outputs, Reports), Ship (Release). The tabs of the stage you are in are at full strength with an accent line under them, the same line that marks that stage's button in the header; the others are dimmed and still one click away, and clicking one moves you to its stage. Pipeline Outputs belongs to Run and to Verify, and stays under the one you reached it from.
+- **Left column.** The git row (see [The git strip](#the-git-strip)) and under it the side panel, which says which board and which file. Two icons choose what the side panel shows: **Explorer** (the board list and the files) and **Boards & mates**. Clicking the icon of the panel that is showing collapses the column; clicking either icon, or the git mark the row folds to, brings it back.
+- **A run keeps going when you look elsewhere.** The Run pipeline tab keeps its live output while another tab is showing, so you can open a file in the middle of a run and come back to the log.
+- **Jump to view** (Ctrl+K, or ⌘K on a Mac) opens a list of every view to type into, Incoming files and Changes included.
 - **Status drawer.** Under the viewer, collapsed until you open it: the run history or Preflight, without leaving the tab you are on. If that view is already open elsewhere the drawer says where, not a second copy.
 - **Colour scheme.** The menu in the header (also on the project list and in the admin interface) offers five: Solder Mask Dark, Graphite Dark, Drafting Daylight, Warm Lab Light, and Classic, the look the app had before the others. The choice is remembered in your browser. Diagrams keep their own dark background in a light scheme.
-- Drag the borders between panes to resize them; double-click a border to reset it. The chat icon in the header shows or hides the chat. These choices are remembered in your browser.
+- Drag the borders between panes to resize them; double-click a border to reset it. **Chat agent panel**, at the right above the view, shows or hides the chat. These choices are remembered in your browser.
 - Tabs that do not fit fold into **More ▾**.
 - Above every tab, **Ask chat agent about this** puts a reference to what you are looking at into the chat box (it never sends by itself).
-- On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. Settings, sharing, new project and the KiCad link live under More.
+- On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. The header has no workflow buttons there: the run controls and the run history are tabs of View like the rest. Settings, sharing, new project, the KiCad link, the git row, **Incoming files** and **Changes** live under More.
 
 ### Header
 
@@ -279,13 +281,16 @@ On a wide screen the workspace has an icon column, a side panel, the viewer and 
 | Project picker | Switch project. A `⚠` marks a project with a problem. |
 | Wrench | **Project settings**: Board, Task routing, Git, Library policy, Auto-lock. |
 | Active board (multi-board projects) | The board every tab and run is about. Next to it: **fabricable**, or **not fabricable** with the count of placeholder parts and emitter defects. |
+| **Design**, **Build**, **Run**, **History**, **Verify**, **Ship** | The workflow: each opens that stage's tabs (see [The layout](#the-layout)). |
+| **Jump to view** | A list of every view to type into (Ctrl+K, or ⌘K on a Mac). |
+| Colour scheme | See [The layout](#the-layout). |
 | **Open KiCad in New Tab** | A full KiCad desktop running on the server, for drawing a symbol or footprint the libraries do not have. It opens the current board. |
-| New project, Chat, Share, Settings | As named. On narrower screens they fold into `⋯`. |
+| New project, Share, Settings | As named. On narrower screens they fold into `⋯`. The chat has its own button, **Chat agent panel**, at the right above the view. |
 | Your avatar | Account menu and sign-out. |
 
 ### The git strip
 
-Under the header, a strip shows the project's git state:
+At the top of the left column, above the side panel, a strip shows the project's git state:
 
 | Badge | Meaning |
 |---|---|
@@ -299,7 +304,11 @@ Under the header, a strip shows the project's git state:
 
 **Pull** and **Commit + Push** do what they say; Commit asks for a message.
 
-### Rail: Files
+Under them, **Incoming files** and **Changes** open those views in the centre. They are about the repository, not a stage of the work, so no stage is lit in the header while one is showing.
+
+When the left column is collapsed the strip folds to a single `⎇` mark. A dot on it means something in the table above wants attention (uncommitted changes, commits not pushed, a failed push, a remote that needs fixing, no commit identity), and its tooltip says what. Clicking it opens the column again.
+
+### Side panel: Files
 
 Files are grouped: Design, Diagrams, KiCad, Datasheets, References, Pipeline, Notes, Other, Quarantine.
 
@@ -320,7 +329,9 @@ Files are grouped: Design, Diagrams, KiCad, Datasheets, References, Pipeline, No
 
 PDFs are inspected before the browser will open them. A file that fails inspection is **held** in `retrieved/` (quarantine) rather than added.
 
-### Rail: Pipeline
+### Run pipeline
+
+The **Run pipeline** tab, which **Run** in the header opens.
 
 Three modes:
 
@@ -328,33 +339,39 @@ Three modes:
 - **Pipeline**: pick **from** and **to**, and on a multi-board project the scope (one board, or all boards then the cross-board check). Press **Run pipeline**. **Options for this run** lists what the run can do differently, each with what it does and a hint: use a model's reading of the design in Stage 0, re-resolve every part, generate placeholder symbols, skip routing, skip the EMC checks, skip the simulations, skip or force the distributor audit. Only options for stages in the chosen range are shown. They apply to that run only.
 - **Review panel**: run every reviewer routed to `review_panel` over the current board. Reviewers on different servers are asked at the same time, so a slow one does not hold up the rest; two reviewers on the same server are asked one after the other. The run's log says who is being asked and how each one ended, and says so when a reply could not be read and is being asked for again.
 
-While a run is going you see the current stage, what it does (tick **Explain the active stage** for more), a progress bar, and each stage as waiting, running, done, skipped, or with errors. **Stop** stops it. Runs are durable: closing the tab does not stop a run, and you can come back to it from Runs on any machine. Only one run per project at a time.
+While a run is going you see the current stage, what it does (tick **Explain the active stage** for more), a progress bar, and each stage as waiting, running, done, skipped, or with errors. **Stop** stops it. Runs are durable: closing the tab does not stop a run, and you can come back to it from Run history on any machine. Only one run per project at a time.
 
 The log has three levels: **Milestones** (stage headers, results, anything wrong), **Normal** (plus each stage's output), **Everything** (plus indented detail). It follows the end while you are scrolled to the bottom.
 
 A failed run offers **Ask chat agent about this run**.
 
-### Rail: Runs
+### Run history
+
+The **Run history** tab, which **History** in the header opens.
 
 Every run, newest first, with board, start time, duration and status (`running`, `ok`, `stopped`, `exit N`). Click a row to replay its log; a running row follows live and can be stopped.
 
 ### Viewer tabs
 
-| Tab | Shows | Key actions |
-|---|---|---|
-| **Board** | The emitted board, in 2D and 3D, in the built-in viewer. Chat replies that name a part or net highlight it. | If Stage 6 has no current output, an archived board is shown with a banner. |
-| **Schematic** | The emitted schematic. One too large for a single A4 is an index sheet and a page per block. | Pick a page in the viewer. **Download as PDF** saves every page as one file. |
-| **Preflight** | The doctor report: what Stage 0 sees (tables used, tables discarded), findings grouped by code with file, line and fix. On multi-board projects, also "Where the boards meet". | Fix each error in the markdown, then check the tab again. |
-| **KiCad** | A `.kicad_sch` or `.kicad_pcb` you opened from the file tree. | **Open the raw file**. |
-| **View/Edit** | Text files rendered (Markdown with math and diagrams, JSON, YAML, code). | **Source** shows line numbers, matching what doctor cites. **Edit** and **Save** (Ctrl/⌘+S) for design documents (`.md`, `.yaml`, `.mmd`). Others are read-only. |
-| **BOM** | `bom.json`: Ref, MPN, manufacturer, package, pins, symbol and footprint hints, Stage 1 confidence. | Filter. **Export BOM to CSV** (every part). **Export BOM for purchasing / quotes** for N **Boards** (MPN, MFG, QTY, attrition, order quantity; bought parts only). |
-| **Lifecycle** | Each part's lifecycle status from distributor data, and your own finding. | **edit** a row: what you found, when, a reference someone else can check, notes. **Acknowledge** accepts a part whose lifecycle could not be established. A finding without a reference is not counted. |
-| **Modules** | Modules available to this project, with their ports. | Ask the chat to read a KiCad design and plan an extraction. |
-| **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, the design rules (as the review panel answered them, and the written review) and the review panel, each with the run it is from. | Expand a design-issue group to read it. A part the board has been rebuilt since says so. |
-| **Release** | The release builder and the latest package. | **Build release package**, **Look up LCSC part numbers**, **Include ODB++ package as a .zip file**, **Export CircuitHub design package**, and **Download latest package: release_<date-time>.zip**, with a line under it saying which options that package was built with. |
-| **Artifacts** | Every file in `.pipeline/`, with a readable view for the main ones (design artifact, nets with a filter, coverage). | Files over 1.5 MB open raw. |
-| **Incoming files** | Every upload and fetched datasheet: what was checked, whether it was released or held and why. Below it, the files the assistant does not read. | Open a row for the detail. *Let the assistant read it* takes a file off the list. |
-| **Changes** | Everything changed since the last commit, as diffs. | Click a file to expand it. |
+The tabs in the order they are shown, with the stage each belongs to. **Incoming files** and **Changes** are not tabs: they open from the git row.
+
+| Stage | Tab | Shows | Key actions |
+|---|---|---|---|
+| Design | **Preflight** | The doctor report: what Stage 0 sees (tables used, tables discarded), findings grouped by code with file, line and fix. On multi-board projects, also "Where the boards meet". | Fix each error in the markdown, then check the tab again. |
+| Design | **View/Edit** | Text files rendered (Markdown with math and diagrams, JSON, YAML, code). | **Source** shows line numbers, matching what doctor cites. **Edit** and **Save** (Ctrl/⌘+S) for design documents (`.md`, `.yaml`, `.mmd`). Others are read-only. |
+| Build | **BOM** | `bom.json`: Ref, MPN, manufacturer, package, pins, symbol and footprint hints, Stage 1 confidence. | Filter. **Export BOM to CSV** (every part). **Export BOM for purchasing / quotes** for N **Boards** (MPN, MFG, QTY, attrition, order quantity; bought parts only). |
+| Build | **Lifecycle** | Each part's lifecycle status from distributor data, and your own finding. | **edit** a row: what you found, when, a reference someone else can check, notes. **Acknowledge** accepts a part whose lifecycle could not be established. A finding without a reference is not counted. |
+| Build | **Modules** | Modules available to this project, with their ports. | Ask the chat to read a KiCad design and plan an extraction. |
+| Build | **Board** | The emitted board, in 2D and 3D, in the built-in viewer. Chat replies that name a part or net highlight it. | If Stage 6 has no current output, an archived board is shown with a banner. |
+| Build | **Schematic** | The emitted schematic. One too large for a single A4 is an index sheet and a page per block. | Pick a page in the viewer. **Download as PDF** saves every page as one file. |
+| Build | **KiCad** | A `.kicad_sch` or `.kicad_pcb` you opened from the file tree. | **Open the raw file**. |
+| Run | **Run pipeline** | The run controls and the live log. See [Run pipeline](#run-pipeline). | **Run**, **Run pipeline**, **Stop**. |
+| Run | **Run history** | Every run, newest first. See [Run history](#run-history). | Click a row to replay its log. |
+| Run, Verify | **Pipeline Outputs** | The files each pipeline run wrote, grouped by run and by stage, each with what it is; files from before runs were recorded are listed under them. Markdown opens rendered and JSON as a tree you can fold. | Open a run, then a file. Files over 1.5 MB open raw. |
+| Verify | **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, the design rules (as the review panel answered them, and the written review) and the review panel, each with the run it is from. | Expand a design-issue group to read it. A part the board has been rebuilt since says so. |
+| Ship | **Release** | The release builder and the latest package. | **Build release package**, **Look up LCSC part numbers**, **Include ODB++ package as a .zip file**, **Export CircuitHub design package**, and **Download latest package: release_<date-time>.zip**, with a line under it saying which options that package was built with. |
+| (git row) | **Incoming files** | Every upload and fetched datasheet: what was checked, whether it was released or held and why. Below it, the files the assistant does not read. | Open a row for the detail. *Let the assistant read it* takes a file off the list. |
+| (git row) | **Changes** | Everything changed since the last commit, as diffs. | Click a file to expand it. |
 
 Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed with Ctrl/⌘ + scroll, `−`, `+` and **Fit**.
 

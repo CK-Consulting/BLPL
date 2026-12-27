@@ -85,3 +85,35 @@ describe("Commit + Push on a project that pushes by itself", () => {
     expect(calls.map((c) => c.url)).toEqual(["/api/projects/a/git/commit", "/api/projects/a/git/push"]);
   });
 });
+
+describe("the git row, folded with the side panel", () => {
+  it("is one button that names the branch and what wants attention, and brings the panel back", async () => {
+    // The row sits above the side panel and folds with it. Folded to nothing,
+    // "uncommitted changes" and a failed push were out of sight exactly while
+    // someone was working with the panel closed.
+    const user = userEvent.setup();
+    mockGit();
+    const onExpand = vi.fn();
+    render(<ProjectSync projectId="a" onChanged={() => {}} compact onExpand={onExpand} />);
+    const mark = await screen.findByRole("button", { name: "Git: main, uncommitted changes. Open the side panel." });
+    expect(screen.queryByRole("button", { name: "Commit + Push" })).toBeNull();
+    expect(screen.queryByText("uncommitted changes")).toBeNull();
+    await user.click(mark);
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("is the same row unfolded: nothing it had is lost", async () => {
+    const user = userEvent.setup();
+    mockGit();
+    const { rerender } = render(<ProjectSync projectId="a" onChanged={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
+    await user.type(screen.getByLabelText("Commit message"), " for a");
+    rerender(<ProjectSync projectId="a" onChanged={() => {}} compact />);
+    // A dialog that was open stays open, with what was typed in it.
+    expect(screen.getByLabelText("Commit message")).toHaveValue("update from BLPL for a");
+    rerender(<ProjectSync projectId="a" onChanged={() => {}} />);
+    expect(screen.getByLabelText("Commit message")).toHaveValue("update from BLPL for a");
+    expect(screen.getByText("uncommitted changes")).toBeInTheDocument();
+  });
+});
+

@@ -114,3 +114,61 @@ describe("TabBar", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 });
+
+describe("tabs in groups", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const grouped = [
+    { id: "alpha", label: "Alpha", groups: ["one"] },            // 50
+    { id: "beta", label: "Beta", groups: ["one"] },              // 40
+    { id: "shared", label: "Shared", groups: ["one", "two"] },   // 60
+    { id: "delta", label: "Delta", groups: ["two"] },            // 50
+  ];
+  const seamsBefore = () =>
+    Array.from(document.querySelectorAll(".tabs-row > .tab-sep")).map((s) => s.nextElementSibling?.textContent);
+  const marked = (cls: string) =>
+    Array.from(document.querySelectorAll(`.tabs-row > button.${cls}`)).map((b) => b.textContent);
+
+  it("puts a seam where the group changes, and marks the tabs of the stage that is on", async () => {
+    stubLayout(600);
+    render(<TabBar items={grouped} active="alpha" onSelect={() => {}} stage="two" />);
+    await waitFor(() => expect(visibleTabs()).toEqual(["Alpha", "Beta", "Shared", "Delta"]));
+    // A tab of two groups stands between them, with a seam on each side.
+    expect(seamsBefore()).toEqual(["Shared", "Delta"]);
+    expect(marked("in-stage")).toEqual(["Shared", "Delta"]);
+    expect(marked("off-stage")).toEqual(["Alpha", "Beta"]);
+    // The seam between two tabs of the stage belongs to it, so the mark under
+    // the group does not break there.
+    const seams = Array.from(document.querySelectorAll(".tabs-row > .tab-sep"));
+    expect(seams.map((s) => s.classList.contains("in-stage"))).toEqual([false, true]);
+  });
+
+  it("marks no group when no stage is on", async () => {
+    stubLayout(600);
+    render(<TabBar items={grouped} active="alpha" onSelect={() => {}} stage={null} />);
+    await waitFor(() => expect(visibleTabs()).toHaveLength(4));
+    expect(marked("in-stage")).toEqual([]);
+    expect(marked("off-stage")).toEqual(["Alpha", "Beta", "Shared", "Delta"]);
+  });
+
+  it("counts the seams when deciding what fits", async () => {
+    // 50+40+60+50 = 200, plus 3 gaps = 215: that fits 220. Each of the two
+    // seams is one more gap, so 225 is needed and the bar folds. Budget after
+    // More (70) and its gap is 145: Alpha 50, +gap+Beta = 95, then
+    // +gap+seam gap+Shared = 165 > 145.
+    stubLayout(220);
+    render(<TabBar items={grouped} active="alpha" onSelect={() => {}} stage="one" />);
+    await waitFor(() => expect(visibleTabs()).toEqual(["Alpha", "Beta", "More ▾"]));
+    // No seam left dangling before the menu.
+    expect(seamsBefore()).toEqual([]);
+  });
+
+  it("draws tabs without groups as it always did", async () => {
+    renderBar(400);
+    await waitFor(() => expect(visibleTabs()).toHaveLength(4));
+    expect(document.querySelectorAll(".tabs-row > .tab-sep")).toHaveLength(0);
+    expect(document.querySelectorAll(".tabs-row > .in-stage, .tabs-row > .off-stage")).toHaveLength(0);
+  });
+});

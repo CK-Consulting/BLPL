@@ -30,8 +30,8 @@ export function BottomStatusDrawer({
   projectId: string;
   board: string | null;
   reloadToken: number;
-  /** The same view is already on screen: the Preflight tab, or the run
-   *  history drawer. A second copy here would fetch and poll everything the
+  /** The same view is already on screen: the Preflight tab, or the Run
+   *  history tab. A second copy here would fetch and poll everything the
    *  first does, to show it twice. */
   preflightShowing?: boolean;
   runsShowing?: boolean;
@@ -132,7 +132,7 @@ export function BottomStatusDrawer({
         <div className="bottom-drawer-body" style={{ height: box.height }}>
           {activeTab === "logs" ? (
             runsShowing ? (
-              <p className="muted small bottom-drawer-note">Run history is open in the side panel.</p>
+              <p className="muted small bottom-drawer-note">Run history is open in the tab above.</p>
             ) : (
               <RunHistory projectId={projectId} reloadToken={reloadToken} />
             )
