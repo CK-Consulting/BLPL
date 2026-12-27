@@ -49,12 +49,20 @@ export function ProjectSync({
   projectId,
   onChanged,
   reloadToken = 0,
+  compact = false,
+  onExpand,
 }: {
   projectId: string;
   onChanged: () => void;
   /** Bumped when something outside the strip changes the repository's
    *  remote, so the strip re-reads status instead of trusting its own copy. */
   reloadToken?: number;
+  /** Folded with the side panel it sits above: one mark that names the
+   *  branch and whatever wants attention, and asks for the panel back. The
+   *  same component either way, so a push it is waiting on, and a commit
+   *  dialog it has open, outlive the fold. */
+  compact?: boolean;
+  onExpand?: () => void;
 }) {
   const [st, setSt] = useState<GitStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -190,6 +198,49 @@ export function ProjectSync({
     onChanged();
   };
 
+  // Keyed, and under the same element folded or not: it is found again by its
+  // key when the row changes shape around it, so a message being typed is not
+  // lost to a fold.
+  const commitDialog = committing === projectId && (
+    <PromptDialog
+      key="commit-dialog"
+      title={st.has_remote ? "Commit and push" : "Commit"}
+      label="Commit message"
+      initial="update from BLPL"
+      submitLabel={st.has_remote ? "Commit + Push" : "Commit"}
+      onSubmit={(message) => commitAndPush(committing, message)}
+      onClose={() => setCommitting(null)}
+    />
+  );
+
+  if (compact) {
+    // The states the strip shows as a warning, in its own words. What is only
+    // information there (commits to pull) does not light the mark.
+    const wants = [
+      st.dirty && "uncommitted changes",
+      st.ahead > 0 && `${st.ahead} ${st.ahead === 1 ? "commit" : "commits"} not pushed`,
+      st.has_remote && st.remote_problem && "remote needs fixing",
+      st.last_push && !st.last_push.ok && "push failed",
+      st.has_identity === false && "no commit identity",
+    ].filter((w): w is string => Boolean(w));
+    const said = `Git: ${st.branch}${wants.length ? `, ${wants.join(", ")}` : ""}. Open the side panel.`;
+    return (
+      <div className="git-strip folded">
+        <button
+          key="mark"
+          type="button"
+          className={`git-compact${wants.length ? " wants" : ""}`}
+          aria-label={said}
+          title={said}
+          onClick={onExpand}
+        >
+          <span aria-hidden="true">⎇</span>
+        </button>
+        {commitDialog}
+      </div>
+    );
+  }
+
   return (
     <div className="git-strip">
       <span className="git-branch" title="current branch">
@@ -292,16 +343,7 @@ export function ProjectSync({
         {st.has_remote ? "Commit + Push" : "Commit"}
       </button>
       {note && <span className="muted note">{note}</span>}
-      {committing === projectId && (
-        <PromptDialog
-          title={st.has_remote ? "Commit and push" : "Commit"}
-          label="Commit message"
-          initial="update from BLPL"
-          submitLabel={st.has_remote ? "Commit + Push" : "Commit"}
-          onSubmit={(message) => commitAndPush(committing, message)}
-          onClose={() => setCommitting(null)}
-        />
-      )}
+      {commitDialog}
     </div>
   );
 }

@@ -1176,9 +1176,15 @@ header .kicad-launch { margin-left: .4rem; }
    project settings button goes too, but not its dialog, which is the same
    component and must survive the layout changing. */
 .app.phone > header .wide-only, .app.phone > header > .proj-settings { display: none; }
-.phone-panes { display: flex; flex: 1; min-height: 0; }
-.phone-panes > * { flex: 1; min-width: 0; width: 100%; }
-.phone-panes > .rail { border-right: 0; padding: .5rem; }
+/* A column, one pane showing at a time. The git row is inside it (in the same
+   place in the tree as on a wide screen, where it heads the left column) and
+   takes its own height at the head of the More pane; the pane takes the rest.
+   The left column itself is not drawn here: its two parts are panes. */
+.phone-panes { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.app.phone .side, .app.phone .side-body { display: contents; }
+.phone-panes > *, .phone-panes .side-body > .rail { flex: 1; min-height: 0; min-width: 0; width: 100%; }
+.phone-panes .side > .sync-slot { flex: 0 0 auto; width: 100%; min-width: 0; }
+.phone-panes .side-body > .rail { border-right: 0; padding: .5rem; }
 .phone-panes > .chat-dock { border-left: 0; }
 /* 16px in fields, or iOS zooms the page in on focus and never zooms back. */
 .app.phone input, .app.phone textarea, .app.phone select { font-size: 16px; }
@@ -1626,7 +1632,6 @@ button.primary:hover:not(:disabled) {
   text-transform: uppercase;
   color: var(--muted);
 }
-.rail-pane { padding: .6rem .7rem; }
 :where(:root:not([data-theme="classic"])) .rail-gutter { background: var(--rail); border-right-color: var(--line-subtle); }
 :where(:root:not([data-theme="classic"])) .rail-toggle { color: var(--muted); }
 :where(:root:not([data-theme="classic"])) .rail-toggle:hover { color: var(--ink); background: var(--hover); }
@@ -1655,6 +1660,30 @@ button.primary:hover:not(:disabled) {
 .viewer-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .viewer-content > * { flex: 1; min-height: 0; }
 .tabs { padding: .35rem .65rem; }
+/* Groups (TabBar): a seam where the stage changes, and one accent line under
+   the tabs of the stage that is on, drawn on the bar's own bottom edge. Each
+   tab's piece of the line reaches half a gap to either side, and a seam
+   between two tabs of the stage carries its piece too, so the line is whole.
+   The seam's width is its own, not a margin: the bar measures offsetWidth to
+   decide what fits, and a margin is not in it. The line's offset is the bar's
+   bottom padding (above) plus its border. */
+.tabs-row > button, .tab-sep { position: relative; }
+.tab-sep { flex: 0 0 auto; align-self: stretch; width: .55rem; }
+.tab-sep::before { content: ""; position: absolute; left: 50%; top: .2rem; bottom: .2rem; width: 1px; background: var(--line); }
+.tabs-row > .in-stage::after {
+  content: "";
+  position: absolute;
+  left: -.15rem;
+  right: -.15rem;
+  bottom: calc(-.35rem - 1px);
+  height: 2px;
+  background: var(--accent);
+}
+/* A tab has a border and a seam has none, and the line is placed from inside
+   the border: one pixel further for a tab, on every side, or the pieces do
+   not meet. */
+.tabs-row > button.in-stage::after { left: calc(-.15rem - 1px); right: calc(-.15rem - 1px); bottom: calc(-.35rem - 2px); }
+.tabs button.in-stage { color: var(--ink); }
 :where(:root:not([data-theme="classic"])) .tabs { background: var(--surface); border-bottom-color: var(--line-subtle); }
 .tabs button { border-color: transparent; }
 :where(:root:not([data-theme="classic"])) .tabs button { color: var(--muted); }
@@ -1850,24 +1879,20 @@ button.primary:hover:not(:disabled) {
    New Hybrid Workspace Components
    ========================================================================== */
 
-/* --- Workflow Mode Bar (Design / Build / Verify / Ship) --- */
-.modebar {
-  display: flex;
-  align-items: center;
-  gap: .65rem;
-  padding: .35rem .9rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line-subtle);
-  flex-shrink: 0;
-}
-.modebar-caption {
+/* --- The workflow, in the header (Design / Build / Run / History / Verify / Ship) ---
+   The stage that is on is marked the same way twice: an accent line under its
+   button here, and the same line under its group of tabs in the centre
+   (.tabs .in-stage). One accent, not a colour per stage: colour on these
+   pages already says ok, warning and error, and there are five themes. */
+.workflow-caption {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
 }
-.mode-switch {
+.workflow {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1875,30 +1900,32 @@ button.primary:hover:not(:disabled) {
   border-radius: 8px;
   background: var(--surface-2);
   border: 1px solid var(--line-subtle);
+  flex: 0 0 auto;
 }
-.mode-btn {
+.stage-btn {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
   min-height: 28px;
-  padding: .2rem .65rem;
+  padding: .2rem .6rem;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
-.mode-btn:hover {
+.stage-btn:hover {
   background: var(--hover);
   color: var(--ink);
 }
-.mode-btn.on {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
+.stage-btn.on {
+  background: var(--accent-soft);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
-.mode-crumb {
+.workflow-crumb {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
@@ -1909,9 +1936,8 @@ button.primary:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mode-crumb strong { color: var(--ink); font-weight: 600; }
+.workflow-crumb strong { color: var(--ink); font-weight: 600; }
 .cmd-trigger {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: .45rem;
@@ -1922,6 +1948,8 @@ button.primary:hover:not(:disabled) {
   border: 1px solid var(--line-subtle);
   color: var(--muted);
   font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 .cmd-trigger:hover {
   background: var(--hover);
@@ -1936,6 +1964,97 @@ button.primary:hover:not(:disabled) {
   border: 1px solid var(--line-subtle);
   color: var(--ink);
 }
+/* The header holds more than it did, so it gives words up before it gives
+   controls up: first where-you-are (the tabs say it too), then the caption
+   and the words on the jump button, then the labels of the stages that are
+   not on, then the colour scheme's name. Every button keeps its icon, its
+   name and its hint. Below that the bar wraps to a second line; it never
+   scrolls sideways. */
+@media (max-width: 1700px) { .workflow-crumb { display: none; } }
+@media (max-width: 1500px) {
+  .workflow-caption, .cmd-trigger > span { display: none; }
+}
+@media (max-width: 1360px) { .stage-btn:not(.on) .stage-label { display: none; } }
+@media (max-width: 1180px) { header .theme-trigger-label { display: none; } }
+@media (max-width: 1080px) { .app:not(.phone) > header { flex-wrap: wrap; row-gap: .35rem; } }
+
+/* --- The left of a wide screen: the git row over the side panel ---
+   The row is about the repository and so is the panel under it (which board,
+   which file), so they share a column. The row takes the panel's width and
+   wraps inside it: zero wide for the purpose of sizing the column, then
+   stretched to whatever the panel made it. */
+.side { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; }
+.side > .sync-slot { width: 0; min-width: 100%; }
+.side-body { display: flex; flex: 1; min-height: 0; }
+.side .git-strip { flex-wrap: wrap; row-gap: .3rem; padding: .35rem .6rem; }
+.side .git-strip .note { max-width: 100%; }
+.repo-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  padding: .3rem .6rem;
+  background: var(--rail);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.repo-view {
+  min-height: 24px;
+  padding: .15rem .55rem;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.repo-view:hover { background: var(--hover); color: var(--ink); }
+.repo-view.on { background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
+/* Folded with the panel: one mark, the width of the icon column under it. */
+.side.folded .git-strip { justify-content: center; padding: .35rem 0; }
+.git-compact {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+}
+.git-compact:hover { background: var(--hover); color: var(--ink); }
+.git-compact.wants::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* --- A view of the centre that is a panel, not a document: the run controls
+   and the run history. They were drawn for the side column, and a row of
+   options the width of the screen is no easier to read, so they keep a
+   measure. */
+.viewer-pane { overflow: auto; padding: .8rem 1rem; }
+/* The editor, kept while another view is showing (App.tsx). In the way of
+   nothing: the editor inside lays itself out as it did as a direct child. */
+.viewer-keep { display: flex; flex-direction: column; }
+.viewer-pane > .panel { max-width: 52rem; }
+
+/* --- The chat panel's own button, beside "Ask chat agent about this" --- */
+.ask-chat-row { gap: .5rem; align-items: center; }
+.chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  white-space: nowrap;
+}
+.chat-toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
 
 /* --- Far-Left Activity Rail --- */
 .activity-rail {

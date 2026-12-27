@@ -24,31 +24,56 @@ import { BottomStatusDrawer } from "./components/BottomStatusDrawer";
 // these is a compile error rather than a pane that silently renders nothing.
 type TabId =
   | "board" | "schematic" | "preflight" | "edit" | "kicad" | "bom" | "lifecycle"
-  | "modules" | "reports" | "release" | "artifacts" | "incoming" | "changes";
+  | "modules" | "run" | "runs" | "reports" | "release" | "artifacts" | "incoming" | "changes";
 
-type WorkflowMode = "design" | "build" | "verify" | "ship";
-type ActivityPanel = "explorer" | "boards" | "pipeline" | "runs";
+// The stages of the work, in the order the header names them and the tabs
+// follow. The workflow is one axis and the left of the screen another: the
+// header and the tabs say what you are doing to the design, the side panel
+// says which board and which file. They were mixed (the run controls and the
+// run history were side panels, two tabs had a second button on the left),
+// and a click on the left sometimes changed the stage and sometimes did not.
+export type Stage = "design" | "build" | "run" | "verify" | "ship";
+type SidePanel = "explorer" | "boards";
 
-const MODE_TABS: Record<WorkflowMode, TabId[]> = {
-  design: ["edit", "schematic", "modules", "kicad"],
-  build: ["board", "bom"],
-  verify: ["preflight", "reports", "lifecycle", "incoming"],
-  ship: ["release", "artifacts", "changes"],
+// Each stage's tabs, in the order they are shown. The outputs are the run's
+// and Verify's both: what a run wrote is where a run ends and where checking
+// it starts. The changes and the incoming files are no stage's: they are
+// about the repository, and are opened from the git row.
+const STAGE_TABS: Record<Stage, TabId[]> = {
+  design: ["preflight", "edit"],
+  build: ["bom", "lifecycle", "modules", "board", "schematic", "kicad"],
+  run: ["run", "runs", "artifacts"],
+  verify: ["artifacts", "reports"],
+  ship: ["release"],
 };
+const STAGES = Object.keys(STAGE_TABS) as Stage[];
 
-const WORKFLOW_MODES: { id: WorkflowMode; label: string; hint: string }[] = [
-  { id: "design", label: "Design", hint: "Edit specifications, inspect schematics, and manage modules" },
-  { id: "build", label: "Build", hint: "Inspect the emitted board and resolved bill of materials" },
-  { id: "verify", label: "Verify", hint: "Run preflight checks, review reports, lifecycle, and incoming files" },
-  { id: "ship", label: "Ship", hint: "Package fabrication releases, inspect pipeline outputs, and review git changes" },
-];
+const stagesOf = (tab: TabId): Stage[] => STAGES.filter((s) => STAGE_TABS[s].includes(tab));
 
-function modeForTab(tab: TabId): WorkflowMode {
-  for (const m of WORKFLOW_MODES) {
-    if (MODE_TABS[m.id].includes(tab)) return m.id;
-  }
-  return "build";
+/** The stage a view is shown under: the stage that is on, when the view is
+ *  that stage's too, else the first stage it belongs to. Null for a view that
+ *  is no stage's. */
+export function stageFor(tab: TabId, current: Stage | null): Stage | null {
+  const mine = stagesOf(tab);
+  return current && mine.includes(current) ? current : mine[0] ?? null;
 }
+
+/** Where a stage opens before it has been visited: its first tab that is its
+ *  own, so Verify opens on the reports and not on the outputs it shares. */
+const homeTab = (stage: Stage): TabId =>
+  STAGE_TABS[stage].find((t) => stagesOf(t).length === 1) ?? STAGE_TABS[stage][0];
+
+// What the header shows for the workflow. The run has two entries, its
+// controls and its history, because each is a view in its own right and was
+// a button of its own on the left; the other stages have one.
+const WORKFLOW: { stage: Stage; tab?: TabId; label: string; name: string; hint: string }[] = [
+  { stage: "design", label: "Design", name: "Design", hint: "Check what the pipeline will read in your documents, and view or edit them" },
+  { stage: "build", label: "Build", name: "Build", hint: "The resolved parts and their lifecycle, the module library, the emitted board and schematic" },
+  { stage: "run", tab: "run", label: "Run", name: "Run pipeline", hint: "Run the pipeline, or one stage of it, and watch its log" },
+  { stage: "run", tab: "runs", label: "History", name: "Run history", hint: "Every run of this project, newest first, each with its log" },
+  { stage: "verify", label: "Verify", name: "Verify", hint: "What the runs wrote, and the reports: checks, review, simulation and the review panel" },
+  { stage: "ship", label: "Ship", name: "Ship", hint: "Build the package a fab quotes from" },
+];
 import { Preflight } from "./components/Preflight";
 import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
@@ -66,7 +91,6 @@ import {
   Cog,
   DesignIcon,
   Ellipsis,
-  ExternalLink,
   Folder,
   HistoryIcon,
   LayersIcon,
@@ -119,8 +143,15 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const [showSharing, setShowSharing] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
-  const [activityPanel, setActivityPanel] = useState<ActivityPanel>("explorer");
-  const [tabChoice, setTab] = useState<TabId>("board");
+  const [sidePanel, setSidePanel] = useState<SidePanel>("explorer");
+  const [tabChoice, setTabChoice] = useState<TabId>("board");
+  // The stage the tabs are shown under. Kept, not worked out from the tab
+  // alone, because the outputs are two stages' and stay under the one they
+  // were reached from. Null while the view showing is no stage's.
+  const [stageChoice, setStageChoice] = useState<Stage | null>("build");
+  // The tab each stage was last left on, so its header button comes back to
+  // it. A project opens on the board.
+  const lastIn = useRef<Partial<Record<Stage, TabId>>>({ build: "board" });
   const sidebar = useResizable("blpl.sidebarWidth", 280);
   // Which board everything below the board panel is about. Null until the
   // board list loads; a single-board project settles on its one implicit board.
@@ -149,6 +180,16 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   // bar, over an empty panel, so it falls back to the board.
   const tab: TabId =
     tabChoice === "kicad" && !(openFile && destinationFor(openFile) === "kicad") ? "board" : tabChoice;
+  const stage = stageFor(tab, stageChoice);
+  /** Show a view. `under` names the stage when the caller knows it (a header
+   *  button); otherwise the view stays under the stage that is on if it is
+   *  that stage's, and takes its own stage with it if not. */
+  const setTab = (next: TabId, under?: Stage) => {
+    const s = stageFor(next, under ?? stage);
+    if (s) lastIn.current[s] = next;
+    setStageChoice(s);
+    setTabChoice(next);
+  };
   // The path the open file had before a rename, so the editor knows a new path
   // is the same document and keeps its unsaved draft instead of reloading.
   const [renamedFrom, setRenamedFrom] = useState<string | null>(null);
@@ -172,12 +213,12 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       localStorage.setItem("blpl.railCollapsed", v ? "0" : "1");
       return !v;
     });
-  const selectActivity = (panel: ActivityPanel) => {
-    if (!railCollapsed && activityPanel === panel) {
+  const selectSide = (panel: SidePanel) => {
+    if (!railCollapsed && sidePanel === panel) {
       toggleRail();
       return;
     }
-    setActivityPanel(panel);
+    setSidePanel(panel);
     if (railCollapsed) {
       localStorage.setItem("blpl.railCollapsed", "0");
       setRailCollapsed(false);
@@ -360,38 +401,49 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
     if (phone || showChat) setChatMounted(true);
   }, [phone, showChat]);
 
-  const allTabItems: TabItem<TabId>[] = [
-    { id: "board", label: "Board", hint: "The emitted board, in 2D and 3D" },
-    { id: "schematic", label: "Schematic", hint: "The emitted schematic, page by page, with a PDF of every page" },
-    {
-      id: "preflight",
-      label: "Preflight",
-      hint: "What the pipeline would lose or misread in your markdown. Check it after every edit.",
-    },
-    // Only while a KiCad file is open. A tab that is empty most of the time
-    // is a tab people learn to skip past, and the Board tab already answers
-    // "show me this project's board"; this one answers "show me the file I
-    // just clicked".
-    ...(openFile && destinationFor(openFile) === "kicad"
-      ? [{ id: "kicad" as const, label: "KiCad", hint: "The KiCad file you opened from the tree" }]
-      : []),
-    { id: "edit", label: "View/Edit", hint: "The open file, rendered; design documents can be edited here" },
-    { id: "bom", label: "BOM", hint: "The parts Stage 1 resolved, with CSV and purchasing exports" },
-    { id: "lifecycle", label: "Lifecycle", hint: "Each part's lifecycle status, and what you found when you checked" },
-    { id: "modules", label: "Modules", hint: "Reusable blocks lifted from finished boards, and their ports" },
-    { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
-    { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
-    { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
+  // One fixed order, grouped by stage in the order of the header. The bar
+  // never re-sorts itself around the stage: that moved the tabs out from under
+  // the pointer each time a click crossed into another stage.
+  const stageTabs: TabItem<TabId>[] = (
+    [
+      {
+        id: "preflight",
+        label: "Preflight",
+        hint: "What the pipeline would lose or misread in your markdown. Check it after every edit.",
+      },
+      { id: "edit", label: "View/Edit", hint: "The open file, rendered; design documents can be edited here" },
+      { id: "bom", label: "BOM", hint: "The parts Stage 1 resolved, with CSV and purchasing exports" },
+      { id: "lifecycle", label: "Lifecycle", hint: "Each part's lifecycle status, and what you found when you checked" },
+      { id: "modules", label: "Modules", hint: "Reusable blocks lifted from finished boards, and their ports" },
+      { id: "board", label: "Board", hint: "The emitted board, in 2D and 3D" },
+      { id: "schematic", label: "Schematic", hint: "The emitted schematic, page by page, with a PDF of every page" },
+      // Only while a KiCad file is open. A tab that is empty most of the time
+      // is a tab people learn to skip past, and the Board tab already answers
+      // "show me this project's board"; this one answers "show me the file I
+      // just clicked".
+      ...(openFile && destinationFor(openFile) === "kicad"
+        ? [{ id: "kicad" as const, label: "KiCad", hint: "The KiCad file you opened from the tree" }]
+        : []),
+      { id: "run", label: "Run pipeline", hint: "Run the pipeline, or one stage of it, and watch its log" },
+      { id: "runs", label: "Run history", hint: "Every run of this project, newest first, each with its log" },
+      { id: "artifacts", label: "Pipeline Outputs", hint: "The files each pipeline run wrote, grouped by run, with what each one is" },
+      { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
+      { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
+    ] satisfies TabItem<TabId>[]
+  ).map((item) => ({ ...item, groups: stagesOf(item.id) }));
+  // The repository's views: opened from the git row, shown in the centre.
+  const repoViews: TabItem<TabId>[] = [
     { id: "incoming", label: "Incoming files", hint: "Uploads and fetched datasheets: what was checked, what was held and why, and the files the assistant does not read" },
     { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
   ];
+  const allViews = [...stageTabs, ...repoViews];
+  const activeTabMeta = allViews.find((item) => item.id === tab);
 
-  const activeMode = modeForTab(tab);
-  const activeTabMeta = allTabItems.find((item) => item.id === tab);
-
-  const selectWorkflowMode = (mode: WorkflowMode) => {
-    const first = MODE_TABS[mode].find((id) => allTabItems.some((item) => item.id === id));
-    if (first) setTab(first);
+  const enterStage = (next: Stage) => {
+    // The KiCad tab is there only while its file is open, so what was
+    // remembered may have gone.
+    const last = lastIn.current[next];
+    setTab(last && stageTabs.some((item) => item.id === last) ? last : homeTab(next), next);
   };
 
   const fileTreeEl = selected && (
@@ -443,33 +495,23 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
 
   const runHistoryEl = selected && <RunHistory projectId={selected} reloadToken={reloadToken} />;
 
+  // The left of the screen says which board and which file, and nothing
+  // else. On a phone both are one pane; on a wide screen the icon column
+  // chooses between the files (with the boards above them) and the boards
+  // alone. Unmounted when out of sight, as a folded section is: they poll,
+  // and a hidden one would go on fetching unseen.
   const railBody = selected && (
     phone ? (
       <>
         <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
         <Section id="files" title="Files">{fileTreeEl}</Section>
-        <Section id="pipeline" title="Pipeline" defaultOpen={false}>{stageRunnerEl}</Section>
-        <Section id="runs" title="Runs" defaultOpen={false}>{runHistoryEl}</Section>
       </>
     ) : (
       <>
-        {!railCollapsed && activityPanel === "boards" && (
+        {!railCollapsed && sidePanel === "boards" && (
           <BoardPanel projectId={selected} board={board} onBoard={setBoard} />
         )}
-        {/* Always mounted, shown or not. The runner holds a run's live output
-            and is what refreshes the project when the run ends, so unmounting
-            it for another drawer, or for a collapsed rail, drops both in the
-            middle of a run. Idle it costs nothing: it neither polls nor
-            streams until a run is started. */}
-        <div className="rail-pane" hidden={railCollapsed || activityPanel !== "pipeline"}>
-          {stageRunnerEl}
-        </div>
-        {/* The rest are unmounted when out of sight, as a folded section is:
-            they poll, and a hidden one would go on fetching unseen. */}
-        {!railCollapsed && activityPanel === "runs" && (
-          <div className="rail-pane">{runHistoryEl}</div>
-        )}
-        {!railCollapsed && activityPanel === "explorer" && (
+        {!railCollapsed && sidePanel === "explorer" && (
           <>
             {/* Board first: it scopes everything under it. A stage run, a BOM
                 and a file are all statements about one board, so the control
@@ -485,17 +527,41 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   const viewerBody = selected && (
     <>
       <TabBar
-        // In one fixed order whatever the mode: a bar that re-sorted itself
-        // around the mode moved the tabs out from under the pointer each
-        // time a click crossed into another mode.
-        items={allTabItems}
+        items={stageTabs}
         active={tab}
-        onSelect={setTab}
+        onSelect={(id) => setTab(id)}
+        stage={stage}
       />
       <div className="ask-chat-row">
         <AskChatButton reference={askReference(tab, openFile?.path ?? null, board)} />
+        {/* Said in words, beside the other chat control. As one unlabelled
+            icon among the header's it read as part of whatever sat next to
+            it. On a phone the chat is a pane with its own tab. */}
+        {!phone && (
+          <button
+            type="button"
+            className={`chat-toggle${showChat ? " on" : ""}`}
+            aria-label="Chat agent panel"
+            aria-pressed={showChat}
+            title={showChat ? "Hide the chat agent panel" : "Show the chat agent panel"}
+            onClick={toggleChat}
+          >
+            <ChatIcon size={14} />
+            <span>Chat agent panel</span>
+          </button>
+        )}
       </div>
       <div className="viewer-content">
+        {/* Always mounted, shown or not. The runner holds a run's live output
+            and is what refreshes the project when the run ends, so unmounting
+            it for another view drops both in the middle of a run. Idle it
+            costs nothing: it neither polls nor streams until a run is
+            started. */}
+        <div className="viewer-pane" hidden={tab !== "run"}>
+          {stageRunnerEl}
+        </div>
+        {/* The history polls, so it is there only while it is the view. */}
+        {tab === "runs" && <div className="viewer-pane">{runHistoryEl}</div>}
         {tab === "board" && (
           <DesignView
             projectId={selected}
@@ -520,19 +586,28 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         {tab === "edit" && openFile && destinationFor(openFile) === "pdf" && (
           <PdfView projectId={selected} path={openFile.path} />
         )}
-        {tab === "edit" && !(openFile && destinationFor(openFile) === "pdf") && (
-          <FileView
-            projectId={selected}
-            onSaved={refresh}
-            reloadToken={reloadToken}
-            path={
-              openFile && destinationFor(openFile) === "text" ? openFile.path : null
-            }
-            renamedFrom={renamedFrom}
-            onDirtyChange={setEditorDirty}
-            onSavingChange={setEditorSaving}
-            saveHandle={editorSave}
-          />
+        {/* Mounted whatever view is showing, like the run controls. The draft
+            is the editor's own state, so a view that took its place took the
+            draft with it, without a word. That was true of every tab; it
+            became pressing when the run controls and the run history became
+            tabs, because starting a run is what one does in the middle of an
+            edit (Codex, PR #214). Hidden, it still reports unsaved work, so
+            leaving the project asks first from any view. */}
+        {!(openFile && destinationFor(openFile) === "pdf") && (
+          <div className="viewer-keep" hidden={tab !== "edit"}>
+            <FileView
+              projectId={selected}
+              onSaved={refresh}
+              reloadToken={reloadToken}
+              path={
+                openFile && destinationFor(openFile) === "text" ? openFile.path : null
+              }
+              renamedFrom={renamedFrom}
+              onDirtyChange={setEditorDirty}
+              onSavingChange={setEditorSaving}
+              saveHandle={editorSave}
+            />
+          </div>
         )}
         {tab === "kicad" && openFile && (
           <KicadFileView projectId={selected} path={openFile.path} />
@@ -558,7 +633,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
             projectId={selected}
             board={board}
             reloadToken={reloadToken}
-            onGoTab={setTab}
+            onGoTab={(id) => setTab(id)}
           />
         )}
         {tab === "incoming" && <IncomingFiles projectId={selected} reloadToken={reloadToken} />}
@@ -570,7 +645,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
           board={board}
           reloadToken={reloadToken}
           preflightShowing={tab === "preflight"}
-          runsShowing={!railCollapsed && activityPanel === "runs"}
+          runsShowing={tab === "runs"}
           onOpenPreflightTab={() => setTab("preflight")}
           onOpenReportsTab={() => setTab("reports")}
         />
@@ -637,7 +712,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
               />
             </div>
             <div className="cmd-list" role="listbox" aria-label="Matching views">
-              {allTabItems
+              {allViews
                 .filter((item) => {
                   const q = commandQuery.trim().toLowerCase();
                   return !q || item.label.toLowerCase().includes(q) || (item.hint?.toLowerCase().includes(q) ?? false);
@@ -654,7 +729,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                     }}
                   >
                     <span className="cmd-item-label">{item.label}</span>
-                    <span className="cmd-item-mode">{modeForTab(item.id)}</span>
+                    <span className="cmd-item-mode">{stageFor(item.id, null) ?? "repository"}</span>
                   </button>
                 ))}
             </div>
@@ -687,7 +762,73 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
             survives the layout changing under it. */}
         {projectSettings()}
         {activeBoard}
+        {/* The workflow is what the app is for, so it is in the header, after
+            the project it acts on. It was a bar of its own two rows down. */}
+        {!phone && selected && (
+          <>
+            <span className="workflow-caption">Workflow</span>
+            <div className="workflow" role="tablist" aria-label="Workflow">
+              {WORKFLOW.map((w) => {
+                // Exactly one entry is lit while a stage is on. The run has
+                // two: its history when that is the view, its controls for
+                // anything else of the run's.
+                const active =
+                  stage === w.stage && (w.tab === undefined || (w.tab === "runs") === (tab === "runs"));
+                const icon =
+                  w.tab === "run" ? <PipelineIcon size={14} /> :
+                  w.tab === "runs" ? <HistoryIcon size={14} /> :
+                  w.stage === "design" ? <DesignIcon size={14} /> :
+                  w.stage === "build" ? <LayersIcon size={14} /> :
+                  w.stage === "verify" ? <VerifyIcon size={14} /> :
+                  <ReleaseIcon size={14} />;
+                return (
+                  <button
+                    key={w.name}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    // The label folds away on a narrow window; the name and
+                    // the hint do not.
+                    aria-label={w.name}
+                    className={`stage-btn${active ? " on" : ""}`}
+                    title={`${w.name}: ${w.hint}`}
+                    onClick={() => (w.tab ? setTab(w.tab, w.stage) : enterStage(w.stage))}
+                  >
+                    {icon}
+                    <span className="stage-label">{w.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="workflow-crumb" aria-live="polite">
+              <span className="muted">›</span>
+              <strong>{stage ? WORKFLOW.find((w) => w.stage === stage)?.label : "Repository"}</strong>
+              {activeTabMeta && (
+                <>
+                  <span className="muted">·</span>
+                  <span>{activeTabMeta.label}</span>
+                </>
+              )}
+            </div>
+          </>
+        )}
         <span className="spacer wide-only" />
+        {!phone && selected && (
+          <button
+            type="button"
+            className="cmd-trigger"
+            aria-label="Jump to view"
+            onClick={() => {
+              setCommandQuery("");
+              setShowCommand(true);
+            }}
+            title="Jump to any workspace view (Ctrl+K / Cmd+K)"
+          >
+            <SearchIcon size={13} />
+            <span>Jump to view</span>
+            <kbd>⌘K</kbd>
+          </button>
+        )}
         <span className="wide-only">
           <ThemeSwitcher />
         </span>
@@ -703,13 +844,6 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                 icon: <PlusSquare />,
                 onSelect: () => setShowNewProject(true),
                 title: "Clone a git remote, or start a local project",
-              },
-              {
-                id: "chat",
-                label: "Chat",
-                icon: <ChatIcon />,
-                onSelect: toggleChat,
-                active: showChat,
               },
               {
                 id: "share",
@@ -738,153 +872,88 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
 
       {selected ? (
         <>
-          {/* The commit strip under the header on a wide screen; on a phone
-              the head of the More tab. Same place in the tree either way, so
-              a commit dialog it has open is not lost to a rotation. */}
-          <div className="sync-slot" hidden={phone && pane !== "more"}>
-            <ProjectSync projectId={selected} onChanged={bump} reloadToken={gitToken} />
-          </div>
-          {!phone && (
-            <div className="modebar">
-              <span className="modebar-caption">Workflow</span>
-              <div className="mode-switch" role="tablist" aria-label="Workflow modes">
-                {WORKFLOW_MODES.map((m) => {
-                  const active = activeMode === m.id;
-                  const icon =
-                    m.id === "design" ? <DesignIcon size={14} /> :
-                    m.id === "build" ? <LayersIcon size={14} /> :
-                    m.id === "verify" ? <VerifyIcon size={14} /> :
-                    <ExternalLink size={14} />;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`mode-btn${active ? " on" : ""}`}
-                      title={m.hint}
-                      onClick={() => selectWorkflowMode(m.id)}
-                    >
-                      {icon}
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mode-crumb" aria-live="polite">
-                <span className="muted">›</span>
-                <strong>{WORKFLOW_MODES.find((m) => m.id === activeMode)?.label}</strong>
-                {activeTabMeta && (
-                  <>
-                    <span className="muted">·</span>
-                    <span>{activeTabMeta.label}</span>
-                  </>
-                )}
-              </div>
-              <button
-                type="button"
-                className="cmd-trigger"
-                onClick={() => {
-                  setCommandQuery("");
-                  setShowCommand(true);
-                }}
-                title="Jump to any workspace view (Ctrl+K / Cmd+K)"
-              >
-                <SearchIcon size={13} />
-                <span>Jump to view</span>
-                <kbd>⌘K</kbd>
-              </button>
-            </div>
-          )}
           <main className={phone ? "phone-panes" : undefined}>
-            {!phone && (
-              <nav className="activity-rail" aria-label="Workspace activity">
-                <button
-                  type="button"
-                  className={`activity-btn${!railCollapsed && activityPanel === "explorer" ? " on" : ""}`}
-                  aria-label="Explorer and project files"
-                  aria-pressed={!railCollapsed && activityPanel === "explorer"}
-                  title="Explorer & Files"
-                  onClick={() => selectActivity("explorer")}
-                >
-                  <Folder size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`activity-btn${!railCollapsed && activityPanel === "boards" ? " on" : ""}`}
-                  aria-label="Boards and mates"
-                  aria-pressed={!railCollapsed && activityPanel === "boards"}
-                  title="Boards & Mates"
-                  onClick={() => selectActivity("boards")}
-                >
-                  <BoardsIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`activity-btn${!railCollapsed && activityPanel === "pipeline" ? " on" : ""}`}
-                  aria-label="Pipeline runner"
-                  aria-pressed={!railCollapsed && activityPanel === "pipeline"}
-                  title="Pipeline Runner"
-                  onClick={() => selectActivity("pipeline")}
-                >
-                  <PipelineIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`activity-btn${!railCollapsed && activityPanel === "runs" ? " on" : ""}`}
-                  aria-label="Run history"
-                  aria-pressed={!railCollapsed && activityPanel === "runs"}
-                  title="Run History"
-                  onClick={() => selectActivity("runs")}
-                >
-                  <HistoryIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`activity-btn${tab === "modules" ? " on" : ""}`}
-                  aria-label="Modules"
-                  title="Modules"
-                  onClick={() => setTab("modules")}
-                >
-                  <LayersIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`activity-btn${tab === "release" ? " on" : ""}`}
-                  aria-label="Release package"
-                  title="Release"
-                  onClick={() => setTab("release")}
-                >
-                  <ReleaseIcon size={17} />
-                </button>
-              </nav>
-            )}
-            {/* Mounted while collapsed too, only hidden: the pipeline runner
-                inside has to outlive a collapse (see railBody). */}
-            {(
-              <aside
-                key="rail"
-                className="rail"
-                style={phone ? undefined : { width: sidebar.width }}
-                hidden={phone ? pane !== "files" : railCollapsed}
-              >
+            {/* The left of a wide screen: the git row, and under it the panel
+                that says which board and which file. On a phone the column is
+                not drawn (its two parts are panes of their own), but it is the
+                same place in the tree either way, so a commit dialog the git
+                row has open is not lost to a rotation. */}
+            <div className={`side${!phone && railCollapsed ? " folded" : ""}`}>
+              {/* The head of the More tab on a phone. */}
+              <div className="sync-slot" hidden={phone && pane !== "more"}>
+                <ProjectSync
+                  projectId={selected}
+                  onChanged={bump}
+                  reloadToken={gitToken}
+                  // Folded with the panel, to a mark that still says when
+                  // something wants attention and that brings the panel back.
+                  compact={!phone && railCollapsed}
+                  onExpand={toggleRail}
+                />
+                {/* The repository's own views. They were tabs of Verify and of
+                    Ship, and are neither: what came in and what changed are
+                    about the repository, like the row they now sit under. */}
+                <div className="repo-views" role="group" aria-label="Repository" hidden={!phone && railCollapsed}>
+                  {repoViews.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      className={`repo-view${tab === v.id ? " on" : ""}`}
+                      aria-pressed={tab === v.id}
+                      title={v.hint}
+                      onClick={() => {
+                        setTab(v.id);
+                        toView();
+                      }}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="side-body">
                 {!phone && (
-                  <div className="rail-top">
-                    <span className="rail-drawer-label">
-                      {activityPanel === "explorer"
-                        ? "Explorer"
-                        : activityPanel === "boards"
-                          ? "Boards & Mates"
-                          : activityPanel === "pipeline"
-                            ? "Pipeline Runner"
-                            : "Run History"}
-                    </span>
-                    <RailToggle collapsed={false} onToggle={toggleRail} />
-                  </div>
+                  <nav className="activity-rail" aria-label="Side panel">
+                    <button
+                      type="button"
+                      className={`activity-btn${!railCollapsed && sidePanel === "explorer" ? " on" : ""}`}
+                      aria-label="Explorer and project files"
+                      aria-pressed={!railCollapsed && sidePanel === "explorer"}
+                      title="Explorer & Files"
+                      onClick={() => selectSide("explorer")}
+                    >
+                      <Folder size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`activity-btn${!railCollapsed && sidePanel === "boards" ? " on" : ""}`}
+                      aria-label="Boards and mates"
+                      aria-pressed={!railCollapsed && sidePanel === "boards"}
+                      title="Boards & Mates"
+                      onClick={() => selectSide("boards")}
+                    >
+                      <BoardsIcon size={17} />
+                    </button>
+                  </nav>
                 )}
-                {railBody}
-              </aside>
-            )}
+                <aside
+                  key="rail"
+                  className="rail"
+                  style={phone ? undefined : { width: sidebar.width }}
+                  hidden={phone ? pane !== "files" : railCollapsed}
+                >
+                  {!phone && (
+                    <div className="rail-top">
+                      <span className="rail-drawer-label">
+                        {sidePanel === "explorer" ? "Explorer" : "Boards & Mates"}
+                      </span>
+                      <RailToggle collapsed={false} onToggle={toggleRail} />
+                    </div>
+                  )}
+                  {railBody}
+                </aside>
+              </div>
+            </div>
             {!phone && !railCollapsed && (
               <div
                 key="rail-resizer"

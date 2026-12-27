@@ -64,7 +64,7 @@ describe("BottomStatusDrawer", () => {
     rerender(<BottomStatusDrawer {...props} runsShowing />);
     await user.click(screen.getByRole("tab", { name: "Pipeline logs" }));
     expect(screen.queryByText(/logs-drawer/)).toBeNull();
-    expect(screen.getByText("Run history is open in the side panel.")).toBeInTheDocument();
+    expect(screen.getByText("Run history is open in the tab above.")).toBeInTheDocument();
   });
 
   it("is resized from a grip on its top edge, by drag or keyboard, and remembers the height", async () => {

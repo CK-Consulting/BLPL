@@ -158,7 +158,7 @@ export function Outputs({
     return (
       <div className="muted pad">
         Nothing yet. The pipeline's outputs appear here after the first run — start one from the
-        Pipeline section on the left.
+        Run pipeline tab.
       </div>
     );
 
