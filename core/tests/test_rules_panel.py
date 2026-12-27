@@ -918,6 +918,111 @@ def test_a_panel_run_writes_the_rule_answers_beside_the_review(
     assert "panel: blocking and open: P2 (gap)" in out
 
 
+class _Stopped(BaseException):
+    """The run being stopped. Not a reviewer's failure, so nothing that
+    records one catches it."""
+
+
+class _NeverAnswers(_Reviewer):
+    def complete_json(self, system, user, output_schema):
+        raise _Stopped
+
+
+def _saved(project: Path, name: str) -> dict:
+    return json.loads((project / ".pipeline" / name).read_text(encoding="utf-8"))
+
+
+def test_a_run_stopped_on_a_slow_reviewer_keeps_what_the_others_answered(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """Both files were written once every reviewer was done. A run stopped
+    while the last was still answering, most of half an hour in, left nothing
+    of the two that had answered in the first three minutes."""
+    project = _project(tmp_path)
+    # On one server, so asked one after the other.
+    quick, slow = dict(_HOSTED, endpoint="quick"), dict(_HOSTED, endpoint="slow")
+
+    with pytest.raises(_Stopped):
+        _command(monkeypatch, project, [_Reviewer(_rows(P5="pass")), _NeverAnswers()], [quick, slow])
+
+    review, answers = _saved(project, "review_panel.json"), _saved(project, "rules_panel.json")
+    assert review["partial"] is True and review["waiting_on"] == ["slow"]
+    assert [m["endpoint"] for m in review["panel"]] == ["quick"]
+    assert answers["partial"] is True and answers["waiting_on"] == ["slow"]
+    assert [m["endpoint"] for m in answers["panel"]] == ["quick"]
+    assert _rule(answers, "P5")["answers"][0]["endpoint"] == "quick"
+    assert answers["summary"]["counts"]["pass"] == 1
+    schema.validate("rules_panel", answers)
+    # A dated copy is of a report that was finished.
+    assert sorted(f.name for f in (project / ".pipeline").glob("*_panel*.json")) == [
+        "review_panel.json", "rules_panel.json"]
+
+
+def test_a_reviewer_still_answering_the_rules_is_waited_on_not_failed(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """Its review is in and its rule answers are not. In a report made then,
+    it is someone the panel is waiting on, and not a reviewer that was asked
+    the rules and returned nothing."""
+    project = _project(tmp_path)
+    entries = [dict(_HOSTED, endpoint="one"), dict(_HOSTED, endpoint="two")]
+    sitting = rules.Sitting(project, entries=entries)
+    made: list[dict] = []
+
+    class ReportedOnWhileAnswering(_Reviewer):
+        def complete_json(self, system, user, output_schema):
+            if output_schema is rules.ANSWER_SCHEMA:
+                made.append(sitting.report(now=NOW, partial=True))
+            return super().complete_json(system, user, output_schema)
+
+    built = iter([_Reviewer(_rows(P5="pass")), ReportedOnWhileAnswering()])
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **k: next(built))
+    rp.run(project / ".pipeline", entries=entries, after=sitting.after)
+
+    (so_far,) = made
+    assert so_far["waiting_on"] == ["two"]
+    assert [m["endpoint"] for m in so_far["panel"]] == ["one"]
+    assert so_far["summary"]["asked"] == 1 and so_far["summary"]["answered"] == 1
+    assert "waiting on two" in so_far["trust_summary"]
+    schema.validate("rules_panel", so_far)
+    # And once it has answered it is a member like the other.
+    done = sitting.report(now=NOW)
+    assert [m["endpoint"] for m in done["panel"]] == ["one", "two"] and "partial" not in done
+
+
+def test_a_report_so_far_does_not_say_the_rules_went_unasked_while_someone_is_answering(
+    tmp_path: Path,
+) -> None:
+    """The one reviewer whose turn is over failed its review, so was not asked
+    the rules. "Skipped: nobody could be asked" is what a finished report says
+    of that; said while the others are still answering, it is wrong."""
+    project = _project(tmp_path)
+    entries = [dict(_HOSTED, endpoint="one"), dict(_OTHER, endpoint="two")]
+    sitting = rules.Sitting(project, entries=entries)
+    failed = rp.Panelist(endpoint="one", kind="anthropic", model="opus", error="HTTP 402")
+    sitting.after(0, entries[0], failed, None, lambda line: None)
+
+    so_far = sitting.report(now=NOW, partial=True)
+
+    assert so_far["waiting_on"] == ["two"]
+    assert so_far["skipped"] is False and "reason" not in so_far
+    schema.validate("rules_panel", so_far)
+    # Finished, with the other never reached, it is what it was before.
+    assert sitting.report(now=NOW)["skipped"] is True
+
+
+def test_a_finished_run_is_not_marked_partial(monkeypatch, tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    one, two = dict(_HOSTED, endpoint="one"), dict(_HOSTED, endpoint="two")
+
+    assert _command(monkeypatch, project, [_Reviewer(), _Reviewer()], [one, two]) == 0
+
+    for name in ("review_panel.json", "rules_panel.json"):
+        saved = _saved(project, name)
+        assert "partial" not in saved and "waiting_on" not in saved
+        assert [m["endpoint"] for m in saved["panel"]] == ["one", "two"]
+
+
 def test_the_rules_can_be_left_unasked(monkeypatch, tmp_path: Path) -> None:
     project = _project(tmp_path)
     reviewer = _Reviewer()

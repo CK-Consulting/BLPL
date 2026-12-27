@@ -110,9 +110,22 @@ def _cmd_review_panel(args: argparse.Namespace) -> int:
     # they are now, whatever is saved while a slow one answers.
     sitting = None if args.no_rules else rules_panel.Sitting(project, entries=entries, board=board)
 
+    def landed(so_far: dict) -> None:
+        # Both files as they stand, each time a reviewer is done, under the
+        # names the app reads. They were written once, when the slowest
+        # reviewer had answered, and a run stopped before then left nothing of
+        # the reviewers that had answered in its first minutes.
+        review_panel.write_report(pipeline, so_far, board, dated=False)
+        if sitting is not None:
+            rules_panel.write_report(
+                pipeline, sitting.report(now=so_far["generated_at"], partial=True), board,
+                dated=False,
+            )
+
     report = review_panel.run(
         pipeline, entries=entries, board=board,
         after=sitting.after if sitting else None,
+        landed=landed,
         # Made by the panel, once it knows who answered: the cheapest routed
         # reviewer that did arbitrates near-duplicates. Made here, before
         # anyone was asked, it was the last routed whatever became of it, and

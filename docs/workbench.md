@@ -164,6 +164,17 @@ Output lands in `.pipeline/review_panel.json` and renders in the Reports tab.
 The run is recorded in `.pipeline/runs/` like a pipeline run, so the report can
 be traced to the run that wrote it.
 
+Both of a panel run's files are written each time a reviewer finishes, not
+once at the end. Until the last reviewer is done the file is the report so far:
+it has `"partial": true`, lists under `waiting_on` the reviewers that have not
+finished, and holds the findings (and the rule answers) of those that have,
+grouped but not yet compared with each other. Its summary line says so, which
+is the line the Reports tab shows under the report. The finished report
+replaces it under the same name, and only a finished report gets a dated copy.
+So a panel with one slow reviewer can be read, or stopped, once the others are
+in: a partial report still there after its run has ended is what a stopped run
+had, and names who never answered.
+
 ### The design rules, put to the panel
 
 A panel run asks a second question. Each reviewer that answered the review is

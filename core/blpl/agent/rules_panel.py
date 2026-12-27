@@ -455,6 +455,9 @@ class _Member:
     # Rows that came back and could not be read as an answer to a rule.
     unread: int = 0
     answers: dict[str, dict] = field(default_factory=dict)
+    # Its turn at the rules is over, whatever came of it. Until then it is
+    # being waited on, and has not failed to answer.
+    over: bool = False
 
 
 def _strings(value: Any) -> list[str]:
@@ -543,7 +546,19 @@ class Sitting:
         member = _Member(endpoint=panelist.endpoint, model_id=panelist.model_id)
         with self._lock:
             self._members[place] = member
+        self._ask(member, entry, panelist, adapter, say)
+        # Not reached when the run is stopped while it answers, which is the
+        # case a report so far is for.
+        member.over = True
 
+    def _ask(
+        self,
+        member: _Member,
+        entry: dict,
+        panelist: review_panel.Panelist,
+        adapter: Any,
+        say: Callable[[str], None],
+    ) -> None:
         if adapter is None or panelist.error:
             # Refused for lack of credits, or timed out after an hour, it is
             # refused or times out again, and the second time is not free.
@@ -581,16 +596,24 @@ class Sitting:
                 counts[answer["status"]] = counts.get(answer["status"], 0) + 1
             say(f"panel: {member.endpoint} answered the rules in {took}: {_counted(counts)}")
 
-    def report(self, *, reason: str = "", now: str = "") -> dict:
+    def report(self, *, reason: str = "", now: str = "", partial: bool = False) -> dict:
         """What the reviewers answered, rule by rule.
 
         ``reason`` is why nobody was asked, when the panel itself did not sit;
         the report is still made, so that the answers of the panel before it
         are not left standing as if nothing later had been tried.
+
+        ``partial`` is the report so far, made while reviewers are still
+        answering: of those whose turns are over, marked ``partial`` and naming
+        who it is ``waiting_on``. A reviewer in the middle of answering is one
+        of those, and not one that was asked and returned nothing.
         """
-        members = []
+        members, waiting_on = [], []
         for place, seat in enumerate(self._roster):
             member = self._members.get(place)
+            if partial and (member is None or not member.over):
+                waiting_on.append(seat.endpoint)
+                continue
             if member is None:
                 member = _Member(endpoint=seat.endpoint, model_id=seat.model_id)
                 member.not_asked = reason or "its turn at the rules was never reached"
@@ -617,7 +640,7 @@ class Sitting:
             for answer in answers:
                 problems += self._problems(rule.id, answer)
 
-        if not reason and not asked:
+        if not reason and not asked and not waiting_on:
             reason = "nobody on the panel could be asked the design rules"
         summary = {
             "panelists": len(members),
@@ -636,7 +659,8 @@ class Sitting:
             "schema_version": 1,
             "generated_at": now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "board": self.board,
-            "skipped": not asked,
+            # While someone is still answering, the rules have not gone unasked.
+            "skipped": not asked and not waiting_on,
             "panel": [
                 {
                     "endpoint": m.endpoint, "model_id": m.model_id, "asked": m.asked,
@@ -660,6 +684,13 @@ class Sitting:
         if reason:
             report["reason"] = reason
         said = self._trust(members, asked, answered)
+        if partial:
+            # Written while the panel was still sitting. If no later report
+            # took its place, the run was stopped, and this is all there is.
+            report["partial"] = True
+            report["waiting_on"] = waiting_on
+            said.insert(0, "written before the panel finished" + (
+                f", while still waiting on {', '.join(waiting_on)}" if waiting_on else ""))
         if said:
             report["trust_summary"] = "; ".join(said)
         return report
@@ -717,18 +748,23 @@ class Sitting:
         return said
 
 
-def write_report(pipeline_dir: Path, report: dict, board: str | None = None) -> Path:
+def write_report(
+    pipeline_dir: Path, report: dict, board: str | None = None, *, dated: bool = True,
+) -> Path:
     """Write the dated report, and the stable name the app reads.
 
     Dated the way the review beside it is, so the two files of one run pair.
+    Without ``dated``, the stable name alone, as for the review: a report so
+    far, which the next one replaces.
     """
     pipeline_dir = Path(pipeline_dir)
     pipeline_dir.mkdir(parents=True, exist_ok=True)
     stamp = report["generated_at"].replace(":", "").replace("-", "")
     body = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    (pipeline_dir / review_panel._qualified(f"rules_panel_{stamp}.json", board)).write_text(
-        body, encoding="utf-8"
-    )
+    if dated:
+        (pipeline_dir / review_panel._qualified(f"rules_panel_{stamp}.json", board)).write_text(
+            body, encoding="utf-8"
+        )
     latest = pipeline_dir / review_panel._qualified("rules_panel.json", board)
-    latest.write_text(body, encoding="utf-8")
+    review_panel._replace(latest, body)
     return latest
