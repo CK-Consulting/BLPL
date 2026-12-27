@@ -574,12 +574,18 @@ def _took(seconds: float) -> str:
 # (none, when it could not be seated) and a way to say a line of progress.
 After = Callable[[int, dict, Panelist, Any, Callable[[str], None]], None]
 
+# Told each time a reviewer's turn is over, review and what followed it: the
+# reviewers whose turns are over, in the order they were routed, and the ones
+# still to finish.
+Landed = Callable[[list[Panelist], list[Panelist]], None]
+
 
 def ask_all(
     entries: list[dict],
     evidence: str,
     progress: Callable[[str], None] | None = None,
     after: After | None = None,
+    landed: Landed | None = None,
 ) -> list[Panelist]:
     """Every reviewer's review, in the order the reviewers were routed.
 
@@ -604,6 +610,10 @@ def ask_all(
     reviewer's own turn: the next reviewer on its server waits for it, and the
     reviewers on other servers do not. The design rules are asked this way
     (``rules_panel``). Nothing it does can lose the review it follows.
+
+    ``landed`` is told when a reviewer's turn is over, with who is done and
+    who is not, so that what the panel has can be written down while the rest
+    are still answering. One call at a time, and a fault in it loses nothing.
     """
     seated = [_seat(entry) for entry in entries]
     lanes: dict[str, list[int]] = {}
@@ -611,11 +621,25 @@ def ask_all(
         lanes.setdefault(_server_of(entry), []).append(i)
 
     one_at_a_time = threading.Lock()
+    over: set[int] = set()
+    one_landing = threading.Lock()
 
     def say(line: str) -> None:
         if progress is not None:
             with one_at_a_time:
                 progress(line)
+
+    def land(i: int) -> None:
+        with one_landing:
+            over.add(i)
+            try:
+                landed(
+                    [seated[j][0] for j in sorted(over)],
+                    [seated[j][0] for j in range(len(seated)) if j not in over],
+                )
+            except Exception as exc:  # noqa: BLE001 — the reviews are in, written down or not
+                say(f"panel: what the panel had when {seated[i][0].endpoint} finished "
+                    "could not be handed on: " + " ".join(llm_adapter.error_text(exc).split()))
 
     def work(lane: list[int]) -> None:
         for i in lane:
@@ -636,6 +660,8 @@ def ask_all(
                 except Exception as exc:  # noqa: BLE001 — the review is in, and stays in
                     say(f"panel: what {panelist.endpoint} was asked after its review failed: "
                         + " ".join(llm_adapter.error_text(exc).split()))
+            if landed is not None:
+                land(i)
 
     if len(lanes) == 1:
         work(next(iter(lanes.values())))
@@ -937,6 +963,7 @@ def run(
     board: str | None = None,
     progress: Callable[[str], None] | None = None,
     after: After | None = None,
+    landed: Callable[[dict], None] | None = None,
 ) -> dict:
     """Run the panel over a project's artifacts and return the report.
 
@@ -951,6 +978,13 @@ def run(
 
     ``after`` is what else each reviewer is asked once it has reviewed (see
     ``ask_all``). It is not called when the panel does not sit.
+
+    ``landed`` is given the report so far each time a reviewer's turn is
+    over: the findings of those who are done, grouped but not yet compared,
+    marked ``partial`` and naming who it is ``waiting_on``. A slow reviewer can
+    take most of an hour, and a run stopped in that hour left nothing of the
+    reviewers that answered in its first minutes, because the only report was
+    the one made at the end.
 
     The report is written by the caller so this stays testable without a
     filesystem, and so a panel run that produces nothing still returns a report
@@ -996,7 +1030,15 @@ def run(
         # Before anyone is asked: a reviewer can take most of an hour, and
         # this is what it is about to spend it on.
         progress(f"panel: {_cut_said(pack.cut, sized_for)}")
-    panelists = ask_all(entries, evidence, progress, after)
+    def so_far(done: list[Panelist], waiting: list[Panelist]) -> None:
+        # Grouped, and not compared: comparing asks a model about each pair,
+        # and is done once, when everyone who will answer has.
+        landed(_envelope(
+            done, merge(done), included, now, cut=pack.cut, sized_for=sized_for,
+            linked=pack.linked, waiting_on=[p.endpoint for p in waiting],
+        ))
+
+    panelists = ask_all(entries, evidence, progress, after, so_far if landed is not None else None)
 
     tally: dict = {}
     if adjudicator is None and adjudicator_of is not None:
@@ -1038,7 +1080,10 @@ def _envelope(
     sized_for: dict | None = None,
     compared: dict | None = None,
     linked: list[str] | None = None,
+    waiting_on: list[str] | None = None,
 ) -> dict:
+    """The report. ``waiting_on`` makes it the report so far: ``panelists``
+    are the reviewers whose turns are over, and these are the rest."""
     answered = [p for p in panelists if not p.error]
     failed = [p for p in panelists if p.error]
     report = {
@@ -1072,6 +1117,16 @@ def _envelope(
     if reason:
         report["reason"] = reason
     said: list[str] = []
+    if waiting_on is not None:
+        # Written while the panel was still sitting. If no later report took
+        # its place, the run was stopped, and this is all there is of it.
+        report["partial"] = True
+        report["waiting_on"] = waiting_on
+        said.append(
+            "written before the panel finished"
+            + (f", while still waiting on {', '.join(waiting_on)}" if waiting_on
+               else ", before what the reviewers found was compared")
+        )
     if failed:
         # A panel that quietly shrank is a panel whose agreement counts mean
         # something different than they appear to.
@@ -1133,15 +1188,34 @@ def _brief(error: str, limit: int = 160) -> str:
     return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
 
 
-def write_report(pipeline_dir: Path, report: dict, board: str | None = None) -> Path:
-    """Write the timestamped report, plus the stable name the UI reads."""
+def write_report(
+    pipeline_dir: Path, report: dict, board: str | None = None, *, dated: bool = True,
+) -> Path:
+    """Write the timestamped report, plus the stable name the UI reads.
+
+    Without ``dated``, the stable name alone: a report so far, which the next
+    one replaces. A dated copy is of a report that was finished.
+    """
     pipeline_dir = Path(pipeline_dir)
     pipeline_dir.mkdir(parents=True, exist_ok=True)
     stamp = report["generated_at"].replace(":", "").replace("-", "")
     body = json.dumps(report, indent=2) + "\n"
-    (pipeline_dir / _qualified(f"review_panel_{stamp}.json", board)).write_text(
-        body, encoding="utf-8"
-    )
+    if dated:
+        (pipeline_dir / _qualified(f"review_panel_{stamp}.json", board)).write_text(
+            body, encoding="utf-8"
+        )
     latest = pipeline_dir / _qualified("review_panel.json", board)
-    latest.write_text(body, encoding="utf-8")
+    _replace(latest, body)
     return latest
+
+
+def _replace(path: Path, body: str) -> None:
+    """Write a file whole or not at all.
+
+    A report so far is rewritten while reviewers answer, under the name the
+    app reads. Written in place, a run stopped mid-write leaves half a file
+    where there had been a report.
+    """
+    scratch = path.with_name(path.name + ".part")
+    scratch.write_text(body, encoding="utf-8")
+    os.replace(scratch, path)

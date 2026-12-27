@@ -320,6 +320,64 @@ def test_reviewers_on_different_servers_are_asked_at_once(monkeypatch, tmp_path:
     assert report["summary"]["answered"] == 2
 
 
+def test_the_report_so_far_is_handed_over_as_each_reviewer_lands(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """So that whoever runs the panel can write it down then. A report made
+    only when the last reviewer is done is lost with a run stopped before."""
+    seen: list[dict] = []
+    first, second = dict(_HOSTED, endpoint="first"), dict(_HOSTED, endpoint="second")
+
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [first, second],
+                       landed=seen.append)
+
+    assert [r["waiting_on"] for r in seen] == [["second"], []]
+    # Not finished with nobody left to wait on either: what two reviewers
+    # found has yet to be compared.
+    assert all(r["partial"] is True for r in seen)
+    assert [[m["endpoint"] for m in r["panel"]] for r in seen] == [["first"], ["first", "second"]]
+    assert seen[0]["summary"]["answered"] == 1
+    assert "partial" not in report and "waiting_on" not in report
+
+
+def test_a_report_so_far_that_cannot_be_taken_does_not_lose_the_review(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    def landed(report):
+        raise OSError("no space left on device")
+
+    said: list[str] = []
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_BOX, _HOSTED],
+                       landed=landed, progress=said.append)
+
+    assert report["summary"]["answered"] == 2
+    assert sum("no space left on device" in line for line in said) == 2
+
+
+def test_a_report_that_could_not_be_written_whole_leaves_the_one_before(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """The report so far is rewritten under the name the app reads, each time
+    a reviewer is done. Written in place, a run stopped mid-write leaves half
+    a file where a report had been."""
+    before = rp._envelope([_panelist("a", [_finding()])], [], ["nets.json"], "2027-01-02T03:04:05Z")
+    rp.write_report(tmp_path, before)
+    after = rp._envelope([_panelist("a", [_finding()]), _panelist("b", [_finding()])], [],
+                         ["nets.json"], "2027-01-02T03:09:05Z", waiting_on=[])
+    whole = Path.write_text
+
+    def half(self, body, **kw):
+        whole(self, body[: len(body) // 2], **kw)
+        raise OSError("stopped mid-write")
+
+    monkeypatch.setattr(Path, "write_text", half)
+    with pytest.raises(OSError):
+        rp.write_report(tmp_path, after, dated=False)
+    monkeypatch.undo()
+
+    assert json.loads((tmp_path / "review_panel.json").read_text(encoding="utf-8")) == before
+
+
 def test_what_follows_a_review_cannot_lose_it(monkeypatch, tmp_path: Path) -> None:
     """``after`` is whatever else a reviewer is asked once it has reviewed. A
     review can be most of an hour of its reviewer's time, and is not thrown
@@ -1192,7 +1250,8 @@ def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, mon
     monkeypatch.setattr(rp, "panel_entries", lambda: [{"endpoint": "a", "provider": "x", "model": "m"}])
     monkeypatch.setattr(
         rp, "ask_all",
-        lambda entries, evidence, progress=None, after=None: [_panelist("a", [_finding()])],
+        lambda entries, evidence, progress=None, after=None, landed=None: [
+            _panelist("a", [_finding()])],
     )
 
     # Without the design rules, which a panel also answers into a file of

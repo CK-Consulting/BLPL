@@ -8,13 +8,19 @@
   "properties": {
     "report": {"const": "rules_panel"},
     "schema_version": {"const": 1},
-    "generated_at": {"type": "string", "description": "When the panel run finished, ISO date-time in UTC. The same instant as the review_panel report of the same run."},
+    "generated_at": {"type": "string", "description": "When the panel run finished, ISO date-time in UTC. The same instant as the review_panel report of the same run. In a partial report, when it was written."},
     "board": {"type": ["string", "null"], "description": "The board the answers are about; null on a single-board project."},
     "skipped": {"type": "boolean", "description": "True when no reviewer was asked the rules. `reason` says why."},
     "reason": {"type": "string"},
+    "partial": {"const": true, "description": "Present when the report was written while the panel was still sitting: the answers of the reviewers whose turns were over by then. The finished report replaces it under the same name. One still there after its run has ended is of a run that was stopped."},
+    "waiting_on": {
+      "type": "array",
+      "description": "In a partial report, the endpoints of the reviewers that had not finished when it was written. They are not listed under `panel`.",
+      "items": {"type": "string"}
+    },
     "panel": {
       "type": "array",
-      "description": "One per reviewer routed to the panel, in the order they were routed.",
+      "description": "One per reviewer routed to the panel, in the order they were routed. In a partial report, those whose turns were over.",
       "items": {
         "type": "object",
         "required": ["endpoint", "model_id", "asked", "not_asked", "answered", "unread", "error"],
