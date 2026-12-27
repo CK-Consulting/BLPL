@@ -125,7 +125,10 @@ design (the parser's reading, or a model's where there is no parser's), the
 bill of materials, library coverage, library gaps, the nets, the
 validation summary and the design review. One that does not exist is named to
 the reviewers as missing. Each goes in without its indentation, and no more
-than 60,000 characters of any one.
+than 60,000 characters of any one. An artifact that is a link, or a
+`.pipeline/` folder that is one, is not read through: a link can point outside
+the project, and what a panel reads goes to its reviewers. The reviewers are
+told, and the report lists it under `evidence_linked`.
 
 The pack is sized to the reviewer with the least room. Each reviewer's server
 is asked how large its window is, and when the pack and the answer would not
@@ -161,11 +164,56 @@ Output lands in `.pipeline/review_panel.json` and renders in the Reports tab.
 The run is recorded in `.pipeline/runs/` like a pipeline run, so the report can
 be traced to the run that wrote it.
 
-The panel is not the design rules review. It is given the pipeline's reports and
-asked what is wrong with the board; it is not given the 27 design rules, and it
-neither reads nor writes `design-notes/rules-review.json`. That file is written
-by a reviewer following the `rules-review` skill and records, as `run`, the
-pipeline run whose board it read.
+### The design rules, put to the panel
+
+A panel run asks a second question. Each reviewer that answered the review is
+then asked the 27 design rules, one answer per rule by its id: `pass`, `gap`,
+`not_recorded`, `not_applicable` or `cannot_check`, with what is true in the
+design, where it was read, and what to change. The answers are written to
+`.pipeline/rules_panel.json`, with a dated copy beside it, by the same run that
+writes the review. `--no-rules` on the command leaves the question out.
+
+The reviewers are not shown the review's evidence pack for this. A rule is
+answered from the design documents, so they are shown, in one request:
+
+- the rules: the `protection-circuits`, `routed-board-review` and
+  `enclosure-design` skills, and the section of `hardware-design` that states
+  rules;
+- the design documents, each line numbered so a place can be cited: the design
+  markdown and `project.yaml` of the project and of the board, and the
+  Markdown files directly in `design-notes/`;
+- the reports that bear on the rules, where the board has them: the bill of
+  materials, the nets, library gaps, the validation summary and the design
+  review. One it does not have is named as missing.
+
+Not shown: `design-notes/rules-review.md` and `.json`, which answer the same
+rules and would be handed back; anything under `datasheets/`, `references/` or
+`retrieved/`; a file on the project's LLM-ignore list; and anything that is a
+link or is in a folder that is one, since a link can point outside the project.
+The last two are listed in the report under `shown.left_out`.
+
+All of it is shown whole, or the reviewer is not asked. A document cut to fit
+would be answered "nothing in the project says" about what was cut. The report
+gives the size of the request as `needs_tokens`, with room for the answer; a
+reviewer whose server states a smaller window is not asked the rules, and its
+entry under `panel` says so with both numbers. It still reviews. A reviewer
+that did not answer the review is not asked either.
+
+Every answer is kept as it was given, under its rule. A rule is headed by the
+least settled answer it got (a gap before not recorded, before cannot check,
+before pass, before not applicable), and `differ` marks a rule the reviewers
+gave different statuses to: one reviewer's pass does not settle what another
+found open. `summary.blocking_open` lists the blocking rules some reviewer left
+open. `problems` lists answers that do not stand as answers: a pass that cites
+no place, a gap with nothing to do, and a document line cited that is past the
+end of the file or in a file the reviewer was not shown.
+
+This is not the hand-written design rules review, and does not replace it.
+`design-notes/rules-review.json` is written by one reviewer following the
+`rules-review` skill, who can open every file including the routed board, and
+it records the run whose board it read. A panel neither reads nor writes it.
+The panel's answers are several reviewers' readings from one request each,
+made again on every panel run.
 
 ## Simulation
 

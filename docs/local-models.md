@@ -209,6 +209,12 @@ on the panel. A local server started with a small context therefore decides
 how much of the evidence the hosted reviewers beside it see, and the panel's
 report says when it did.
 
+The design rules a panel also asks are the other way round. What they are
+answered from, the rules and the design documents, is shown whole or not at
+all, so a reviewer whose window does not hold it is left out of that question
+and nobody else's copy is cut. `needs_tokens` in `rules_panel.json` is the
+window it takes.
+
 ## How much reply a model is asked for
 
 Every request says the most tokens the model may write, and a model that

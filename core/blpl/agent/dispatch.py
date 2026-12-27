@@ -80,7 +80,7 @@ def _cmd_datasheets(args: argparse.Namespace) -> int:
 
 
 def _cmd_review_panel(args: argparse.Namespace) -> int:
-    from blpl.agent import review_panel
+    from blpl.agent import review_panel, rules_panel
 
     from blpl.core import project_manifest
 
@@ -105,8 +105,14 @@ def _cmd_review_panel(args: argparse.Namespace) -> int:
         flush=True,
     )
 
+    # The design rules, put to each reviewer once its review is in. Made
+    # before anyone is asked, so that every reviewer is shown the documents as
+    # they are now, whatever is saved while a slow one answers.
+    sitting = None if args.no_rules else rules_panel.Sitting(project, entries=entries, board=board)
+
     report = review_panel.run(
         pipeline, entries=entries, board=board,
+        after=sitting.after if sitting else None,
         # Made by the panel, once it knows who answered: the cheapest routed
         # reviewer that did arbitrates near-duplicates. Made here, before
         # anyone was asked, it was the last routed whatever became of it, and
@@ -129,9 +135,49 @@ def _cmd_review_panel(args: argparse.Namespace) -> int:
     )
     if report.get("trust_summary"):
         print(f"panel: {report['trust_summary']}", file=sys.stderr, flush=True)
+    if sitting is not None:
+        _write_rules(rules_panel, sitting, pipeline, board, report)
     # A panel that produced findings has done its job; errors in the board are
     # the report's content, not this command's failure.
     return 0 if s["answered"] else 1
+
+
+def _write_rules(rules_panel, sitting, pipeline: Path, board: str | None, review: dict) -> None:
+    """Write what the reviewers answered to the design rules, and say it.
+
+    Under the review's own time, so the two files of one run pair. Written
+    when the panel did not sit as well, saying why: the answers of the panel
+    before this one would otherwise stand as if nothing later had been tried.
+    """
+    asked = sitting.report(
+        reason=f"the review panel did not sit: {review.get('reason', '')}" if review["skipped"] else "",
+        now=review["generated_at"],
+    )
+    path = rules_panel.write_report(pipeline, asked, board)
+    s = asked["summary"]
+    if asked["skipped"]:
+        print(f"panel: design rules: not asked: {asked['reason']} → {path.name}", flush=True)
+    else:
+        unanswered = f", {s['unanswered']} not answered" if s["unanswered"] else ""
+        print(
+            f"panel: design rules: {rules_panel._counted(s['counts'])}{unanswered}, "
+            f"from {s['answered']} of {s['panelists']} reviewers → {path.name}",
+            flush=True,
+        )
+    if s["differ"]:
+        print(f"panel: reviewers differ on {s['differ']} rule(s)", flush=True)
+    for row in s["blocking_open"]:
+        print(f"panel: blocking and open: {row['id']} ({row['status'].replace('_', ' ')})", flush=True)
+    if asked["problems"]:
+        # Counted here and listed in the file: there can be one for every
+        # rule and reviewer, and this is a run's log.
+        print(
+            f"panel: {len(asked['problems'])} answer(s) do not stand as answers "
+            f"(a pass that cites no place, a gap with nothing to do); see problems in {path.name}",
+            flush=True,
+        )
+    if asked.get("trust_summary"):
+        print(f"panel: {asked['trust_summary']}", file=sys.stderr, flush=True)
 
 
 def _make_adjudicator(entry: dict):
@@ -198,6 +244,15 @@ def main(argv: list[str] | None = None) -> int:
         "--no-adjudicator",
         action="store_true",
         help="Skip the near-duplicate merge step; leaves similar findings separate.",
+    )
+    r.add_argument(
+        "--no-rules",
+        action="store_true",
+        help=(
+            "Do not ask the reviewers the design rules. Without this each reviewer that "
+            "answers the review is also asked every rule, and the answers are written to "
+            "rules_panel.json."
+        ),
     )
     r.set_defaults(func=_cmd_review_panel)
 

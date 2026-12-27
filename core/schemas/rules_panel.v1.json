@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hdm-pipeline/schemas/rules_panel.v1.json",
+  "title": "Design rules, answered by a review panel, v1",
+  "description": ".pipeline/rules_panel.json: what each reviewer on a review panel answered to each of BLPL's design rules (blpl.core.design_rules.RULES), written by the panel run that asked them. Not the hand-written review, which is design-notes/rules-review.json.",
+  "type": "object",
+  "required": ["report", "schema_version", "generated_at", "board", "skipped", "panel", "rules", "summary", "problems", "shown", "needs_tokens"],
+  "properties": {
+    "report": {"const": "rules_panel"},
+    "schema_version": {"const": 1},
+    "generated_at": {"type": "string", "description": "When the panel run finished, ISO date-time in UTC. The same instant as the review_panel report of the same run."},
+    "board": {"type": ["string", "null"], "description": "The board the answers are about; null on a single-board project."},
+    "skipped": {"type": "boolean", "description": "True when no reviewer was asked the rules. `reason` says why."},
+    "reason": {"type": "string"},
+    "panel": {
+      "type": "array",
+      "description": "One per reviewer routed to the panel, in the order they were routed.",
+      "items": {
+        "type": "object",
+        "required": ["endpoint", "model_id", "asked", "not_asked", "answered", "unread", "error"],
+        "properties": {
+          "endpoint": {"type": "string"},
+          "model_id": {"type": "string"},
+          "asked": {"type": "boolean", "description": "Whether the rules were put to this reviewer."},
+          "not_asked": {"type": "string", "description": "Why not, when they were not: it did not answer the review, or its window does not hold what the rules need."},
+          "answered": {"type": "integer", "minimum": 0, "description": "How many rules it answered."},
+          "unread": {"type": "integer", "minimum": 0, "description": "Rows of its reply that were not an answer to a rule and were left out."},
+          "error": {"type": "string"}
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "Every rule, in the order the skills give them.",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "skill", "blocking", "status", "differ", "answers"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "skill": {"type": "string"},
+          "blocking": {"type": "boolean"},
+          "status": {
+            "enum": ["pass", "gap", "not_recorded", "not_applicable", "cannot_check", null],
+            "description": "The least settled of the reviewers' answers; null when nobody answered the rule."
+          },
+          "differ": {"type": "boolean", "description": "True when the reviewers did not all give the same status."},
+          "answers": {
+            "type": "array",
+            "description": "Each reviewer's answer, as it was given.",
+            "items": {
+              "type": "object",
+              "required": ["endpoint", "model_id", "status", "finding", "proof", "action", "components"],
+              "properties": {
+                "endpoint": {"type": "string"},
+                "model_id": {"type": "string"},
+                "status": {"type": "string", "enum": ["pass", "gap", "not_recorded", "not_applicable", "cannot_check"]},
+                "finding": {"type": "string"},
+                "proof": {"type": "array", "items": {"type": "string"}},
+                "action": {"type": "string"},
+                "components": {"type": "array", "items": {"type": "string"}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["panelists", "asked", "answered", "counts", "unanswered", "differ", "blocking_open"],
+      "properties": {
+        "panelists": {"type": "integer", "minimum": 0},
+        "asked": {"type": "integer", "minimum": 0},
+        "answered": {"type": "integer", "minimum": 0},
+        "counts": {
+          "type": "object",
+          "description": "Rules by the status each is headed by. With `unanswered`, they sum to the number of rules.",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "unanswered": {"type": "integer", "minimum": 0},
+        "differ": {"type": "integer", "minimum": 0, "description": "Rules the reviewers gave different statuses to."},
+        "blocking_open": {
+          "type": "array",
+          "description": "Blocking rules some reviewer left open.",
+          "items": {
+            "type": "object",
+            "required": ["id", "status"],
+            "properties": {"id": {"type": "string"}, "status": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "problems": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Answers that do not stand as answers: a pass that cites nowhere, a gap with nothing to do, a line cited that the reviewer was not shown."
+    },
+    "shown": {
+      "type": "object",
+      "description": "What every reviewer asked the rules was shown, whole.",
+      "required": ["rules", "documents", "artifacts", "missing", "left_out"],
+      "properties": {
+        "rules": {"type": "array", "items": {"type": "string"}, "description": "The skills whose rules were shown."},
+        "documents": {"type": "array", "items": {"type": "string"}, "description": "Design documents, as paths from the project's folder."},
+        "artifacts": {"type": "array", "items": {"type": "string"}, "description": "Pipeline reports, by the name each has on a single-board project."},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "Reports the reviewers answered without: ones the board did not have, and ones that were links."},
+        "left_out": {
+          "type": "array",
+          "description": "What was there and was not shown, each with why: a document on the project's LLM-ignore list, and a file or a folder that is a link.",
+          "items": {
+            "type": "object",
+            "required": ["path", "why"],
+            "properties": {"path": {"type": "string"}, "why": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "needs_tokens": {"type": "integer", "minimum": 0, "description": "How much window asking the rules takes, with room for the answer. A reviewer whose stated window is smaller was not asked."},
+    "trust_summary": {"type": "string"}
+  }
+}

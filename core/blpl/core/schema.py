@@ -19,6 +19,7 @@ _SCHEMA_FILES = {
     "gaps": "gaps.v1.json",
     "project_config": "project_config.v1.json",
     "rules_review": "rules_review.v1.json",
+    "rules_panel": "rules_panel.v1.json",
 }
 
 

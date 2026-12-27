@@ -844,7 +844,7 @@ If several endpoints are routed to `review_panel`, each reviews the same evidenc
 
 The line under the reviewers says when the panel is short: a reviewer that did not answer, with its reason, and a reviewer some of whose findings could not be read and were left out. It also says when the evidence was cut to fit the reviewer with the smallest context window, with which artifact was cut and by how much; every reviewer is shown the same cut evidence. And it says when similar findings could not all be compared with each other, in which case two findings listed separately may be the same one and the corroborated count is the least it could be. A reviewer listed with no findings and no such note read the board and found nothing.
 
-The panel is not the design rules review. It is asked what is wrong with the board and is not given the design rules, so a panel run leaves the rules review as it was.
+A panel run also asks each reviewer the 27 design rules and writes their answers, rule by rule, to `.pipeline/rules_panel.json`. For that question the reviewers are shown the rules, the design documents and the reports that bear on the rules, whole; a reviewer whose context window does not hold all of it is not asked the rules and still reviews. Where reviewers give a rule different statuses, the rule is headed by the least settled answer and marked as differing. The hand-written design rules review (`design-notes/rules-review.json`) is a separate record that a panel run neither reads nor changes. See [workbench.md](workbench.md#the-design-rules-put-to-the-panel).
 
 ### Which run each part of Reports is from
 

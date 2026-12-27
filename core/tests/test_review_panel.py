@@ -78,6 +78,67 @@ def test_a_huge_artifact_is_elided_from_the_middle(tmp_path: Path) -> None:
     assert text.rstrip().endswith(body[-40:])
 
 
+def test_an_artifact_that_is_a_link_is_not_read(tmp_path: Path) -> None:
+    """Anyone who can write to a project can commit a link in it, and a link
+    points wherever its author likes: at another project's files, on a server
+    that keeps several. Read as evidence, they went to the author's own
+    reviewers."""
+    pipeline = tmp_path / "proj" / ".pipeline"
+    pipeline.mkdir(parents=True)
+    theirs = tmp_path / "theirs.json"
+    theirs.write_text('{"nets": ["THEIR-NET"]}', encoding="utf-8")
+    (pipeline / "nets.json").symlink_to(theirs)
+    (pipeline / "bom.json").write_text("{}", encoding="utf-8")
+
+    pack = rp.gather_evidence(pipeline)
+
+    assert pack.included == ["bom.json"] and pack.linked == ["nets.json"]
+    assert "THEIR-NET" not in pack.text
+    # The reviewers are told, as they are of one that is not there.
+    assert "nets.json (a link, which a panel does not read through)" in pack.text
+
+
+def test_a_report_says_which_artifact_was_a_link_and_not_read(monkeypatch, tmp_path: Path) -> None:
+    pipeline = tmp_path / "proj" / ".pipeline"
+    pipeline.mkdir(parents=True)
+    theirs = tmp_path / "theirs.json"
+    theirs.write_text("{}", encoding="utf-8")
+    (pipeline / "nets.json").symlink_to(theirs)
+    (pipeline / "bom.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(rp.llm_adapter, "build_adapter", lambda *a, **k: _Reads())
+
+    report = rp.run(pipeline, entries=[_HOSTED])
+
+    assert report["evidence"] == ["bom.json"] and report["evidence_linked"] == ["nets.json"]
+    assert "nets.json" in report["trust_summary"] and "a link" in report["trust_summary"]
+
+
+def test_a_pipeline_folder_that_is_a_link_is_not_read_through(tmp_path: Path) -> None:
+    theirs = tmp_path / "theirs" / ".pipeline"
+    theirs.mkdir(parents=True)
+    (theirs / "nets.json").write_text('{"nets": ["THEIR-NET"]}', encoding="utf-8")
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / ".pipeline").symlink_to(theirs, target_is_directory=True)
+
+    report = rp.run(project / ".pipeline", entries=[_HOSTED])
+
+    # Not "run the pipeline first": it has run, and that is not what is wrong.
+    assert report["skipped"] and report["evidence"] == []
+    assert "a link" in report["reason"] and "nets.json" in report["reason"]
+
+
+def test_a_project_reached_through_a_link_is_reviewed(tmp_path: Path) -> None:
+    pipeline = tmp_path / "proj" / ".pipeline"
+    pipeline.mkdir(parents=True)
+    (pipeline / "nets.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "via").symlink_to(tmp_path / "proj", target_is_directory=True)
+
+    pack = rp.gather_evidence(tmp_path / "via" / ".pipeline")
+
+    assert pack.included == ["nets.json"] and pack.linked == []
+
+
 def test_the_panel_asks_for_files_the_pipeline_writes() -> None:
     """Three of the seven names were ones no stage writes
     (``design_artifact.json``, ``bom_resolved.json``, ``gap_report.json``). A
@@ -257,6 +318,25 @@ def test_reviewers_on_different_servers_are_asked_at_once(monkeypatch, tmp_path:
 
     assert [m["error"] for m in report["panel"]] == ["", ""]
     assert report["summary"]["answered"] == 2
+
+
+def test_what_follows_a_review_cannot_lose_it(monkeypatch, tmp_path: Path) -> None:
+    """``after`` is whatever else a reviewer is asked once it has reviewed. A
+    review can be most of an hour of its reviewer's time, and is not thrown
+    away for a fault in what came next."""
+    seen: list = []
+
+    def after(place, entry, panelist, adapter, say):
+        seen.append((place, entry["endpoint"], panelist.endpoint, adapter is not None))
+        raise RuntimeError("the next question broke")
+
+    said: list[str] = []
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_BOX, _HOSTED],
+                       after=after, progress=said.append)
+
+    assert sorted(seen) == [(0, "local", "local", True), (1, "claude", "claude", True)]
+    assert report["summary"]["answered"] == 2
+    assert sum("the next question broke" in line for line in said) == 2
 
 
 def test_reviewers_on_one_server_are_asked_one_after_the_other(monkeypatch, tmp_path: Path) -> None:
@@ -1111,10 +1191,13 @@ def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, mon
     monkeypatch.setenv(run_manifest.RUN_ID_ENV, "run_panel1")
     monkeypatch.setattr(rp, "panel_entries", lambda: [{"endpoint": "a", "provider": "x", "model": "m"}])
     monkeypatch.setattr(
-        rp, "ask_all", lambda entries, evidence, progress=None: [_panelist("a", [_finding()])]
+        rp, "ask_all",
+        lambda entries, evidence, progress=None, after=None: [_panelist("a", [_finding()])],
     )
 
-    assert dispatch.main(["review-panel", "--project-dir", str(tmp_path)]) == 0
+    # Without the design rules, which a panel also answers into a file of
+    # their own (test_rules_panel): this is about the review's.
+    assert dispatch.main(["review-panel", "--project-dir", str(tmp_path), "--no-rules"]) == 0
     saved = json.loads((pipeline / "runs" / "run_panel1.json").read_text())
     assert saved["command"] == "review-panel" and saved["source"] == "app" and saved["exit_code"] == 0
     assert [s["step"] for s in saved["steps"]] == ["review-panel"]
