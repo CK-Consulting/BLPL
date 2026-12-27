@@ -88,6 +88,57 @@ describe("RulesPanel", () => {
     expect(screen.getByText(/cannot be read as a panel's answers/)).toBeTruthy();
   });
 
+  it("keeps a file with a part missing or misshapen inside its own section", () => {
+    // React reports what a boundary caught; that is the point of these cases.
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { needs_tokens: _, ...noSize } = report;
+    const broken: unknown[] = [
+      noSize,
+      { ...report, rules: [null] },
+      { ...report, panel: [null] },
+      { ...report, shown: { ...report.shown, left_out: [null] } },
+    ];
+    for (const file of broken) {
+      const { unmount } = render(
+        <section>
+          <RulesPanel report={file as never} />
+          <p>The written review</p>
+        </section>,
+      );
+      expect(screen.getByText(/cannot be read as a panel's answers/)).toBeTruthy();
+      // What is beside it is still there.
+      expect(screen.getByText("The written review")).toBeTruthy();
+      unmount();
+    }
+    quiet.mockRestore();
+  });
+
+  it("keeps an answer that is not an answer inside the section when its rule is opened", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = { ...report, rules: [{ ...report.rules[0], answers: [{ endpoint: "hosted-a" }] }] };
+    render(
+      <section>
+        <RulesPanel report={file as never} />
+        <p>The written review</p>
+      </section>,
+    );
+    // Nothing is wrong with it until the answer is shown.
+    await userEvent.click(screen.getByRole("button", { name: /P6/ }));
+    expect(screen.getByText(/cannot be read as a panel's answers/)).toBeTruthy();
+    expect(screen.getByText("The written review")).toBeTruthy();
+    quiet.mockRestore();
+  });
+
+  it("shows the answers again once the file is one it can read", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { rerender } = render(<RulesPanel report={{ ...report, rules: [null] } as never} />);
+    expect(screen.getByText(/cannot be read as a panel's answers/)).toBeTruthy();
+    rerender(<RulesPanel report={report} />);
+    expect(screen.getByText("Answered by the review panel: 2 of 3 reviewers")).toBeTruthy();
+    expect(screen.queryByText(/cannot be read as a panel's answers/)).toBeNull();
+    quiet.mockRestore();
+  });
+
   it("names each reviewer with how many rules it answered, and why one was not asked", () => {
     render(<RulesPanel report={report} />);
     expect(screen.getByText("Answered by the review panel: 2 of 3 reviewers")).toBeTruthy();

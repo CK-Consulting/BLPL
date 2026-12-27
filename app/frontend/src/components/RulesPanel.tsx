@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Component, useState, type ReactNode } from "react";
 import { RulesPanelLine, type PanelSource } from "./ReportRuns";
 import { CARD, MEANS, ORDER, Proofs, SKILL, WORD, type Status } from "./RulesReview";
 
@@ -97,8 +97,7 @@ export function RulesPanel({
       </div>
     );
   // A file that is not JSON arrives as its text, and one from some other
-  // writer as some other object. Every part read below is asked for here: a
-  // file with half of them would otherwise take the whole tab down with it.
+  // writer as some other object.
   if (
     typeof report !== "object" ||
     !Array.isArray(report.rules) ||
@@ -111,17 +110,62 @@ export function RulesPanel({
     !Array.isArray(report.shown.missing) ||
     !Array.isArray(report.shown.left_out)
   )
-    return (
-      <div className="rules-part">
-        <h4 className="rules-part-title">{TITLE}</h4>
-        <div className="rules-invalid">
-          <strong>
-            <code>.pipeline/rules_panel.json</code> is there but cannot be read as a panel's answers.
-          </strong>
-          <div className="muted small">Run the review panel again to have it written afresh.</div>
-        </div>
+    return <Unreadable />;
+  // That check is of the file's outline. A part that is there and misshapen
+  // further in (a rule that is not a rule, a size that is not a number) is
+  // found only by showing it, so what shows it is kept from taking the rest
+  // of the tab down with it (Codex, PR #206).
+  return (
+    <Contained report={report}>
+      <Answers report={report} source={source} onOpenFile={onOpenFile} />
+    </Contained>
+  );
+}
+
+/** In place of answers that cannot be shown. Not "no answers": a file is
+ *  there, and saying otherwise would hide that a run wrote one. */
+function Unreadable() {
+  return (
+    <div className="rules-part">
+      <h4 className="rules-part-title">{TITLE}</h4>
+      <div className="rules-invalid">
+        <strong>
+          <code>.pipeline/rules_panel.json</code> is there but cannot be read as a panel's answers.
+        </strong>
+        <div className="muted small">Run the review panel again to have it written afresh.</div>
       </div>
-    );
+    </div>
+  );
+}
+
+/** Shows `Unreadable` in place of children that fail to render, until it is
+ *  given another report to try. */
+class Contained extends Component<{ report: unknown; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidUpdate(before: { report: unknown }) {
+    // The tab fetches the file again after a run: the new one may be whole.
+    if (this.state.failed && before.report !== this.props.report) this.setState({ failed: false });
+  }
+
+  render() {
+    return this.state.failed ? <Unreadable /> : this.props.children;
+  }
+}
+
+function Answers({
+  report,
+  source,
+  onOpenFile,
+}: {
+  report: RulesPanelReport;
+  source?: PanelSource;
+  onOpenFile?: (path: string) => void;
+}) {
   if (report.skipped)
     return (
       <div className="rules-part">
