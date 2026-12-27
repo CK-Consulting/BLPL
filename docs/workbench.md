@@ -181,7 +181,10 @@ answered from the design documents, so they are shown, in one request:
   rules;
 - the design documents, each line numbered so a place can be cited: the design
   markdown and `project.yaml` of the project and of the board, and the
-  Markdown files directly in `design-notes/`;
+  Markdown files directly in `design-notes/` and in the project's `docs/`. A
+  project that keeps its decision record under `docs/` states requirements
+  there and nowhere else; with it left out, reviewers answered that nothing
+  stated them. A large record adds to `needs_tokens` accordingly;
 - the reports that bear on the rules, where the board has them: the bill of
   materials, the nets, library gaps, the validation summary and the design
   review. One it does not have is named as missing.
@@ -198,6 +201,15 @@ gives the size of the request as `needs_tokens`, with room for the answer; a
 reviewer whose server states a smaller window is not asked the rules, and its
 entry under `panel` says so with both numbers. It still reviews. A reviewer
 that did not answer the review is not asked either.
+
+What each status means is told to the reviewers in the words of the
+`rules-review` skill, its "Status" section, which is read from the skill when
+the panel sits. A person doing the review by hand and a model on the panel are
+given one text, so a difference between their answers is a difference about the
+design. The section says, among other things, that a rule passes on what its
+own check asks for, that a requirement nobody wrote down is `not_recorded`
+and not a `gap`, and that what the owner wrote in the project counts as
+recorded.
 
 Every answer is kept as it was given, under its rule. A rule is headed by the
 least settled answer it got (a gap before not recorded, before cannot check,

@@ -25,7 +25,10 @@ and the Reports tab says so beside it.
    "Design rules to settle while authoring"), `routed-board-review`,
    `enclosure-design`.
 2. The design: every `*.md` in the project root and in each board's folder,
-   `project.yaml` (root and per board), and `design-notes/`. Use `.pipeline/`
+   `project.yaml` (root and per board), `design-notes/`, and the project's
+   `docs/`, which is where a decision record or a system overview is kept
+   when it is kept apart from the design document. A requirement stated only
+   there is stated. Use `.pipeline/`
    outputs where they help (`review_report*.json`, `validation_report*.json`,
    `nets*.json`, `bom*.json`, the routing and placement reports) and
    list the ones you used in `inputs_read`.
@@ -57,11 +60,33 @@ judged for the whole project.
 
 | Status | Means |
 |---|---|
-| `pass` | The rule is met and you can cite where: `file:line`, a BOM row, a project.yaml key. No proof, no pass. |
-| `gap` | The design contradicts the rule, or lacks the part or the decision. Say what to change in `action`. |
-| `not_recorded` | Nothing in the project says either way. |
-| `not_applicable` | With the reason in one line: no coil, no login. |
-| `cannot_check` | Needs something you could not inspect. Say what. |
+| `pass` | What the rule's "BLPL check" line and its sign-off row ask for is there, and you can cite where: `file:line`, a BOM row, a project.yaml key. No proof, no pass. |
+| `gap` | The hardware is wrong or missing: the design contradicts the rule, or lacks a part the rule calls for. Say what to change in `action`. |
+| `not_recorded` | The rule asks for something written (a decision, a requirement, a figure), nobody has written it, and nothing is known to be wrong. Say what to write, and where, in `action`. |
+| `not_applicable` | The rule has nothing to apply to. Give the reason in one line: no coil, no login. |
+| `cannot_check` | Needs something the review was expected to inspect and could not. Say what. |
+
+Which one, where two seem to fit:
+
+- **The bar is the rule's own check.** A rule passes when what its "BLPL
+  check" line and its sign-off row ask for is there. What you would have
+  liked beyond that (a figure proven on the bench, a second fuse) goes in
+  `finding`. It does not change the status.
+- **Nothing written is `not_recorded`, not `gap`.** `gap` says the board has
+  to change. Where the rule asks for a statement and there is none (a
+  readout-protection level, how each unit gets its own secret, what a
+  capacitor is worth at its bias voltage), the answer is `not_recorded`,
+  whether or not you would have chosen differently.
+- **What the owner wrote is recorded.** "The enclosure has no undercuts", in
+  the project's own documents, is a statement to cite and to judge the rule
+  by, with or without the drawing behind it. `cannot_check` is for what the
+  review itself inspects, such as the routed copper when there is no board
+  to read. It is not for a statement you cannot verify.
+- **`not_applicable` is for a thing that is not there**: no coil, no input a
+  person can plug into, no login. Do not ask for a written waiver unless the
+  rule's check asks for one. Where a sign-off row accepts a written
+  exception ("or the exception and its filtering are written down"), an
+  exception that is written is a `pass` that cites it.
 
 ## The file
 
