@@ -118,6 +118,26 @@ describe("RulesReview", () => {
     expect(screen.getByText("1 pass")).toBeTruthy();
   });
 
+  it("says of each status what the review skill means by it", async () => {
+    // The skill's words: a gap is hardware, and a decision nobody wrote down
+    // is "not recorded". The hint said a gap was a missing decision as well,
+    // and the two could not be told apart from the page.
+    const row = (id: string, status: string) => ({ id, board: null, status, finding: "x", proof: ["board.md:1"], action: "y" });
+    serve({
+      ...single,
+      review: { ...single.review!, rules: [row("P6", "gap"), row("P5", "not_recorded"), row("D-SLEEP", "cannot_check")] as never },
+      summary: { counts: counts({ gap: 1, not_recorded: 1, cannot_check: 1 }), rows: 3, blocking_open: [] },
+      problems: [],
+    });
+    render(<RulesReview projectId="p" board={null} reloadToken={0} />);
+    expect((await screen.findByText("1 gap")).getAttribute("title"))
+      .toBe("The hardware is wrong or missing: something on the board has to change.");
+    expect(screen.getByText("1 not recorded").getAttribute("title"))
+      .toBe("The rule asks for something written down, and nobody has written it. Nothing is known to be wrong.");
+    expect(screen.getByText("1 could not check").getAttribute("title"))
+      .toBe("The review could not inspect something it was expected to inspect.");
+  });
+
   it("does not say no blocking rule is open of a review that did not judge one", async () => {
     serve({ ...single, review: { ...single.review, rules: [single.review.rules[0], single.review.rules[2]] },
       summary: { counts: counts({ gap: 1, pass: 1 }), rows: 2, blocking_open: [] }, problems: [] });

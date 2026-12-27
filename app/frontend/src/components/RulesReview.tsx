@@ -61,12 +61,16 @@ export const WORD: Record<Status, string> = {
 
 // What each status means, for the hover: the words alone do not say that
 // "not recorded" is a finding about the documents, not about the board.
+// What each status means, in the words of the rules-review skill's "Status"
+// section, which is what a reviewer and the review panel are both given. A
+// gap is hardware; a decision nobody wrote down is "not recorded". The hint
+// for a gap used to cover both, and the page could not tell them apart.
 export const MEANS: Record<Status, string> = {
-  pass: "The rule is met, and the review cites where.",
-  gap: "The design contradicts the rule, or lacks the part or the decision.",
-  not_recorded: "Nothing in the project says either way.",
-  not_applicable: "The rule does not apply to this design.",
-  cannot_check: "The review could not inspect what the rule needs.",
+  pass: "What the rule's own check asks for is there, and the review cites where.",
+  gap: "The hardware is wrong or missing: something on the board has to change.",
+  not_recorded: "The rule asks for something written down, and nobody has written it. Nothing is known to be wrong.",
+  not_applicable: "The rule has nothing to apply to in this design.",
+  cannot_check: "The review could not inspect something it was expected to inspect.",
 };
 
 export const CARD: Record<Status, string> = {
