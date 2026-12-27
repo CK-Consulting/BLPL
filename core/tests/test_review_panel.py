@@ -259,6 +259,25 @@ def test_reviewers_on_different_servers_are_asked_at_once(monkeypatch, tmp_path:
     assert report["summary"]["answered"] == 2
 
 
+def test_what_follows_a_review_cannot_lose_it(monkeypatch, tmp_path: Path) -> None:
+    """``after`` is whatever else a reviewer is asked once it has reviewed. A
+    review can be most of an hour of its reviewer's time, and is not thrown
+    away for a fault in what came next."""
+    seen: list = []
+
+    def after(place, entry, panelist, adapter, say):
+        seen.append((place, entry["endpoint"], panelist.endpoint, adapter is not None))
+        raise RuntimeError("the next question broke")
+
+    said: list[str] = []
+    report = _panel_of(monkeypatch, tmp_path, [_Reads(), _Reads()], [_BOX, _HOSTED],
+                       after=after, progress=said.append)
+
+    assert sorted(seen) == [(0, "local", "local", True), (1, "claude", "claude", True)]
+    assert report["summary"]["answered"] == 2
+    assert sum("the next question broke" in line for line in said) == 2
+
+
 def test_reviewers_on_one_server_are_asked_one_after_the_other(monkeypatch, tmp_path: Path) -> None:
     """A server of one's own often serves a single request at a time. A second
     one sent beside the first waits in silence, and silence is what the
@@ -1111,10 +1130,13 @@ def test_a_panel_run_is_recorded_as_a_run_with_the_report_it_wrote(tmp_path, mon
     monkeypatch.setenv(run_manifest.RUN_ID_ENV, "run_panel1")
     monkeypatch.setattr(rp, "panel_entries", lambda: [{"endpoint": "a", "provider": "x", "model": "m"}])
     monkeypatch.setattr(
-        rp, "ask_all", lambda entries, evidence, progress=None: [_panelist("a", [_finding()])]
+        rp, "ask_all",
+        lambda entries, evidence, progress=None, after=None: [_panelist("a", [_finding()])],
     )
 
-    assert dispatch.main(["review-panel", "--project-dir", str(tmp_path)]) == 0
+    # Without the design rules, which a panel also answers into a file of
+    # their own (test_rules_panel): this is about the review's.
+    assert dispatch.main(["review-panel", "--project-dir", str(tmp_path), "--no-rules"]) == 0
     saved = json.loads((pipeline / "runs" / "run_panel1.json").read_text())
     assert saved["command"] == "review-panel" and saved["source"] == "app" and saved["exit_code"] == 0
     assert [s["step"] for s in saved["steps"]] == ["review-panel"]

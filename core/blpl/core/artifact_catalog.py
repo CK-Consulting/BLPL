@@ -18,6 +18,10 @@ import re
 from dataclasses import dataclass
 
 _STAMP = r"\d{4}-\d{2}-\d{2}_\d{6}Z"
+# A panel dates its copies its own way (``20270102T030405Z``). That was not
+# in this list, so every dated panel report was among a run's outputs as a
+# file nobody could name.
+_PANEL_STAMP = r"\d{8}T\d{6}Z"
 
 
 @dataclass(frozen=True)
@@ -136,8 +140,11 @@ CATALOG: tuple[Entry, ...] = (
     Entry(r"models_report\.json", "stage8", "3D models, part by part",
           "For each part, whether it has a 3D model and whether the file was found, "
           "and what the STEP export left out.", "reports"),
-    Entry(rf"review_panel(_{_STAMP})?\.json", "review-panel", "Review panel",
+    Entry(rf"review_panel(_({_STAMP}|{_PANEL_STAMP}))?\.json", "review-panel", "Review panel",
           "Findings from several models reviewing the same board, merged, with who raised each.",
+          "reports"),
+    Entry(rf"rules_panel(_{_PANEL_STAMP})?\.json", "review-panel", "Design rules, by the panel",
+          "What each reviewer on the panel answered to each design rule, and where they differ.",
           "reports"),
     Entry(r"crossboard\.json", "crossboard", "Cross-board check",
           "Whether the boards of the project fit each other, connector pin by connector pin.",

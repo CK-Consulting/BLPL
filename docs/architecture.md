@@ -121,6 +121,7 @@ core/blpl/                      # the library + CLI. No FastAPI import anywhere.
 │   ├── kicad_happy.py          # locate + run the skill scripts; credential remapping
 │   ├── dispatch.py             # batch fan-out with a cost ledger
 │   ├── review_panel.py         # mixture-of-experts review across routed endpoints
+│   ├── rules_panel.py          # the design rules, put to each reviewer on that panel
 │   └── tools/                  # parts, datasheets, spice, bom
 ├── skills/hardware-design/     # Claude Code skill shipped with the package
 └── __init__.py

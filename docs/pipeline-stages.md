@@ -571,7 +571,9 @@ stage does not have to report anything. The run id is the app's run number
 when the app started the run (it sets `BLPL_RUN_ID`), and `cli-<time>-<pid>`
 from a shell. The newest 200 manifests are kept. A review panel run is started
 by its own command (`python -m blpl.agent.dispatch review-panel`) and leaves a
-manifest the same way, with one step, `review-panel`.
+manifest the same way, with one step, `review-panel`, whose files are the
+review (`review_panel.json`) and the reviewers' answers to the design rules
+(`rules_panel.json`), each with its dated copy.
 
 A manifest names files; it does not keep them. Reports have fixed names and
 the next run overwrites them, so an old manifest's `validation_report.json`

@@ -540,8 +540,17 @@ def _took(seconds: float) -> str:
     return f"{whole // 3600}h {whole % 3600 // 60:02d}m"
 
 
+# What else a reviewer is asked once its review is in. Given its place on the
+# panel, its routed entry, its turn so far, the adapter it was asked through
+# (none, when it could not be seated) and a way to say a line of progress.
+After = Callable[[int, dict, Panelist, Any, Callable[[str], None]], None]
+
+
 def ask_all(
-    entries: list[dict], evidence: str, progress: Callable[[str], None] | None = None
+    entries: list[dict],
+    evidence: str,
+    progress: Callable[[str], None] | None = None,
+    after: After | None = None,
 ) -> list[Panelist]:
     """Every reviewer's review, in the order the reviewers were routed.
 
@@ -561,6 +570,11 @@ def ask_all(
     happens. Without it a run's log named the reviewers and then said nothing
     until all of them were done, and a panel waiting on a slow reviewer looked
     the same as one that had stopped.
+
+    ``after`` is called for each reviewer when its review is in, in the
+    reviewer's own turn: the next reviewer on its server waits for it, and the
+    reviewers on other servers do not. The design rules are asked this way
+    (``rules_panel``). Nothing it does can lose the review it follows.
     """
     seated = [_seat(entry) for entry in entries]
     lanes: dict[str, list[int]] = {}
@@ -587,6 +601,12 @@ def ask_all(
             else:
                 say(f"panel: {panelist.endpoint} answered in {took}: "
                     f"{len(panelist.findings)} finding(s)")
+            if after is not None:
+                try:
+                    after(i, entries[i], panelist, adapter, say)
+                except Exception as exc:  # noqa: BLE001 — the review is in, and stays in
+                    say(f"panel: what {panelist.endpoint} was asked after its review failed: "
+                        + " ".join(llm_adapter.error_text(exc).split()))
 
     if len(lanes) == 1:
         work(next(iter(lanes.values())))
@@ -887,6 +907,7 @@ def run(
     now: str = "",
     board: str | None = None,
     progress: Callable[[str], None] | None = None,
+    after: After | None = None,
 ) -> dict:
     """Run the panel over a project's artifacts and return the report.
 
@@ -898,6 +919,9 @@ def run(
     whatever had become of it: refused for lack of credits as a reviewer, it
     was then to be asked to compare what the others found. ``adjudicator`` is
     one already made.
+
+    ``after`` is what else each reviewer is asked once it has reviewed (see
+    ``ask_all``). It is not called when the panel does not sit.
 
     The report is written by the caller so this stays testable without a
     filesystem, and so a panel run that produces nothing still returns a report
@@ -938,7 +962,7 @@ def run(
         # Before anyone is asked: a reviewer can take most of an hour, and
         # this is what it is about to spend it on.
         progress(f"panel: {_cut_said(pack.cut, sized_for)}")
-    panelists = ask_all(entries, evidence, progress)
+    panelists = ask_all(entries, evidence, progress, after)
 
     tally: dict = {}
     if adjudicator is None and adjudicator_of is not None:
