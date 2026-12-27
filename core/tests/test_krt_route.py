@@ -3078,3 +3078,170 @@ def test_tracks_are_widened_where_there_is_room_and_nowhere_else_in_real_pcbnew(
     rows = json.loads(proc.stdout.strip().splitlines()[-1])
     assert sum(r[1] for r in rows) == len(d) + 3 + len(by_net["hole"])
     assert round(sum(r[2] for r in rows), 2) == 56.0
+
+
+# --- the router's words about its own copy, and the board that ships --------
+
+ROUTER_WROTE = (
+    "Updated {pro} to match the routed floors (close+reopen in KiCad if it is open).\n"
+    "      rules.min_hole_clearance: 0.25 -> 0.15 mm\n"
+    'PROJECT_WRITES_JSON: {{"project": "{pro}", "writes": ["rules.min_hole_clearance: 0.25 -> 0.15 mm", '
+    '"rules.min_via_drill: None -> 0.15 mm"]}}\n'
+    "  FAB FLOOR RELAXED -- the output project declares a smaller minimum than the board originally did:\n"
+    "    Every checker (KiCad's own DRC) grades against the NEW value, so this copper will read clean.\n"
+)
+ROUTER_WIDTHS = ("Power widths: VBAT 30.1/30.7 mm under the requested 0.75 (min 0.1) -- JSON_SUMMARY power_widths\n"
+                 'JSON_SHIPPED_RULES: {"narrowed": [{"net_name": "VBAT", "requested": 0.75, "delivered": 0.1, '
+                 '"site": "power copper shipped under width", "length_mm": 30.06}]}\n')
+
+
+def _steps_of(log: str) -> list[str]:
+    return [s for s in ("\n" + log).split("\n$ ") if s]
+
+
+def test_what_the_router_wrote_to_the_project_file_is_said_to_be_undone(layered, tmp_path, monkeypatch):
+    """The router lowers the floors in the project file beside the board it is
+    routing and says so: "the output project declares a smaller minimum ...
+    every checker grades against the NEW value". BLPL puts the file back after
+    every step, so none of that is true of the project that ships. The
+    report's log repeated the router and said nothing else, and reviewers
+    read that a fab floor had been relaxed on a project that still declared
+    the original one."""
+    board = layered
+    pro = board.with_suffix(".kicad_pro")
+    original = pro.read_text()
+
+    def run(cmd, timeout):
+        pro.write_text('{"board": {"design_settings": {"rules": {"min_hole_clearance": 0.15}}}}')
+        said = ROUTER_WROTE.format(pro=pro) if Path(cmd[1]).name == "route.py" else "poured\n"
+        return subprocess.CompletedProcess(cmd, 0, said, "")
+
+    _routing(monkeypatch, tmp_path, run)
+    monkeypatch.setattr(autoroute, "plane_layers", lambda pcb: {"GND": ["In1.Cu"]})
+    result = krt_route.route(board, work_dir=tmp_path / "w")
+
+    assert result.ok and pro.read_text() == original
+    # Measured, and what the router had written to it listed once.
+    assert result.extra["project_file"] == {
+        "kept": True,
+        "router_wrote": ["rules.min_hole_clearance: 0.25 -> 0.15 mm", "rules.min_via_drill: None -> 0.15 mm"]}
+    # And said in the log, after each step in which the router says otherwise.
+    steps = _steps_of(result.log)
+    told = [s for s in steps if "FAB FLOOR RELAXED" in s]
+    assert len(told) >= 2 and len(told) < len(steps)
+    for step in told:
+        assert step.index(krt_route.PROJECT_KEPT) > step.index("FAB FLOOR RELAXED"), step
+    assert not any(krt_route.PROJECT_KEPT in s for s in steps if "FAB FLOOR RELAXED" not in s)
+
+
+def test_a_project_file_that_did_not_come_back_is_reported_as_not_kept(layered, tmp_path, monkeypatch):
+    """The measure, not the intention: the file is read before the route and
+    after it."""
+    board = layered
+    pro = board.with_suffix(".kicad_pro")
+    _routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    def measure(python, pcb):
+        # After the last step that puts the file back.
+        pro.write_text('{"net_settings": {"classes": []}}')
+        return {"unconnected": 0, "segments": 1}
+
+    monkeypatch.setattr(autoroute, "_measure_board", measure)
+    result = krt_route.route(board, work_dir=tmp_path / "w")
+    assert result.extra["project_file"] == {"kept": False}
+
+
+def test_a_router_that_said_nothing_of_the_project_or_of_widths_gets_no_note(layered, tmp_path, monkeypatch):
+    _routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "routed 3 nets\n", ""))
+    result = krt_route.route(layered, work_dir=tmp_path / "w")
+    assert result.ok and "blpl:" not in result.log
+    assert result.extra["project_file"] == {"kept": True}
+
+
+def test_with_no_project_file_to_put_back_the_note_says_what_the_router_wrote_stands():
+    said = ROUTER_WROTE.format(pro="b.kicad_pro")
+    assert krt_route._notes(said, True) == krt_route.PROJECT_KEPT
+    assert krt_route._notes(said, False) == krt_route.PROJECT_NOT_KEPT
+    # Output that stops mid-line: the note still starts a line of its own.
+    assert krt_route._notes("FAB FLOOR RELAXED", True) == "\n" + krt_route.PROJECT_KEPT
+    # Both at once, one line each, the order they are said in.
+    assert krt_route._notes(said + ROUTER_WIDTHS, True) == (
+        krt_route.PROJECT_KEPT + "\n" + krt_route.WIDTHS_ARE_THE_ROUTERS)
+    # A PROJECT_WRITES_JSON line that is not JSON is the router's to explain: no list, no error.
+    assert krt_route._project_writes("PROJECT_WRITES_JSON: {not json}\nPROJECT_WRITES_JSON: []\n") == []
+
+
+def _track(net: str, width: float, length: float, y: float = 0) -> str:
+    return f'(segment (start 0 {y}) (end {length} {y}) (width {width}) (layer "F.Cu") (net "{net}"))'
+
+
+def test_track_under_its_class_width_is_measured_on_the_board_net_by_net(board):
+    """Each net of a class wider than its track: how much of it there is, how
+    much is under the class's width, and the length at each width."""
+    board.write_text(_routed(
+        _track("VBAT", 0.75, 6), _track("VBAT", 0.375, 8, y=1), _track("VBAT", 0.1, 4.5, y=2),
+        '(segment (start 0 3) (end 0 5) (width 0.1) (layer "B.Cu") (net 2))',          # the older spelling of a net
+        '(arc (start 0 6) (mid 1 7) (end 2 6) (width 0.2) (layer "F.Cu") (net "VBAT"))',
+        _via("VBAT"),                                # no width to be under
+        _track("GND", 0.75, 20, y=8),                # at its class's width: not listed
+        _track("RF_ANT", 0.35, 5, y=9),              # the same
+        _track("SPI_SCK", 0.1, 12, y=10)))           # the Default class: in track_widths, not here
+    assert krt_route.width_shortfalls(board) == [{
+        "net": "VBAT", "class": "Power_Bulk", "class_width": 0.75,
+        "length_mm": 23.33, "under_mm": 17.33, "narrowest": 0.1,
+        "by_width": [{"width": 0.1, "length_mm": 6.5}, {"width": 0.2, "length_mm": 2.83},
+                     {"width": 0.375, "length_mm": 8.0}, {"width": 0.75, "length_mm": 6.0}]}]
+
+
+def test_a_pair_class_is_under_width_only_below_its_pair_width(tmp_path):
+    pcb, _pro = _two_class_board(
+        tmp_path, ["USB_DP", "USB_DM"],
+        [{"name": "USB", "track_width": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.2, "clearance": 0.2}],
+        [{"pattern": "USB_*", "netclass": "USB"}])
+    text = pcb.read_text().rstrip()
+    pcb.write_text(text[:-1] + _track("USB_DP", 0.2, 10) + _track("USB_DM", 0.15, 10, y=1) + ")")
+    assert [(e["net"], e["class_width"], e["under_mm"]) for e in krt_route.width_shortfalls(pcb)] == [
+        ("USB_DM", 0.2, 10.0)]
+
+
+def test_the_report_gives_the_finished_boards_widths_not_the_routers(layered, tmp_path, monkeypatch):
+    """The router reports the power nets it laid under width when it lays
+    them: "30.1/30.7 mm under the requested 0.75 (min 0.1)", and in its JSON
+    ``delivered 0.1, length_mm 30.06``, which reads as thirty millimetres at
+    0.1 mm. BLPL widens narrow track after that. The router's line was the
+    only word in the report on a power net's width, and reviewers took it
+    for the board: 30 mm at 0.1 mm where the board had 4.5."""
+    board = layered
+
+    def run(cmd, timeout):
+        said = ROUTER_WIDTHS if Path(cmd[1]).name == "route.py" else ""
+        return subprocess.CompletedProcess(cmd, 0, said, "")
+
+    def stitch(*a, **k):
+        # The last pass over the board: by now the narrow track has been widened.
+        text = board.read_text().rstrip()
+        board.write_text(text[:-1] + _track("VBAT", 0.1, 4.5) + _track("VBAT", 0.2, 25.5, y=1)
+                         + _track("VBAT", 0.75, 0.7, y=2) + ")")
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    _routing(monkeypatch, tmp_path, run)
+    monkeypatch.setattr(krt_route, "_stitch", stitch)
+    result = krt_route.route(board, work_dir=tmp_path / "w")
+
+    assert result.ok
+    assert result.extra["under_width"] == [{
+        "net": "VBAT", "class": "Power_Bulk", "class_width": 0.75,
+        "length_mm": 30.7, "under_mm": 30.0, "narrowest": 0.1,
+        "by_width": [{"width": 0.1, "length_mm": 4.5}, {"width": 0.2, "length_mm": 25.5},
+                     {"width": 0.75, "length_mm": 0.7}]}]
+    # The router's own figures stay in the log, with whose they are and of when.
+    told = [s for s in _steps_of(result.log) if "Power widths:" in s]
+    assert told and all(s.index(krt_route.WIDTHS_ARE_THE_ROUTERS) > s.index("Power widths:") for s in told)
+    assert "under_width" in krt_route.WIDTHS_ARE_THE_ROUTERS
+
+
+def test_a_board_with_no_narrow_track_says_so_with_an_empty_list(layered, tmp_path, monkeypatch):
+    """Measured and none, which a missing key would not say."""
+    _routing(monkeypatch, tmp_path, lambda cmd, t: subprocess.CompletedProcess(cmd, 0, "", ""))
+    result = krt_route.route(layered, work_dir=tmp_path / "w")
+    assert result.ok and result.extra["under_width"] == []
