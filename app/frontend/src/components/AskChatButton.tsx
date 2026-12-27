@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { askChat, isChatReady } from "../askChat";
+import { useContext, useState } from "react";
+import { askChat, ChatAbsent, isChatReady } from "../askChat";
 
 /**
  * A button that sends a file, tab or run to the chat agent as the start of a
@@ -11,7 +11,8 @@ export function AskChatButton({ reference, label = "Ask chat agent about this" }
   label?: string;
 }) {
   const [choosing, setChoosing] = useState(false);
-  if (!reference) return null;
+  const noChat = useContext(ChatAbsent);
+  if (!reference || noChat) return null;
   const click = () => {
     if (!isChatReady()) {
       askChat(reference, "new");

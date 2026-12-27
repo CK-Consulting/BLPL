@@ -18,6 +18,33 @@ describe("BottomStatusDrawer", () => {
     localStorage.clear();
   });
 
+  it("offers the view that is open in a browser tab of its own", async () => {
+    const user = userEvent.setup();
+    render(
+      <BottomStatusDrawer
+        projectId="demo"
+        board="core"
+        reloadToken={0}
+        onOpenPreflightTab={() => {}}
+        onOpenReportsTab={() => {}}
+      />,
+    );
+    // Closed, there is no view to open elsewhere.
+    expect(screen.queryByRole("link", { name: "Open this status view in a separate tab" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Preflight diagnostics" }));
+    const link = screen.getByRole("link", { name: "Open this status view in a separate tab" });
+    expect(link.getAttribute("href")).toBe("/view/demo/preflight?board=core");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("title")).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "Pipeline logs" }));
+    expect(screen.getByRole("link", { name: "Open this status view in a separate tab" }).getAttribute("href")).toBe(
+      "/view/demo/runs",
+    );
+  });
+
   it("starts collapsed and expands to show Pipeline logs or Preflight diagnostics", async () => {
     const user = userEvent.setup();
     const onPreflight = vi.fn();

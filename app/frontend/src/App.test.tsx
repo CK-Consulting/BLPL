@@ -15,7 +15,14 @@ vi.mock("./api", async (orig) => ({
 vi.mock("./components/AuthGate", () => ({ UserControl: () => <span>user</span>, AuthGate: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("./components/Invitations", () => ({ Invitations: () => null }));
 vi.mock("./components/ActiveBoard", () => ({ ActiveBoard: () => <span>active board</span> }));
-vi.mock("./components/BoardPanel", () => ({ BoardPanel: () => <div>board panel</div> }));
+vi.mock("./components/BoardPanel", () => ({
+  BoardPanel: ({ onBoard }: { onBoard: (name: string) => void }) => (
+    <div>
+      board panel
+      <button onClick={() => onBoard("core")}>choose core</button>
+    </div>
+  ),
+}));
 vi.mock("./components/StageRunner", () => ({
   // Counts like the chat stub, standing in for a run's live output: a runner
   // that was unmounted comes back at 0.
@@ -61,6 +68,8 @@ vi.mock("./components/Reports", () => ({ Reports: () => <div>reports view</div> 
 vi.mock("./components/ReleasePanel", () => ({ ReleasePanel: () => <div>release view</div> }));
 vi.mock("./components/Preflight", () => ({ Preflight: () => <div>preflight view</div> }));
 vi.mock("./components/BomTable", () => ({ BomTable: () => <div>bom view</div> }));
+vi.mock("./components/LifecycleTable", () => ({ LifecycleTable: () => <div>lifecycle view</div> }));
+vi.mock("./components/ModuleLibrary", () => ({ ModuleLibrary: () => <div>modules view</div> }));
 vi.mock("./components/ChatPanel", () => ({
   ChatPanel: () => {
     const [n, setN] = useState(0);
@@ -308,6 +317,53 @@ describe("the header on a wide screen", () => {
     await userEvent.click(viewTab("View/Edit"));
     expect(shown("editor board.md")).toBe(true);
     expect(screen.getByText("draft 1")).toBeInTheDocument();
+  });
+
+  it("offers the view that is showing in a browser tab of its own, about the same board and file", async () => {
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    const header = await screen.findByRole("banner");
+    const own = () => screen.queryByRole("link", { name: "Open this view in a new tab" });
+
+    // The project opens on the board.
+    expect(own()?.getAttribute("href")).toBe("/view/tag/board");
+    expect(own()?.getAttribute("target")).toBe("_blank");
+    expect(own()?.getAttribute("rel")).toContain("noopener");
+    expect(own()?.getAttribute("title")).toMatch(/Board/);
+
+    await userEvent.click(screen.getAllByText("choose core")[0]);
+    expect(own()?.getAttribute("href")).toBe("/view/tag/board?board=core");
+    await userEvent.click(viewTab("BOM"));
+    expect(own()?.getAttribute("href")).toBe("/view/tag/bom?board=core");
+    await userEvent.click(viewTab("Lifecycle"));
+    expect(own()?.getAttribute("href")).toBe("/view/tag/lifecycle");
+
+    // A tab that shows a file is that file; with none open there is nothing to open.
+    await userEvent.click(viewTab("View/Edit"));
+    expect(own()).toBeNull();
+    await userEvent.click(screen.getByText("open board.md"));
+    expect(own()?.getAttribute("href")).toBe("/view/tag/file?path=board.md");
+
+    // The run controls stay where the run was started.
+    await userEvent.click(within(header).getByRole("tab", { name: "Run pipeline" }));
+    expect(own()).toBeNull();
+    await userEvent.click(within(header).getByRole("tab", { name: "Run history" }));
+    expect(own()?.getAttribute("href")).toBe("/view/tag/runs");
+  });
+
+  it("calls each view on its own page what its tab is called", async () => {
+    render(<Workspace projectId="tag" onLeave={() => {}} />);
+    await screen.findByRole("banner");
+    const { POPOUT_TITLES } = await import("./popout");
+    const titles = POPOUT_TITLES as Record<string, string>;
+    const seen: string[] = [];
+    for (const label of ["Preflight", "BOM", "Lifecycle", "Modules", "Board", "Schematic", "Run history", "Pipeline Outputs", "Reports", "Release"]) {
+      await userEvent.click(viewTab(label));
+      const href = screen.getByRole("link", { name: "Open this view in a new tab" }).getAttribute("href")!;
+      const view = href.split("?")[0].split("/").pop()!;
+      expect(titles[view], label).toBe(label);
+      seen.push(view);
+    }
+    expect(new Set(seen).size).toBe(seen.length);
   });
 
   it("unmounts the run history, which polls, when it is not the view showing", async () => {

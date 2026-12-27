@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Preflight } from "./Preflight";
 import { RunHistory } from "./RunHistory";
-import { PanelBottom } from "./Icons";
+import { ExternalLink, PanelBottom } from "./Icons";
+import { popoutPath } from "../popout";
 import { useVerticalResizable } from "../useResizable";
 
 export type BottomDrawerTab = "logs" | "preflight";
@@ -117,6 +118,20 @@ export function BottomStatusDrawer({
         >
           {activeTab === "preflight" ? "Full Preflight" : "Reports"} ↗
         </button>
+        {/* The open view, in a browser tab of its own (popout.ts): the run
+            history for the logs, Preflight about this board. */}
+        {open && (
+          <a
+            className="pop-out"
+            href={activeTab === "logs" ? popoutPath(projectId, "runs") : popoutPath(projectId, "preflight", { board })}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open this status view in a separate tab"
+            title={`Open ${activeTab === "logs" ? "the run history" : "Preflight"} in a separate browser tab`}
+          >
+            <ExternalLink size={14} />
+          </a>
+        )}
         <button
           type="button"
           className="bottom-drawer-toggle"

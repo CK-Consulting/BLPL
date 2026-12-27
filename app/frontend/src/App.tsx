@@ -77,7 +77,7 @@ const WORKFLOW: { stage: Stage; tab?: TabId; label: string; name: string; hint: 
 import { Preflight } from "./components/Preflight";
 import { GitHistoryButton } from "./components/GitHistory";
 import { Popout } from "./components/Popout";
-import { parsePopout } from "./popout";
+import { parsePopout, popoutOfTab } from "./popout";
 import { ActiveBoard } from "./components/ActiveBoard";
 import { ModuleLibrary } from "./components/ModuleLibrary";
 import { ReleasePanel } from "./components/ReleasePanel";
@@ -93,6 +93,7 @@ import {
   Chat as ChatIcon,
   Cog,
   DesignIcon,
+  ExternalLink,
   Ellipsis,
   Folder,
   HistoryIcon,
@@ -128,7 +129,7 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   // An address that names one view of one project (popout.ts) is that view
   // and nothing else. Read once: nothing in the app changes the path.
-  const [popout] = useState(() => parsePopout(window.location.pathname));
+  const [popout] = useState(() => parsePopout(window.location.pathname + window.location.search));
   return (
     <AuthGate>
       {popout ? (
@@ -445,6 +446,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
     { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
   ];
   const allViews = [...stageTabs, ...repoViews];
+  const ownTab = selected && popoutOfTab(selected, tab, { board, path: openFile?.path ?? null });
   const activeTabMeta = allViews.find((item) => item.id === tab);
 
   const enterStage = (next: Stage) => {
@@ -541,6 +543,23 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         stage={stage}
       />
       <div className="ask-chat-row">
+        {/* Going back and forth between tabs to compare two views is what a
+            second browser tab is for. A link, so that it can also be opened
+            in a window, copied, or kept: the address names the project, the
+            view, and the board or file it is about (popout.ts). */}
+        {ownTab && (
+          <a
+            className="pop-out worded"
+            href={ownTab}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open this view in a new tab"
+            title={`Open ${allViews.find((v) => v.id === tab)?.label ?? "this view"} in a separate browser tab, to keep beside this one`}
+          >
+            <ExternalLink size={14} />
+            <span>New tab</span>
+          </a>
+        )}
         <AskChatButton reference={askReference(tab, openFile?.path ?? null, board)} />
         {/* Said in words, beside the other chat control. As one unlabelled
             icon among the header's it read as part of whatever sat next to
