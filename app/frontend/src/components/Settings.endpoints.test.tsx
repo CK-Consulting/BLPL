@@ -397,6 +397,78 @@ describe("whether a saved endpoint wants a key", () => {
   });
 });
 
+describe("how much reply an endpoint is asked for", () => {
+  // An endpoint could state the most tokens its model writes in one reply, and
+  // nothing on this screen said so or let it be changed. Every pipeline request
+  // asked for 16,384, and a model that thinks before it answers spent all of it
+  // thinking: a review that was never begun, and no setting to give it more.
+  const withLimit = () => {
+    const held = settings();
+    held.endpoints[1] = { ...held.endpoints[1], max_output_tokens: 64000 } as any;
+    return held;
+  };
+
+  it("shows the limit that is set, and says where none is", async () => {
+    served = withLimit;
+    await open();
+    expect(screen.getByText("Output limit: 64,000 tokens")).toBeInTheDocument();
+    expect(screen.getByText("Output limit: not set")).toBeInTheDocument();
+  });
+
+  it("is set by id, with nothing else moving", async () => {
+    served = withLimit;
+    await open();
+    fireEvent.click(screen.getByLabelText("Set the output limit of work"));
+    fireEvent.change(screen.getByLabelText("Output limit for work, in tokens"), {
+      target: { value: "40000" },
+    });
+    fireEvent.click(screen.getByText("Save limit"));
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    const body = sent("PUT", "/api/settings/llm")[0].body;
+    expect(body.endpoints.map((e: any) => [e.id, e.name, e.max_output_tokens])).toEqual([
+      [WORK, "work", 40000],
+      [LOCAL, "local", 64000],
+    ]);
+    expect(body).not.toHaveProperty("tasks");
+    await waitFor(() => expect(screen.queryByText("Save limit")).toBeNull());
+  });
+
+  it("is taken away by saving the box empty", async () => {
+    served = withLimit;
+    await open();
+    fireEvent.click(screen.getByLabelText("Change the output limit of local"));
+    const box = screen.getByLabelText("Output limit for local, in tokens");
+    expect(box).toHaveValue("64000");
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.click(screen.getByText("Save limit"));
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    expect(sent("PUT", "/api/settings/llm")[0].body.endpoints[1].max_output_tokens).toBeNull();
+  });
+
+  it.each(["0", "-5", "1.5", "64k", "sixty"])("will not send %s as a number of tokens", async (typed) => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Set the output limit of work"));
+    fireEvent.change(screen.getByLabelText("Output limit for work, in tokens"), {
+      target: { value: typed },
+    });
+    expect(screen.getByText("Save limit")).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Output limit for work, in tokens"));
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps the box open when the save is refused", async () => {
+    refuseSave = "endpoint 'work': max_output_tokens is not an amount";
+    await open();
+    fireEvent.click(screen.getByLabelText("Set the output limit of work"));
+    fireEvent.change(screen.getByLabelText("Output limit for work, in tokens"), {
+      target: { value: "40000" },
+    });
+    fireEvent.click(screen.getByText("Save limit"));
+    await waitFor(() => expect(sent("PUT", "/api/settings/llm")).toHaveLength(1));
+    expect(screen.getByLabelText("Output limit for work, in tokens")).toHaveValue("40000");
+  });
+});
+
 describe("a new endpoint whose kind is wrong for its server", () => {
   // A server that speaks only the OpenAI API, added as kind ollama because it
   // is reached at a host of that name. It was asked for Ollama's list, said
