@@ -266,12 +266,25 @@ On a wide screen the workspace has a header that carries the workflow, a left co
 - **Left column.** The git row (see [The git strip](#the-git-strip)) and under it the side panel, which says which board and which file. Two icons choose what the side panel shows: **Explorer** (the board list and the files) and **Boards & mates**. Clicking the icon of the panel that is showing collapses the column; clicking either icon, or the git mark the row folds to, brings it back.
 - **A run keeps going when you look elsewhere.** The Run pipeline tab keeps its live output while another tab is showing, so you can open a file in the middle of a run and come back to the log.
 - **Jump to view** (Ctrl+K, or ⌘K on a Mac) opens a list of every view to type into, Incoming files and Changes included.
-- **Status drawer.** Under the viewer, collapsed until you open it: the run history or Preflight, without leaving the tab you are on. If that view is already open elsewhere the drawer says where, not a second copy.
+- **Status drawer.** Under the viewer, collapsed until you open it: the run history or Preflight, without leaving the tab you are on. If that view is already open elsewhere the drawer says where, not a second copy. The arrow at its right opens the view that is showing in a browser tab of its own.
 - **Colour scheme.** The menu in the header (also on the project list and in the admin interface) offers five: Solder Mask Dark, Graphite Dark, Drafting Daylight, Warm Lab Light, and Classic, the look the app had before the others. The choice is remembered in your browser. Diagrams keep their own dark background in a light scheme.
 - Drag the borders between panes to resize them; double-click a border to reset it. **Chat agent panel**, at the right above the view, shows or hides the chat. These choices are remembered in your browser.
 - Tabs that do not fit fold into **More ▾**.
 - Above every tab, **Ask chat agent about this** puts a reference to what you are looking at into the chat box (it never sends by itself).
+- Beside it, **New tab** opens the view you are looking at in a browser tab of its own, to keep next to the workspace or on a second screen. See [A view in a tab of its own](#a-view-in-a-tab-of-its-own).
 - On a phone the app shows one pane at a time behind four bottom tabs: **Files**, **View**, **Chat**, **More**. Opening a file jumps to View; "Ask chat" jumps to Chat. The header has no workflow buttons there: the run controls and the run history are tabs of View like the rest. Settings, sharing, new project, the KiCad link, the git row, **Commit history**, **Incoming files** and **Changes** live under More.
+
+### A view in a tab of its own
+
+Comparing two views by going back and forth between tabs is slow. **New tab**, above every view, opens that one view in a separate browser tab: no project picker, no side panel, no chat, just the view, with the project, the board (where the view is about one) and the view's name in its header and in the tab's title. Drag the tab out to make it a window.
+
+- It is the view as it was when you pressed the button: the same board, and for View/Edit and KiCad the same file. The address says so (`/view/<project>/<view>?board=<board>`, or `/view/<project>/file?path=<file>`), so it can be bookmarked or pasted to someone who can open the project. It asks for sign-in and the passphrase like the rest of the app.
+- Every tab has one except **Run pipeline**: a run's live output belongs to the window that started it. **Run history** has every run and its log, and opens in its own tab like the others. View/Edit and KiCad have one once a file is open.
+- The page is not told when the project changes (a run ending, an edit accepted in the chat). Press **Refresh** in its header to read the view again. Run history follows a run that is under way by itself, but a run started after the page was opened shows only after **Refresh**.
+- A file opens in the viewer the workspace would use, editor included, and closing the tab with an unsaved edit asks first. A file with no viewer is offered as a download.
+- A link inside a view that the workspace answers by changing tab (a report naming the file it read, Pipeline Outputs pointing at Reports) goes to that view's own page in the same browser tab; Back returns.
+- There is no **Ask chat agent** button there. The chat is in the workspace.
+- The git row's **Commit history** panel opens in a tab of its own the same way (see [The git strip](#the-git-strip)).
 
 ### Header
 

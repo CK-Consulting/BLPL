@@ -11,7 +11,16 @@
  * (its pane closed): the request waits here until the chat takes it.
  */
 
+import { createContext } from "react";
+
 export type AskMode = "current" | "new";
+
+/**
+ * True on a page that has no chat: a view in a browser tab of its own
+ * (popout.ts). A request made there would wait for a chat that is never
+ * mounted, so the button that makes it is not shown.
+ */
+export const ChatAbsent = createContext(false);
 export type AskRequest = { text: string; mode: AskMode; seq: number };
 
 let pending: AskRequest | null = null;

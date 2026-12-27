@@ -2071,6 +2071,23 @@ button.primary:hover:not(:disabled) {
   color: var(--muted);
 }
 .pop-out:hover { background: var(--hover); color: var(--ink); }
+/* Above a centre view, beside the chat's buttons and dressed as they are: a
+   bare icon there read as decoration. The word goes where there is no room. */
+.pop-out.worded {
+  width: auto;
+  height: auto;
+  gap: .35rem;
+  padding: .35rem .6rem;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pop-out.worded:hover { border-color: var(--accent); }
+@media (max-width: 720px) {
+  .pop-out.worded > span { display: none; }
+}
 .git-history-body .mono { font-family: ui-monospace, monospace; }
 .git-history-body .small { font-size: 12px; }
 .git-history-error { color: var(--danger); margin: .3rem 0; }
@@ -2092,9 +2109,14 @@ button.primary:hover:not(:disabled) {
 .app.popout > header { gap: .6rem; }
 .popout-home { display: inline-flex; color: inherit; }
 .popout-project { font-weight: 600; color: var(--ink); }
-.popout-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
-.popout-body { display: block; overflow: auto; padding: 1rem 1.25rem; }
-.popout-body > .git-history-body { max-width: 52rem; font-size: 13.5px; }
+.popout-title { margin: 0; min-width: 0; font-size: 14px; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+.popout-board { padding: .05rem .5rem; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; white-space: nowrap; }
+/* The view gets the page under the header, laid out as the centre lays it
+   out: the same two boxes, so a view cannot tell which it is in. */
+.popout-body { flex-direction: column; min-width: 0; }
+:where(:root:not([data-theme="classic"])) .popout-body { background: var(--canvas); }
+.popout-body > .viewer-pane { flex: 1; min-height: 0; padding: 1rem 1.25rem; }
+.popout-body .git-history-body { max-width: 52rem; font-size: 13.5px; }
 
 /* --- A view of the centre that is a panel, not a document: the run controls
    and the run history. They were drawn for the side column, and a row of
