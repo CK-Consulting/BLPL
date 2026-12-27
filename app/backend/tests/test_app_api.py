@@ -333,6 +333,7 @@ def test_the_reports_tab_is_told_which_run_each_part_is_from(client) -> None:
     empty = client.get("/api/projects/scratch/report-runs").json()
     assert empty["built"] is None and not empty["checks"]["present"]
     assert not empty["panel"]["present"] and not empty["rules"]["present"]
+    assert not empty["rules_panel"]["present"]
 
     with running_worker():
         with client.stream("POST", "/api/projects/scratch/stages/stage0-det") as r:
@@ -369,6 +370,16 @@ def test_the_reports_tab_is_told_which_run_each_part_is_from(client) -> None:
         assert out[part]["run"]["run_id"] == str(run_row["id"]) and out[part]["behind"] is None
     assert out["rules"]["run"]["started"] == run_row["started_at"]
     assert out["rules"]["behind"] is None and not out["panel"]["present"]
+
+    # A panel's answers to the design rules are read out of the pipeline
+    # folder, as its review is, and placed against the run they were read from.
+    (pipeline / "rules_panel.json").write_text(json.dumps(
+        {"generated_at": "2099-01-01T00:00:00Z", "shown": {"artifacts": ["review_report.json"]}}))
+    out = client.get("/api/projects/scratch/report-runs").json()
+    assert out["rules_panel"]["present"]
+    assert out["rules_panel"]["generated_at"] == "2099-01-01T00:00:00Z"
+    assert out["rules_panel"]["read"]["run_id"] == str(run_row["id"])
+    assert out["rules_panel"]["behind"] is None
 
 
 # -- file editing -----------------------------------------------------------

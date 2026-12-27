@@ -1220,6 +1220,15 @@ header .kicad-launch { margin-left: .4rem; }
 .rule-head .rule-title { flex: 1; min-width: 0; }
 .rule-head .chevron { margin-left: 0; }
 .rule-proof { margin: .2rem 0 0; padding-left: 1.2rem; }
+/* The rules are answered two ways, by a panel's reviewers and by one written
+   review. Each has its own heading under "Design rules". */
+.rules-part { display: flex; flex-direction: column; gap: .6rem; }
+.rules-part-title { margin: .5rem 0 0; font-size: 14px; color: var(--ink); }
+/* One reviewer's answer to a rule, under the rule, beside the others'. */
+.rule-answer { padding: .45rem 0; }
+.rule-answer + .rule-answer { border-top: 1px solid var(--line); }
+.rule-answer-head { display: flex; align-items: center; gap: .4rem; font-size: 13px; }
+.rule-answer p { margin: .3rem 0 0; }
 .rules-more > summary { cursor: pointer; font-size: 13px; }
 .rules-more ul { margin: .3rem 0 0; padding-left: 1.2rem; font-size: 13px; }
 .rules-invalid { padding: .55rem .7rem; border-radius: 8px; border: 1px solid var(--danger-edge); background: var(--danger-soft); display: flex; flex-direction: column; gap: .25rem; }

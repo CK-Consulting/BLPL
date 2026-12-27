@@ -53,6 +53,8 @@ export type ReportRunsData = {
   review: Source;
   panel: PanelSource;
   rules: RulesSource;
+  /** The panel's reviewers' answers to the design rules, written by the same run. */
+  rules_panel: PanelSource;
 };
 
 /** "the run of 2026-12-25_051312Z (pipeline stage0→stage8)". */
@@ -142,6 +144,46 @@ export function PanelLine({ panel }: { panel: PanelSource | undefined }) {
         <strong>{own}</strong>
         {read} The board has since been rebuilt or reviewed again by{" "}
         <RunName run={panel.behind} />, which the panel has not seen. Its findings are about the
+        earlier board; run the panel again.
+      </div>
+    );
+  return (
+    <div className="report-run">
+      {own}
+      {read}
+    </div>
+  );
+}
+
+/** The panel's answers to the design rules: the run that asked, the run whose
+ *  reports they were answered from, and a banner when the board has moved on. */
+export function RulesPanelLine({ source }: { source: PanelSource | undefined }) {
+  if (!source || !source.present) return null;
+  const own = source.run ? (
+    <>
+      Asked in <RunName run={source.run} />.
+    </>
+  ) : (
+    <>
+      Asked <code className="run-stamp">{stamp(source.generated_at ?? source.modified)}</code>, by
+      no recorded run.
+    </>
+  );
+  const read = source.read ? (
+    <>
+      {" "}
+      The rules were answered from the reports left by <RunName run={source.read} />, and the
+      design documents as they were then.
+    </>
+  ) : (
+    " No recorded run wrote the reports the rules were answered from."
+  );
+  if (source.behind)
+    return (
+      <div className="report-run behind" role="alert">
+        <strong>{own}</strong>
+        {read} The board has since been rebuilt or reviewed again by{" "}
+        <RunName run={source.behind} />, which these answers have not seen. They are about the
         earlier board; run the panel again.
       </div>
     );

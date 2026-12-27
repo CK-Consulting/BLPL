@@ -7744,10 +7744,19 @@ def report_runs(project_id: str, board: str | None = None,
         except ValueError:
             return None
 
-    panel_name = sources._name(sources.PANEL, board)
+    def artifact(name: str) -> object:
+        """A report in the pipeline folder, parsed; None when it is not there."""
+        if workspace_files.enabled():
+            raw = workspace_files.read_artifact(proj, name) if name in on_disk else None
+            return parsed(raw.decode("utf-8", errors="replace") if raw else None)
+        path = proj / ".pipeline" / name
+        return parsed(path.read_text(encoding="utf-8", errors="replace")
+                      if path.is_file() else None)
+
+    panel = artifact(sources._name(sources.PANEL, board))
+    # The same run's other file: what its reviewers answered to the design rules.
+    rules_panel = artifact(sources._name(sources.RULES_PANEL, board))
     if workspace_files.enabled():
-        raw = workspace_files.read_artifact(proj, panel_name) if panel_name in on_disk else None
-        panel = parsed(raw.decode("utf-8", errors="replace") if raw else None)
         try:
             rules = parsed(
                 workspace_files.read_file(proj, design_rules.PATH, design_rules.PATH)["content"])
@@ -7756,14 +7765,11 @@ def report_runs(project_id: str, board: str | None = None,
                 raise
             rules = None
     else:
-        path = proj / ".pipeline" / panel_name
-        panel = parsed(path.read_text(encoding="utf-8", errors="replace")
-                       if path.is_file() else None)
         path = proj / design_rules.PATH
         rules = parsed(path.read_text(encoding="utf-8", errors="replace")
                        if path.is_file() else None)
     return sources.build(on_disk, manifests, boards=boards, board=board,
-                         app_runs=app_runs, panel=panel, rules=rules)
+                         app_runs=app_runs, panel=panel, rules=rules, rules_panel=rules_panel)
 
 
 # Artifacts that describe the project rather than any one board.

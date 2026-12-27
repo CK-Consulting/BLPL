@@ -11,6 +11,7 @@ import {
   type Simulation,
   type Validation,
 } from "./CheckCards";
+import { RulesPanel, type RulesPanelReport } from "./RulesPanel";
 import { RulesReview } from "./RulesReview";
 import { HelpHeading } from "./Help";
 import { boardArtifact, withBoard } from "../board";
@@ -105,6 +106,9 @@ export function Reports({
   const [review, setReview] = useState<Review | null | "missing">(null);
   const [validation, setValidation] = useState<Validation | null | "missing">(null);
   const [panel, setPanel] = useState<Panel | null | "missing">(null);
+  // What the panel's reviewers answered to the design rules: the same run's
+  // other file.
+  const [rulesPanel, setRulesPanel] = useState<RulesPanelReport | null | "missing">(null);
   // Which run each part is from. Null while loading and when it cannot be
   // had: the parts then show without a run, which is how they always showed.
   const [runs, setRuns] = useState<ReportRunsData | null>(null);
@@ -122,6 +126,8 @@ export function Reports({
     load<Validation>("validation_report.json", setValidation);
     setPanel(null);
     load<Panel>("review_panel.json", setPanel);
+    setRulesPanel(null);
+    load<RulesPanelReport>("rules_panel.json", setRulesPanel);
     setRuns(null);
     getJSON<ReportRunsData>(withBoard(`/api/projects/${projectId}/report-runs`, board))
       .then(setRuns)
@@ -186,6 +192,9 @@ export function Reports({
         onOpenFile={onOpenFile}
         source={runs?.rules}
         built={runs?.built}
+        panel={
+          <RulesPanel report={rulesPanel} source={runs?.rules_panel} onOpenFile={onOpenFile} />
+        }
       />
       <ReviewSection review={review} />
       <PanelSection panel={panel} source={runs?.panel} />

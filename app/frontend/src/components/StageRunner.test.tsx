@@ -31,6 +31,19 @@ import { fireEvent, waitFor } from "@testing-library/react";
  * `blpl run` has flags that change what its stages do, and the app passed none
  * of them: re-resolving the BOM or skipping the simulations needed a shell.
  */
+describe("the review panel", () => {
+  it("says a panel run also asks each reviewer the design rules, and what that takes", async () => {
+    render(<StageRunner projectId="p" board={null} onFinished={() => {}} />);
+    const mode = screen.getByRole("button", { name: "Review panel" });
+    expect(mode.getAttribute("title")).toContain("then answers the design rules");
+    await userEvent.click(mode);
+    const said = screen.getByText(/Each reviewer that answers is then asked every design rule/);
+    // The second question is the larger one, and is what a quota is spent on.
+    expect(said.textContent).toContain("the rules and the design documents whole");
+    expect(said.textContent).toContain("A reviewer whose context window is too small for them is not asked");
+  });
+});
+
 describe("options for one pipeline run", () => {
   const OPTIONS = [
     { id: "stage0_llm", stages: ["stage0", "stage1", "stage4", "stage5"], label: "Use a model's reading of the design", help: "Stage 0 also reads the markdown with a model.", hint: "Uses model quota.", group: "stage0" },
