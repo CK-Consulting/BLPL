@@ -350,7 +350,7 @@ Every run, newest first, with board, start time, duration and status (`running`,
 | **BOM** | `bom.json`: Ref, MPN, manufacturer, package, pins, symbol and footprint hints, Stage 1 confidence. | Filter. **Export BOM to CSV** (every part). **Export BOM for purchasing / quotes** for N **Boards** (MPN, MFG, QTY, attrition, order quantity; bought parts only). |
 | **Lifecycle** | Each part's lifecycle status from distributor data, and your own finding. | **edit** a row: what you found, when, a reference someone else can check, notes. **Acknowledge** accepts a part whose lifecycle could not be established. A finding without a reference is not counted. |
 | **Modules** | Modules available to this project, with their ports. | Ask the chat to read a KiCad design and plan an extraction. |
-| **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, the design rules review and the review panel, each with the run it is from. | Expand a design-issue group to read it. A part the board has been rebuilt since says so. |
+| **Reports** | Fab banner, Stage 7 pills (KLC, ERC, DRC, coverage), simulation, Stage 8 findings by provenance, the design rules (as the review panel answered them, and the written review) and the review panel, each with the run it is from. | Expand a design-issue group to read it. A part the board has been rebuilt since says so. |
 | **Release** | The release builder and the latest package. | **Build release package**, **Look up LCSC part numbers**, **Include ODB++ package as a .zip file**, **Export CircuitHub design package**, and **Download latest package: release_<date-time>.zip**, with a line under it saying which options that package was built with. |
 | **Artifacts** | Every file in `.pipeline/`, with a readable view for the main ones (design artifact, nets with a filter, coverage). | Files over 1.5 MB open raw. |
 | **Incoming files** | Every upload and fetched datasheet: what was checked, whether it was released or held and why. Below it, the files the assistant does not read. | Open a row for the detail. *Let the assistant read it* takes a file off the list. |
@@ -848,18 +848,21 @@ A panel run also asks each reviewer the 27 design rules and writes their answers
 
 ### Which run each part of Reports is from
 
-The Reports tab is put together from files written at different times: two by the pipeline, one by the panel, one by a reviewer. Each part names the run it is from by the time that run started, written the way the run list writes it (`2026-12-25_051312Z`), so the run can be found there.
+The Reports tab is put together from files written at different times: two by the pipeline, two by the panel, one by a reviewer. Each part names the run it is from by the time that run started, written the way the run list writes it (`2026-12-25_051312Z`), so the run can be found there.
 
 | Line | What it names |
 |---|---|
 | **Board built by the run of ...** | The newest run that generated or routed the board. Everything below should be about that board. |
 | **Checks (Stage 7)**, **Review (Stage 8)** | The run that left each report as it is now. |
 | **Panel** | The panel's own run (a panel run is in the run list like any other), and the run whose reports it read. |
-| **Design rules** | When the review was written, and the run whose board it says it read. |
+| **Design rules**, answered by the review panel | The panel run that asked the reviewers the rules, and the run whose reports the rules were answered from. |
+| **Design rules**, the written review | When the review was written, and the run whose board it says it read. |
 
-A part the board has moved on from is marked, with the run that rebuilt the board and what to run again. For the checks, the review and the rules review, only a run that wrote the board does that; checking or reviewing the same board again does not. The panel is also behind once a later run writes any of the files a panel is handed, one that did not exist when it sat included: a panel run before Stage 7 judged without the checks, and says so once they exist.
+A part the board has moved on from is marked, with the run that rebuilt the board and what to run again. For the checks, the review and the rules review, only a run that wrote the board does that; checking or reviewing the same board again does not. The panel is also behind once a later run writes any of the files a panel is handed, one that did not exist when it sat included: a panel run before Stage 7 judged without the checks, and says so once they exist. The panel's answers to the design rules are behind the same way, by a later run that rebuilt the board or wrote one of the reports the rules are answered from (the bill of materials, the nets, library gaps, the checks, the review).
 
-The design rules review is written by a reviewer (a person, or an agent following the `rules-review` skill), never by a run. No run refreshes it: after a rebuild it describes the earlier board until someone redoes it, and the tab says so. A review that records a date and no time, on the day the board was last built, cannot be placed before or after that build, and is marked the same way.
+The design rules are shown answered two ways, under one heading. First, by the review panel: each rule is headed by the least settled answer any reviewer gave it and marked where the reviewers differ, and opening a rule shows every reviewer's own answer, with what it read and what to change. A blocking rule is listed as open when any reviewer left it open. The reviewers are listed with how many rules each answered; one that was not asked says why when hovered, usually that its context window does not hold the rules and the design documents whole. These answers are written by a panel run, so running the panel again answers the rules again. **What the reviewers were shown** lists the documents and reports they answered from and anything left out.
+
+Second, the written review. It is written by a reviewer (a person, or an agent following the `rules-review` skill), never by a run. No run refreshes it: after a rebuild it describes the earlier board until someone redoes it, and the tab says so. A review that records a date and no time, on the day the board was last built, cannot be placed before or after that build, and is marked the same way.
 
 A report no recorded run wrote (one from before runs were recorded, or one written by hand) is shown with the file's own time.
 

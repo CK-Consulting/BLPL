@@ -73,6 +73,45 @@ describe("Reports", () => {
     expect(stale.textContent).toContain("rebuilt or reviewed again by the run of 2026-12-25_051312Z");
   });
 
+  it("shows the panel's answers to the design rules above the written review, from the board's own file", async () => {
+    const panelRun = run("run_p", "2027-01-02T03:00:00+00:00", "review-panel");
+    serve(
+      {
+        "rules_panel.core.json": {
+          report: "rules_panel", generated_at: "2027-01-02T03:04:05Z", board: "core", skipped: false,
+          panel: [{ endpoint: "a", model_id: "a/m", asked: true, not_asked: "", answered: 1, unread: 0, error: "" }],
+          rules: [{ id: "P1", title: "Watchdog and brownout", skill: "protection-circuits", blocking: false,
+                    status: "pass", differ: false,
+                    answers: [{ endpoint: "a", model_id: "a/m", status: "pass", finding: "The watchdog runs.",
+                                proof: ["board.md:3"], action: "", components: [] }] }],
+          summary: { panelists: 1, asked: 1, answered: 1,
+                     counts: { pass: 1, gap: 0, not_recorded: 0, not_applicable: 0, cannot_check: 0 },
+                     unanswered: 0, differ: 0, blocking_open: [] },
+          problems: [],
+          shown: { rules: [], documents: ["board.md"], artifacts: [], missing: [], left_out: [] },
+          needs_tokens: 40000,
+        },
+      },
+      {
+        built: null,
+        checks: { present: false, modified: null, run: null, behind: null },
+        review: { present: false, modified: null, run: null, behind: null },
+        panel: { present: false, modified: null, generated_at: null, run: null, read: null, behind: null },
+        rules: { present: false, reviewed_at: null, run: null, behind: null, uncertain: false },
+        rules_panel: { present: true, modified: "2027-01-02T03:04:05Z", generated_at: "2027-01-02T03:04:05Z",
+                       run: panelRun, read: null, behind: null },
+      },
+    );
+    render(<Reports projectId="p" board="core" reloadToken={0} />);
+    const heading = await screen.findByText("Answered by the review panel: 1 of 1 reviewers");
+    expect(heading.closest(".rules-review")).not.toBeNull();
+    expect(await screen.findByText(/Asked in/)).toBeTruthy();
+    // The written review is a separate record, under its own heading, after it.
+    const written = await screen.findByText("The written review");
+    expect(heading.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/No design rules review yet/)).toBeTruthy();
+  });
+
   it("shows the parts without a run when the run list cannot be had", async () => {
     serve({ "review_report.json": { ok: true, skipped: false,
       summary: { emitter: 0, design: 0, expected: 0, placeholders: 0 } } });

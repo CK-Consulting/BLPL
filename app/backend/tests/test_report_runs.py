@@ -157,6 +157,59 @@ def test_a_panel_report_from_before_panel_runs_were_recorded_is_placed_by_its_ow
     assert report_runs.build({}, [], boards=[])["panel"]["present"] is False
 
 
+def test_the_panels_rule_answers_name_their_run_and_the_run_whose_reports_they_read() -> None:
+    """A panel run also asks its reviewers the design rules, and writes their
+    answers beside its review. They are about the board the reports they were
+    shown describe, and say so the way the review does."""
+    panel = _man("9", S2, ("review-panel", [_f("review_panel.json", T2), _f("rules_panel.json", T2)]),
+                 command="review-panel")
+    disk = _disk(emitter_report__json=T1, validation_report__json=T1, review_report__json=T1,
+                 review_panel__json=T2, rules_panel__json=T2)
+    answers = {"generated_at": S2, "shown": {"artifacts": ["review_report.json"]}}
+    out = report_runs.build(disk, [panel, _full("7", S1, T1)], boards=[], rules_panel=answers)
+    part = out["rules_panel"]
+    assert part["present"] and part["generated_at"] == S2
+    assert part["run"]["run_id"] == "9" and part["read"]["run_id"] == "7"
+    assert part["behind"] is None
+
+    # The board was rebuilt and reviewed again: the answers are about the one before.
+    disk.update(_disk(emitter_report__json=T3, validation_report__json=T3, review_report__json=T3))
+    out = report_runs.build(disk, [_full("10", S3, T3), panel, _full("7", S1, T1)], boards=[],
+                            rules_panel=answers)
+    assert out["rules_panel"]["read"]["run_id"] == "7"
+    assert out["rules_panel"]["behind"]["run_id"] == "10"
+    assert report_runs.build({}, [], boards=[])["rules_panel"]["present"] is False
+
+
+def test_rule_answers_are_behind_a_run_that_wrote_what_they_are_answered_from() -> None:
+    """The rules are answered from the parts, the nets, the library gaps, the
+    checks and the review. A later run that writes one of those makes the
+    answers stale, including one the reviewers were told was missing. A run
+    that wrote something the rules are not answered from does not: the
+    review's evidence has files the rules do not use."""
+    built = _man("7", S1, ("stage6", [_f(BOARD, T1)]), ("stage8", [_f("review_report.json", T1)]))
+    panel = _man("p", S2, ("review-panel", [_f("rules_panel.json", T2)]), command="review-panel")
+    disk = _disk(review_report__json=T1, rules_panel__json=T2)
+    answers = {"generated_at": S2,
+               "shown": {"artifacts": ["review_report.json"], "missing": ["nets.json"]}}
+
+    def behind(later: dict) -> dict | None:
+        return report_runs.build(disk, [later, panel, built], boards=[],
+                                 rules_panel=answers)["rules_panel"]["behind"]
+
+    assert behind(_man("8", S3, ("stage3", [_f("coverage_report.json", T3)]))) is None
+    assert behind(_man("8", S3, ("stage4", [_f("nets.json", T3)])))["run_id"] == "8"
+
+
+def test_rule_answers_nobody_can_read_are_still_placed_by_their_own_time() -> None:
+    disk = _disk(emitter_report__json=T1, validation_report__json=T1, review_report__json=T1,
+                 rules_panel__json=T2)
+    out = report_runs.build(disk, [_full("7", S1, T1), _full("10", S3, T3)], boards=[])
+    assert out["rules_panel"]["modified"] == S2 and out["rules_panel"]["generated_at"] is None
+    assert out["rules_panel"]["read"]["run_id"] == "7"
+    assert out["rules_panel"]["behind"]["run_id"] == "10"
+
+
 def test_a_rules_review_that_names_its_run_is_behind_when_another_run_built_the_board() -> None:
     runs = [_full("8", S2, T2), _full("7", S1, T1)]
     disk = _disk(emitter_report__json=T2)

@@ -210,7 +210,7 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
           className={mode === "panel" ? "on" : ""}
           disabled={running}
           onClick={() => setMode("panel")}
-          title="Every endpoint routed to review_panel reviews the board. Uses your model quota."
+          title="Every endpoint routed to review_panel reviews the board, then answers the design rules. Uses your model quota."
         >
           Review panel
         </button>
@@ -222,6 +222,11 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
             Every endpoint routed to <code>review_panel</code> reviews the same evidence, and the
             findings are merged with attribution. Different models notice different things, so a
             finding only one of them raised is kept and labelled — never dropped.
+          </p>
+          <p className="muted small">
+            Each reviewer that answers is then asked every design rule, shown the rules and the
+            design documents whole. That is the larger of the two questions. A reviewer whose
+            context window is too small for them is not asked, and Reports says which.
           </p>
           <div className="row">
             <button onClick={run} disabled={running} title={running ? "A run is already going on this project. Stop it or wait." : "Run every reviewer over the current board"}>

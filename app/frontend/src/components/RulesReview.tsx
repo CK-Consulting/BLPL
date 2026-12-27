@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getJSON } from "../api";
 import { HelpHeading } from "./Help";
 import { RulesLine, type RulesSource, type RunRef } from "./ReportRuns";
@@ -13,7 +13,7 @@ import { RulesLine, type RulesSource, type RunRef } from "./ReportRuns";
 
 export type Status = "pass" | "gap" | "not_recorded" | "not_applicable" | "cannot_check";
 
-type Rule = { id: string; title: string; skill: string; blocking: boolean };
+export type Rule = { id: string; title: string; skill: string; blocking: boolean };
 
 type Row = {
   id: string;
@@ -51,7 +51,7 @@ export type RulesReviewData =
       problems: string[];
     };
 
-const WORD: Record<Status, string> = {
+export const WORD: Record<Status, string> = {
   pass: "pass",
   gap: "gap",
   not_recorded: "not recorded",
@@ -61,7 +61,7 @@ const WORD: Record<Status, string> = {
 
 // What each status means, for the hover: the words alone do not say that
 // "not recorded" is a finding about the documents, not about the board.
-const MEANS: Record<Status, string> = {
+export const MEANS: Record<Status, string> = {
   pass: "The rule is met, and the review cites where.",
   gap: "The design contradicts the rule, or lacks the part or the decision.",
   not_recorded: "Nothing in the project says either way.",
@@ -69,7 +69,7 @@ const MEANS: Record<Status, string> = {
   cannot_check: "The review could not inspect what the rule needs.",
 };
 
-const CARD: Record<Status, string> = {
+export const CARD: Record<Status, string> = {
   pass: "ok",
   gap: "fail",
   not_recorded: "warn",
@@ -77,14 +77,14 @@ const CARD: Record<Status, string> = {
   not_applicable: "skip",
 };
 
-const SKILL: Record<string, string> = {
+export const SKILL: Record<string, string> = {
   "protection-circuits": "Protection and firmware safety",
   "hardware-design": "Design choices",
   "routed-board-review": "The routed board",
   "enclosure-design": "Enclosure",
 };
 
-const ORDER: Status[] = ["gap", "not_recorded", "cannot_check", "pass", "not_applicable"];
+export const ORDER: Status[] = ["gap", "not_recorded", "cannot_check", "pass", "not_applicable"];
 
 /** The project file a proof names, when it names one: "board.md:91" and
  *  "board.md:86-141 (no ESD row)" both open board.md. A BOM row or a yaml key
@@ -102,6 +102,7 @@ export function RulesReview({
   onOpenFile,
   source,
   built,
+  panel,
 }: {
   projectId: string;
   board: string | null;
@@ -111,6 +112,9 @@ export function RulesReview({
   source?: RulesSource;
   /** The newest run that built the board. */
   built?: RunRef | null;
+  /** What a review panel's reviewers answered to the same rules (RulesPanel),
+   *  shown first: a run writes those, and nobody has to remember to. */
+  panel?: ReactNode;
 }) {
   const [data, setData] = useState<RulesReviewData | null | "failed">(null);
 
@@ -124,8 +128,10 @@ export function RulesReview({
   return (
     <section className="rules-review">
       <HelpHeading title="Design rules" doc="skills">
-        A reviewer, a person or the assistant, checks the design against a fixed list of rules and writes the answers into the project. The pipeline does not write this; it describes the design as it was at the commit shown.
+        A fixed list of rules, answered two ways. A review panel run asks each of its reviewers every rule and shows their answers side by side. The written review is one reviewer, a person or the assistant, checking the design and writing the answers into the project; no run writes it, and it describes the design as it was at the commit shown.
       </HelpHeading>
+      {panel}
+      {panel && <h4 className="rules-part-title">The written review</h4>}
       {/* Above the verdicts: a review of an earlier board must be read as one. */}
       {data !== null && data !== "failed" && data.state === "ok" && (
         <RulesLine rules={source} built={built} />
@@ -388,36 +394,48 @@ function RuleRow({
           {row.components && row.components.length > 0 && (
             <p className="muted small">Parts: {row.components.join(", ")}</p>
           )}
-          {row.proof && row.proof.length > 0 && (
-            <div className="muted small">
-              Read from:
-              <ul className="rule-proof">
-                {row.proof.map((p, i) => {
-                  const file = proofFile(p);
-                  return (
-                    <li key={i}>
-                      <code>{p}</code>
-                      {file && onOpenFile && (
-                        <>
-                          {" "}
-                          <button
-                            type="button"
-                            className="link"
-                            onClick={() => onOpenFile(file)}
-                            title={`Open ${file} in the View / Edit tab`}
-                          >
-                            open {file}
-                          </button>
-                        </>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+          <Proofs proof={row.proof} onOpenFile={onOpenFile} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Where an answer was read, each place with a way to open the file it names. */
+export function Proofs({
+  proof,
+  onOpenFile,
+}: {
+  proof: string[] | undefined;
+  onOpenFile?: (path: string) => void;
+}) {
+  if (!proof || proof.length === 0) return null;
+  return (
+    <div className="muted small">
+      Read from:
+      <ul className="rule-proof">
+        {proof.map((p, i) => {
+          const file = proofFile(p);
+          return (
+            <li key={i}>
+              <code>{p}</code>
+              {file && onOpenFile && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => onOpenFile(file)}
+                    title={`Open ${file} in the View / Edit tab`}
+                  >
+                    open {file}
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

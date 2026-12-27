@@ -56,7 +56,7 @@ These are the places a new user is most likely to lose data or get stuck.
 |---|---|---|
 | `StageRunner.tsx:157` | Single stage | Run one stage and inspect its artifact. Best for narrowing down a problem. |
 | `StageRunner.tsx:157` | Pipeline | Run a range of stages in order, stopping at the first failure. |
-| `StageRunner.tsx:157` | Review panel | Every endpoint routed to review_panel reviews the board; findings are merged with attribution. Uses your model quota. |
+| `StageRunner.tsx:157` | Review panel | Every endpoint routed to review_panel reviews the board, then answers the design rules; findings are merged with attribution. Uses your model quota. |
 | `StageRunner.tsx:183` | Stage select (also needs `aria-label="Stage"`) | Which stage to run. Start with doctor after any markdown edit. |
 | `StageRunner.tsx` | from / to selects (also need `aria-label`s; their `<label>`s are not associated) | First and last stage of the run. stage0 to stage8 is the whole pipeline. |
 | `StageRunner.tsx` | Board scope select | One board, or every board in turn followed by the cross-board check. |

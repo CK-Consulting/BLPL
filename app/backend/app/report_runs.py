@@ -28,7 +28,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
-from blpl.agent import review_panel
+from blpl.agent import review_panel, rules_panel
 from blpl.core import artifact_catalog, run_manifest
 
 from . import outputs
@@ -36,12 +36,18 @@ from . import outputs
 CHECKS = "validation_report.json"
 REVIEW = "review_report.json"
 PANEL = "review_panel.json"
+# The panel's reviewers' answers to the design rules, written by the same run.
+RULES_PANEL = "rules_panel.json"
 
 # What the panel is taken to have read when its report does not list it.
 _PANEL_READS = (CHECKS, REVIEW)
 # Everything the panel is handed when it exists. A file that did not exist
 # when the panel sat is one it was told was missing, and judged without.
 _PANEL_INPUTS = tuple(review_panel.EVIDENCE)
+# The reports the design rules are answered from, which are fewer: the review's
+# evidence has files no rule is answered from, and a run that rewrote one of
+# those left the answers as true as they were.
+_RULES_PANEL_INPUTS = tuple(rules_panel.ARTIFACTS)
 
 
 def _name(name: str, board: str | None) -> str:
@@ -125,12 +131,21 @@ def _wrote_any(man: dict, names: tuple[str, ...], boards: list[str], board: str 
     return False
 
 
+def _listed(names: Any) -> tuple[str, ...]:
+    return tuple(n for n in names if isinstance(n, str)) if isinstance(names, list) else ()
+
+
 def _panel(
     on_disk: dict[str, tuple[int, float]], newest_first: list[dict], boards: list[str],
     board: str | None, app_runs: dict[str, dict], report: Any,
+    *, name: str = PANEL, inputs: tuple[str, ...] = _PANEL_INPUTS,
 ) -> dict[str, Any]:
     """The panel's report: its own run, the run whose reports it read, and
     the newer run it has not seen.
+
+    The same for the file of its reviewers' answers to the design rules
+    (``name``), which the same run writes from a shorter list of reports
+    (``inputs``).
 
     The panel reads the pipeline's reports when it starts. So what it read is
     what the newest run before it had left, and it is behind as soon as a
@@ -142,7 +157,7 @@ def _panel(
     When Stage 7 then writes one, the panel's findings were made without it,
     which is the case most worth saying (Codex, PR #185).
     """
-    path = _name(PANEL, board)
+    path = _name(name, board)
     disk = on_disk.get(path)
     if disk is None:
         return {"present": False, "modified": None, "run": None, "read": None,
@@ -154,8 +169,11 @@ def _panel(
     # A report from before panel runs were recorded has only the time it was
     # written, which is when the panel finished.
     at = _started(man) if man else (generated or modified)
-    listed = report.get("evidence") if isinstance(report, dict) else None
-    names = tuple(n for n in listed if isinstance(n, str)) if isinstance(listed, list) else ()
+    # What it read: the review lists its evidence, and the rule answers the
+    # reports they were shown.
+    shown = report.get("shown") if isinstance(report, dict) else None
+    names = (_listed(report.get("evidence")) if isinstance(report, dict) else ()) or _listed(
+        shown.get("artifacts") if isinstance(shown, dict) else None)
     names = names or _PANEL_READS
 
     read = behind = None
@@ -165,7 +183,7 @@ def _panel(
         if _started(other) <= at:
             if read is None and _wrote_any(other, names, boards, board):
                 read = other
-        elif behind is None and (_wrote_any(other, _PANEL_INPUTS, boards, board)
+        elif behind is None and (_wrote_any(other, inputs, boards, board)
                                  or _is_build(other, boards, board)):
             behind = other
     return {
@@ -248,14 +266,16 @@ def build(
     app_runs: dict[str, dict] | None = None,
     panel: Any = None,
     rules: Any = None,
+    rules_panel: Any = None,
 ) -> dict[str, Any]:
-    """``{"built", "checks", "review", "panel", "rules"}``.
+    """``{"built", "checks", "review", "panel", "rules", "rules_panel"}``.
 
     ``on_disk`` is ``path under .pipeline/ -> (size, mtime seconds)`` and
     ``manifests`` the run manifests, as app.outputs.build takes them.
     ``app_runs`` is the app's own record of a run by id (kind, status,
-    started_at). ``panel`` is the parsed review_panel.json and ``rules`` the
-    parsed design-notes/rules-review.json, or None for either.
+    started_at). ``panel`` is the parsed review_panel.json, ``rules`` the
+    parsed design-notes/rules-review.json and ``rules_panel`` the parsed
+    rules_panel.json, or None for any of them.
 
     ``built`` is the newest run that generated or routed the board. Every
     part's ``behind`` is that run, or for the panel the newer run it has not
@@ -273,4 +293,6 @@ def build(
         "review": _source(_name(REVIEW, board), on_disk, newest_first, built, app_runs),
         "panel": _panel(on_disk, newest_first, boards, board, app_runs, panel),
         "rules": _rules(rules, newest_first, built, app_runs),
+        "rules_panel": _panel(on_disk, newest_first, boards, board, app_runs, rules_panel,
+                              name=RULES_PANEL, inputs=_RULES_PANEL_INPUTS),
     }
