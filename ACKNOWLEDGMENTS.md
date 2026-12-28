@@ -117,3 +117,9 @@ program over its CLI; it is not linked into BLPL.
 <https://fonts.google.com/specimen/Anta>, by the Anta Project Authors.
 
 The word in the BLPL logo is drawn from this typeface. The logo files hold only the outlines of those letters; the font itself is not included.
+
+## Codicons: CC BY 4.0
+
+<https://github.com/microsoft/vscode-codicons>, by Microsoft. License: <https://creativecommons.org/licenses/by/4.0/>.
+
+The project settings icon in the app is the `circuit-board` icon from this set, with its outline unchanged.

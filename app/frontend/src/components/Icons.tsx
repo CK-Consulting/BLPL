@@ -34,53 +34,30 @@ function svg(path: React.ReactNode, { size = 16, className = "" }: IconProps) {
 }
 
 /**
- * A glyph from the Private Use Area, drawn by whatever font supplies it.
- *
- * Separate from the SVG icons because it depends on something this app does
- * not ship: the codepoint is a Nerd Font one, so it renders on a machine that
- * has a Nerd Font and shows a replacement box on one that does not. That is an
- * acceptable trade only because the *label* lives on the control, never on the
- * drawing — a missing glyph costs recognisability, not the ability to use the
- * button.
- */
-export function Glyph({
-  codepoint,
-  size = 16,
-  className = "",
-}: {
-  codepoint: string;
-  size?: number;
-  className?: string;
-}) {
-  return (
-    <span
-      className={`icon glyph ${className}`.trim()}
-      style={{ fontSize: size, lineHeight: 1 }}
-      aria-hidden="true"
-    >
-      {codepoint}
-    </span>
-  );
-}
-
-/** nf-cod-circuit_board. A board is what a project here *is*. */
-export const CIRCUIT_BOARD = "\ueabe";
-
-/**
- * Circuit board — project settings.
+ * Circuit board: project settings. A board is what a project here *is*.
  *
  * Distinct from the cog on purpose. A cog is the universal mark for "the
  * application's own preferences", and using it for both meant the only thing
  * separating *this project's* settings from *your account's* was position in a
  * crowded bar.
  *
- * The first attempt at this was a hand-written SVG path meant to read as a
- * crossed wrench and screwdriver. It was invented rather than taken from an
- * icon set, and it rendered as a tangle — which is a good argument for using a
- * glyph somebody else drew.
+ * The drawing is `circuit-board` from VS Code's Codicons (CC BY 4.0, see
+ * ACKNOWLEDGMENTS.md), on its own 16-unit grid and filled rather than stroked.
+ * It used to be the same drawing as a Nerd Font codepoint, which this app does
+ * not ship a font for: on a machine without one, the button was an empty box.
  */
 export const ProjectIcon = ({ size = 16, className = "" }: IconProps = {}) => (
-  <Glyph codepoint={CIRCUIT_BOARD} size={size} className={className} />
+  <svg
+    className={`icon ${className}`.trim()}
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M14.5 1h-13l-.5.5v13l.5.5h13l.5-.5v-13l-.5-.5zM14 14H5v-2h2.3c.3.6 1 1 1.7 1 1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2H4v3H2V2h2v2.3c-.6.3-1 1-1 1.7 0 1.1.9 2 2 2s2-.9 2-2h2c0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2c-.7 0-1.4.4-1.7 1H6.7c-.3-.6-1-1-1.7-1V2h9v12zm-6-3c0-.6.4-1 1-1s1 .4 1 1-.4 1-1 1-1-.4-1-1zM5 5c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1zm6 0c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1z" />
+  </svg>
 );
 
 /** Cog — the account's and the application's own settings. */
