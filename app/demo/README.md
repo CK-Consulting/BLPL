@@ -53,7 +53,7 @@ All in `.env`, all optional.
 |---|---|---|
 | `BLPL_DEMO_MINUTES` | 120 | How long a copy lasts. |
 | `BLPL_DEMO_MAX_VISITORS` | 40 | Copies at once. The next visitor is told to come back. |
-| `BLPL_DEMO_MAX_MB` | 200 | The size a copy can grow to. Times the number above is the disk to have. |
+| `BLPL_DEMO_MAX_MB` | 200 | The size a copy can grow to. Times twice the number above is the most disk it can take: copies given up by a reset wait up to a minute or so to be deleted. |
 | `BLPL_DEMO_STARTS_PER_HOUR` | 12 | Fresh copies per address, resets included. |
 | `BLPL_DEMO_WORKERS` | 2 | Pipeline runs at once. Allow 2 cores and 3 GB for each. |
 | `BLPL_DEMO_MAX_QUEUE` | 12 | Runs waiting before new ones are refused. |

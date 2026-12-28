@@ -308,10 +308,6 @@ class Site:
             self._same_site(request)
             old = self._visitor(request, session)
             user = self._start(request, response, session, instead_of=old)
-            if old is not None:
-                # Left for the reaper rather than deleted here: a run may be
-                # writing in it. Its cookie is already replaced.
-                old.created_at = datetime.fromtimestamp(0, timezone.utc)
             return self._as_json(session, user)
 
     @staticmethod
@@ -401,14 +397,23 @@ class Site:
                instead_of: User | None = None) -> User:
         with self._starting:  # so the count below is still true when the row lands
             self._check_rate(request)
-            live = session.scalar(select(func.count()).select_from(User).where(
-                User.clerk_user_id.startswith(PREFIX, autoescape=True))) or 0
-            # One who is giving up a copy takes no new place, even on a full site.
-            if live - (instead_of is not None) >= self.max_visitors:
+            copies = select(func.count()).select_from(User).where(
+                User.clerk_user_id.startswith(PREFIX, autoescape=True))
+            cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.minutes)
+            live = session.scalar(copies.where(User.created_at > cutoff)) or 0
+            # One who is giving up a copy takes no new place, even on a full
+            # site, and a copy given up holds none while it waits for the
+            # reaper. It does hold disk, so those are bounded too.
+            live -= instead_of is not None
+            if live >= self.max_visitors or (session.scalar(copies) or 0) >= 2 * self.max_visitors:
                 raise HTTPException(
                     status_code=503, detail="The demo is full right now. Try again in a few minutes.")
             ident = secrets.token_hex(16)
             user = self._create(session, ident)
+            if instead_of is not None:
+                # Left for the reaper rather than deleted here: a run may be
+                # writing in it. Its cookie is replaced below.
+                instead_of.created_at = datetime.fromtimestamp(0, timezone.utc)
             session.commit()
         response.set_cookie(
             COOKIE, f"{ident}.{self._sign('cookie', ident).hex()}",

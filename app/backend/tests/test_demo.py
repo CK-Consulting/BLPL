@@ -239,6 +239,22 @@ def test_a_full_site_says_so_but_still_lets_a_visitor_reset(demo_client, monkeyp
     r = _another(demo_client).post("/api/demo/session", headers=HERE)
     assert r.status_code == 503 and "full" in r.json()["detail"]
     assert demo_client.post("/api/demo/reset", headers=HERE).status_code == 200
+    # The copies given up hold no place but they do hold disk, so there is a
+    # limit to how many can wait for the reaper.
+    assert demo_client.post("/api/demo/reset", headers=HERE).status_code == 503
+    assert main._demo.reap() == 1
+    assert demo_client.post("/api/demo/reset", headers=HERE).status_code == 200
+
+
+def test_a_reset_takes_nobody_elses_place(demo_client, monkeypatch) -> None:
+    import app.main as main
+
+    monkeypatch.setattr(main._demo, "max_visitors", 2)
+    _start(demo_client)
+    other = _another(demo_client)
+    assert other.post("/api/demo/session", headers=HERE).status_code == 200
+    assert demo_client.post("/api/demo/reset", headers=HERE).status_code == 200
+    assert other.post("/api/demo/reset", headers=HERE).status_code == 200
 
 
 def test_a_full_copy_takes_no_more_but_can_be_emptied(demo_client, monkeypatch) -> None:
