@@ -1,50 +1,52 @@
+import { LOCKUP_WIDTH, MARK, SMALL_MARK, WORD } from "./logoPaths";
+
+/** Below this height the # and the lower layer blur, so the simpler drawing
+    takes over. */
+const SMALL_BELOW = 40;
+
 /**
- * The BLPL mark: a square split into quadrants, BL above, PL below.
+ * The BLPL mark: a design document that becomes a board, with one trace
+ * running through both. `size` is the height in pixels; with the word it is
+ * about three times as wide.
  *
  * Inline SVG rather than an image file, for two reasons that both matter on the
- * screens it appears on. It inherits `currentColor`, so the same component works
- * on the dark app chrome and on a card without a second asset; and it needs no
- * network request, so it is present on the very first paint of the unlock screen
- * — which is exactly the screen where not knowing what app you are looking at is
- * the problem.
+ * screens it appears on. It takes its colours from the theme (`--logo-*` in
+ * styles.css, and `currentColor` for the word), so the same component works on
+ * dark and light chrome without a second asset; and it needs no network
+ * request, for an image or for a font, so it is present on the very first paint
+ * of the unlock screen, which is exactly the screen where not knowing what app
+ * you are looking at is the problem.
  */
-
 export function Logo({ size = 32, withText = false }: { size?: number; withText?: boolean }) {
-  const mark = (
+  const small = size < SMALL_BELOW;
+  // The small drawing starts 6 units further left, so its box does too.
+  const left = small ? -6 : 0;
+  const width = (withText ? LOCKUP_WIDTH : 96) - left;
+  return (
     <svg
-      width={size}
+      className="logo"
+      width={Math.round((size * width) / 96)}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox={`${left} 0 ${width} 96`}
       role="img"
       aria-label="BLPL"
-      fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <rect x="1.5" y="1.5" width="61" height="61" rx="10" stroke="currentColor" strokeWidth="3" />
-      {/* The quad divisions. Thinner than the frame so the letters stay the
-          loudest thing in the mark at small sizes. */}
-      <path d="M32 3 V61 M3 32 H61" stroke="currentColor" strokeWidth="2" opacity="0.55" />
-      <g
-        fill="currentColor"
-        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-        fontSize="24"
-        fontWeight="700"
-        textAnchor="middle"
-        dominantBaseline="central"
-      >
-        <text x="17" y="18">B</text>
-        <text x="47" y="18">L</text>
-        <text x="17" y="47">P</text>
-        <text x="47" y="47">L</text>
-      </g>
+      {small ? (
+        <>
+          <path className="logo-copper" d={SMALL_MARK.doc} />
+          <path className="logo-top" d={SMALL_MARK.top} />
+          <path className="logo-copper" d={SMALL_MARK.trace} />
+        </>
+      ) : (
+        <>
+          <path className="logo-copper" d={MARK.doc} />
+          <path className="logo-top" d={MARK.top} />
+          <path className="logo-low" d={MARK.low} />
+          <path className="logo-copper" d={MARK.trace} />
+        </>
+      )}
+      {withText && <path fill="currentColor" d={WORD} />}
     </svg>
-  );
-
-  if (!withText) return mark;
-  return (
-    <div className="logo-lockup">
-      {mark}
-      <span className="logo-word">BLPL</span>
-    </div>
   );
 }

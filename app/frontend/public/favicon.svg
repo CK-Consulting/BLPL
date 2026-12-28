@@ -1,12 +1,12 @@
-<!-- The BLPL mark, matching src/components/Logo.tsx. Kept in sync by hand:
-     two copies is one too many, but a React component cannot be a favicon. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="10" fill="#14161a"/>
-  <rect x="1.5" y="1.5" width="61" height="61" rx="10" fill="none" stroke="#e8edf3" stroke-width="3"/>
-  <path d="M32 3 V61 M3 32 H61" stroke="#e8edf3" stroke-width="2" opacity="0.55"/>
-  <g fill="#e8edf3" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-     font-size="24" font-weight="700" text-anchor="middle" dominant-baseline="central">
-    <text x="17" y="18">B</text><text x="47" y="18">L</text>
-    <text x="17" y="47">P</text><text x="47" y="47">L</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="BLPL">
+  <title>BLPL</title>
+  <!-- The small BLPL mark, the same paths as SMALL_MARK in
+       src/components/logoPaths.ts: a React component cannot be a favicon.
+       Logo.test.tsx fails if the two part. -->
+  <rect width="128" height="128" rx="26" fill="#0F2B21"/>
+  <g transform="translate(18.5 18.5) scale(.95)">
+    <path fill="#E3BC6C" d="M17.5 37.5V8Q17.5 7.56 17.59 7.12Q17.67 6.69 17.84 6.28Q18.01 5.87 18.26 5.5Q18.5 5.13 18.82 4.82Q19.13 4.5 19.5 4.26Q19.87 4.01 20.28 3.84Q20.69 3.67 21.12 3.59Q21.56 3.5 22 3.5H54Q54.9 3.5 55.72 3.84Q56.55 4.19 57.18 4.82L77.18 24.82L71.15 30.85L70 30V30.36L52.14 12.5H26.5V37.5ZM17.5 86.5H69.5V80H78.5V91Q78.5 91.44 78.41 91.88Q78.33 92.31 78.16 92.72Q77.99 93.13 77.74 93.5Q77.5 93.87 77.18 94.18Q76.87 94.5 76.5 94.74Q76.13 94.99 75.72 95.16Q75.31 95.33 74.88 95.41Q74.44 95.5 74 95.5H17.5Z"/>
+    <path fill="#3FA06C" d="M18 42H66L62 46H58Q56.21 46 54.56 46.69Q52.9 47.37 51.64 48.64L34.27 66H-6Z"/>
+    <path fill="#E3BC6C" d="M4 72H33.93L54.46 51.46Q55.17 50.76 56.09 50.38Q57.01 50 58 50H75V39L96 55L75 71V60H60.07L39.54 80.54Q38.83 81.24 37.91 81.62Q36.99 82 36 82H4Z"/>
   </g>
 </svg>
