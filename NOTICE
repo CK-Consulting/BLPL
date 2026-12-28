@@ -44,6 +44,13 @@ core/blpl/core/fab_rules_data/kicad-druid/
   Copyright (c) 2023 Cimos
   MIT License — core/blpl/core/fab_rules_data/kicad-druid/LICENSE
 
+app/demo/project/libraries/symbols/, app/demo/project/libraries/footprints/
+  One symbol and one footprint from the Seeed Studio XIAO series library,
+  https://github.com/Seeed-Studio/OSHW-XIAO-Series
+  Copyright (c) 2024 Seeed-Projects
+  MIT License: app/demo/project/libraries/LICENSE.Seeed_Studio_XIAO_Series.
+  Changes are described in ACKNOWLEDGMENTS.md.
+
 Installed in the container images, not part of this source distribution:
   KiCad Routing Tools v0.23.1  MIT  https://github.com/drandyhaas/KiCadRoutingTools
 

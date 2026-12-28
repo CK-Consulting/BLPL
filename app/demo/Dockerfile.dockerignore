@@ -1,0 +1,18 @@
+# Only what app/demo/Dockerfile copies. An allowlist, so that a checkout's
+# .env, data and node_modules cannot reach the build by being forgotten here.
+*
+!core/blpl
+!core/schemas
+!core/kicad-symbols
+!core/kicad-footprints
+!core/kicad-happy
+!core/kicad-library-utils
+!plugin/blpl_kicad_plugin
+!app/backend
+!app/egress/*.txt
+!app/demo
+**/.git
+**/.env*
+**/__pycache__
+**/*.pyc
+app/backend/tests

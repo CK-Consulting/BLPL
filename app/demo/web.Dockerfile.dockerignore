@@ -1,0 +1,8 @@
+# Only what app/demo/web.Dockerfile copies (see Dockerfile.dockerignore).
+*
+!app/frontend
+!app/demo/csp.mjs
+!app/demo/nginx.conf
+app/frontend/node_modules
+app/frontend/dist
+**/.env*

@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import diaglog, idlepolicy, runqueue, serverkey
+from . import demo, diaglog, idlepolicy, runqueue, serverkey
 from .db import SessionFactory
 from .sandbox import idle as sandbox_idle
 from .sandbox import jobs as sandbox_jobs
@@ -112,6 +112,14 @@ def _member(job: runqueue.Claimed) -> str | None:
         return None if owner == row.user_id else f"u{row.user_id}"
 
 
+def _kill_group(proc: asyncio.subprocess.Process) -> None:
+    """Kill a process started in its own session, and everything it started."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
     """Run the job's process, copying its output to the log and heartbeating."""
     from .sandbox import runpath
@@ -139,11 +147,21 @@ async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
             stages.write("blpl: run cancelled before it started\n")
             return sandbox_jobs.CANCELLED_EXIT
         env.update(report)
+    contained: dict = {}
+    deadline = None
+    if demo.enabled():
+        # What runs next reads a stranger's files. It gets none of this
+        # process's secrets, limits on what it may write, a time limit, and a
+        # process group of its own so that the limit reaches what it started.
+        env = demo.child_env(dict(env))
+        contained = {"start_new_session": True, "preexec_fn": demo.limit_child}
+        deadline = asyncio.get_running_loop().time() + demo.run_seconds()
     proc = await asyncio.create_subprocess_exec(
         *job.cmd,
         env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        **contained,
     )
     assert proc.stdout is not None
 
@@ -170,10 +188,17 @@ async def _follow(job: runqueue.Claimed, stages: "diaglog.StageTimer") -> int:
             break  # EOF: the process closed stdout; collect it below.
 
         now = asyncio.get_running_loop().time()
+        if deadline is not None and now > deadline:
+            stages.write(f"blpl: stopped, over the demo's limit of {demo.run_seconds()} s for one run\n")
+            _kill_group(proc)
+            return await proc.wait()
         if raw is None or now - last_beat > _HEARTBEAT_EVERY:
             last_beat = now
             if await beat() == runqueue.CANCELLING:
                 logger.info("%s was cancelled; terminating", job.run_id)
+                if deadline is not None:
+                    _kill_group(proc)
+                    return await proc.wait()
                 proc.terminate()
                 try:
                     # A process hung hard enough to need cancelling may be
@@ -388,6 +413,8 @@ async def main() -> None:
     from . import adminconfig
 
     adminconfig.log_start("worker")
+    if demo.enabled():
+        demo.harden_worker()
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)
 
