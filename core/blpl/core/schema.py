@@ -20,6 +20,7 @@ _SCHEMA_FILES = {
     "project_config": "project_config.v1.json",
     "rules_review": "rules_review.v1.json",
     "rules_panel": "rules_panel.v1.json",
+    "part_provenance": "part_provenance.v1.json",
 }
 
 

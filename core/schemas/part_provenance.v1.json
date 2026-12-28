@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hdm-pipeline/schemas/part_provenance.v1.json",
+  "title": "Part provenance record, v1",
+  "description": "<Lib>.provenance/<Name>.symbol.yaml, beside the library it describes: for each pin of one library symbol, what the pin is, which document says so and where, and whether anyone has checked. Read by blpl.core.part_provenance, which also checks the record against the symbol. Every value is text, read as written: a revision of 1.10 is not the number 1.1.",
+  "type": "object",
+  "required": ["schema", "part", "kind", "pins"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "part_provenance.v1"},
+    "part": {
+      "type": "string",
+      "pattern": "^[^:]+:.+$",
+      "description": "The library reference the record describes, <Lib>:<Name>. It has to match where the record is filed."
+    },
+    "kind": {"enum": ["symbol"]},
+    "note": {"type": ["string", "null"]},
+    "documents": {
+      "type": "object",
+      "description": "The documents the pins cite, each under a short key of the record's own choosing.",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/Document"}
+    },
+    "pins": {
+      "type": "object",
+      "description": "One entry per pin number, for every pin of every unit.",
+      "additionalProperties": {"$ref": "#/$defs/Pin"}
+    }
+  },
+  "$defs": {
+    "Text": {"type": ["string", "null"]},
+    "Count": {"type": ["string", "null"], "pattern": "^[1-9][0-9]*$"},
+    "Date": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{4}(-[0-9]{2}){0,2}$",
+      "description": "A year, a year and month, or a full date: as much as is known."
+    },
+    "Document": {
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["datasheet", "reference_manual", "package_drawing", "application_note", "standard", "vendor_library", "other", null],
+          "description": "vendor_library is a symbol or footprint as a vendor or an ECAD service delivered it: evidence of what was delivered, not of what the part is."
+        },
+        "title": {"type": "string", "minLength": 1},
+        "publisher": {"$ref": "#/$defs/Text"},
+        "number": {"$ref": "#/$defs/Text", "description": "The publisher's document number."},
+        "revision": {"$ref": "#/$defs/Text"},
+        "date": {"$ref": "#/$defs/Date", "description": "The date the document carries."},
+        "page_count": {"$ref": "#/$defs/Count"},
+        "sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Of the file as retrieved. This, not the URL, is what says which document was read: a vendor replaces a file behind the same address."
+        },
+        "url": {"$ref": "#/$defs/Text"},
+        "retrieved": {"$ref": "#/$defs/Date", "description": "When our copy was fetched."},
+        "kept": {
+          "$ref": "#/$defs/Text",
+          "description": "Where our copy is, relative to the library root, when it is kept in the same repository."
+        },
+        "note": {"$ref": "#/$defs/Text"}
+      }
+    },
+    "Source": {
+      "type": "object",
+      "required": ["document"],
+      "additionalProperties": false,
+      "properties": {
+        "document": {"type": "string", "description": "A key of documents."},
+        "page": {"$ref": "#/$defs/Count", "description": "Page of the file, counted from 1."},
+        "section": {"$ref": "#/$defs/Text", "description": "The table, figure or heading on that page."}
+      }
+    },
+    "Pin": {
+      "type": "object",
+      "required": ["name", "type", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "As the symbol names the pin."},
+        "type": {"type": "string", "minLength": 1, "description": "The pin's electrical type, as KiCad writes it."},
+        "status": {
+          "enum": ["unknown", "claimed", "reviewed"],
+          "description": "unknown: no source is known. claimed: a source is cited and nobody has checked it. reviewed: a named person compared the pin with the cited page."
+        },
+        "source": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/Source"}]},
+        "by": {"$ref": "#/$defs/Text", "description": "Who reviewed it."},
+        "date": {"$ref": "#/$defs/Date", "description": "When it was reviewed."},
+        "note": {"$ref": "#/$defs/Text"}
+      }
+    }
+  }
+}

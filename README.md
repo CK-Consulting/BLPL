@@ -117,6 +117,7 @@ where and how.
 - [CLI reference](docs/cli.md) — every subcommand with flags and examples
 - [Architecture](docs/architecture.md) — component relationships and data flow
 - [Skills](docs/skills.md) — the Claude Code skill set, and how the kicad-happy scripts are wired into the pipeline
+- [Part provenance](docs/part-provenance.md) — the record of where each pin of a library symbol came from, and the check that keeps it true
 - [References](docs/references.md) — pointing a project at external folders, and the sandbox that polices it
 - [Workbench](docs/workbench.md) — chat, endpoints, modules, the review panel, and the release package
 - [Security](docs/security.md) — what is encrypted, who can read what, and what none of it protects

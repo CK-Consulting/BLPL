@@ -45,7 +45,9 @@ def _find_named_symbol(parsed: sexpr.Sexp, name: str) -> sexpr.Node | None:
 
 
 def _load_symbol_node(
-    ref: str, symbols_root: Path | str | Sequence[Path | str]
+    ref: str,
+    symbols_root: Path | str | Sequence[Path | str],
+    flat_cache: dict[Path, sexpr.Sexp] | None = None,
 ) -> tuple[str, str, sexpr.Node]:
     """Locate the ``(symbol ...)`` node for ``ref`` across the given root(s).
 
@@ -55,6 +57,13 @@ def _load_symbol_node(
         Stage 3 generates and what ``blpl init`` lets users hand-author).
 
     Returns ``(lib, name, node)``. Raises ``LibraryMiss`` if no root has it.
+
+    ``flat_cache``, when a caller passes one, holds each flat library file's
+    parse, keyed by its path. A flat file holds every symbol of its library, so
+    a caller that walks the library asks for the same file once per symbol and
+    once more per derived symbol's parent, and parsing it each time made the
+    walk grow with the square of the library (Codex, PR #222). The cache is the
+    caller's, for as long as it knows the files have not changed.
     """
     lib, name = split_ref(ref)
     tried: list[str] = []
@@ -68,7 +77,12 @@ def _load_symbol_node(
             continue
         flat = root / f"{lib}.kicad_sym"
         if flat.is_file():
-            node = _find_named_symbol(sexpr.parse(flat.read_text(encoding="utf-8")), name)
+            parsed = flat_cache.get(flat) if flat_cache is not None else None
+            if parsed is None:
+                parsed = sexpr.parse(flat.read_text(encoding="utf-8"))
+                if flat_cache is not None:
+                    flat_cache[flat] = parsed
+            node = _find_named_symbol(parsed, name)
             if node is not None:
                 return lib, name, node
             tried.append(str(flat))
@@ -174,6 +188,8 @@ def load_symbol_units(
     ref: str,
     symbols_root: Path | str | Sequence[Path | str],
     _depth: int = 0,
+    *,
+    flat_cache: dict[Path, sexpr.Sexp] | None = None,
 ) -> dict[int, list[dict]]:
     """Pin records grouped by unit: ``{1: [...], 2: [...], ...}``.
 
@@ -186,8 +202,10 @@ def load_symbol_units(
 
     Pins in a non-normal body style (the second index of ``_u_s``) are dropped,
     as before: the alternate body is the same pins drawn differently.
+
+    ``flat_cache`` is passed to ``_load_symbol_node``, which says what it is.
     """
-    _lib, _name, top = _load_symbol_node(ref, symbols_root)
+    _lib, _name, top = _load_symbol_node(ref, symbols_root, flat_cache)
 
     # A derived symbol — ``(extends "Parent")`` — carries no pins of its own;
     # the parent supplies them, and in KiCad's libraries that is how most
@@ -206,7 +224,7 @@ def load_symbol_units(
     parent = extends_of(top)
     if parent and _depth < 8:
         lib, _, _ = ref.partition(":")
-        return load_symbol_units(f"{lib}:{parent}", symbols_root, _depth + 1)
+        return load_symbol_units(f"{lib}:{parent}", symbols_root, _depth + 1, flat_cache=flat_cache)
 
     by_unit: dict[int, list[sexpr.Node]] = {}
     shared: list[sexpr.Node] = list(sexpr.find_all(top, "pin"))
