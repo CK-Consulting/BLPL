@@ -35,8 +35,18 @@ function server(
       }
       if (url.includes("/api/library-policy")) {
         return json({
-          defaults: { contribute: "never", consume: "ask", unique_components: "never_contribute" },
-          choices: { contribute: ["never"], consume: ["ask"], unique_components: ["never_contribute"] },
+          defaults: {
+            contribute: "never",
+            consume: "ask",
+            unique_components: "never_contribute",
+            documents: "keep_in_project",
+          },
+          choices: {
+            contribute: ["never"],
+            consume: ["ask"],
+            unique_components: ["never_contribute"],
+            documents: ["keep_in_project"],
+          },
           consent_text: "The statement.",
         });
       }
@@ -332,6 +342,60 @@ describe("the clone tab", () => {
     await user.click(screen.getByRole("button", { name: "Import files" }));
     expect(screen.queryByLabelText("I'll push manually")).toBeNull();
     expect(screen.queryByLabelText("Commit name")).toBeNull();
+  });
+});
+
+describe("importing files", () => {
+  it("sends the documents answer with the rest of the declaration", async () => {
+    // This route takes the declaration as form fields, one by one, so a field
+    // nobody appended is a choice the dialog showed and the server never saw.
+    const user = userEvent.setup();
+    let sent: FormData | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/api/projects/import")) {
+          sent = init?.body as FormData;
+          return json({ ok: true, id: "p", imported: 1, skipped: [] });
+        }
+        if (url.includes("/api/projects/new/defaults")) {
+          return json({
+            identity: { name: "Ada Lovelace", email: "ada@example.com" },
+            identity_is_default: true,
+            manual_push_warning: WARNING,
+          });
+        }
+        if (url.includes("/api/library-policy")) {
+          return json({
+            defaults: {
+              contribute: "never",
+              consume: "ask",
+              unique_components: "never_contribute",
+              documents: "keep_in_project",
+            },
+            choices: {
+              contribute: ["never", "enrich_existing"],
+              consume: ["ask"],
+              unique_components: ["never_contribute"],
+              documents: ["keep_in_project", "share"],
+            },
+            consent_text: "The statement.",
+          });
+        }
+        return json({});
+      }),
+    );
+    render(<NewProject onCreated={() => {}} onClose={() => {}} />);
+    await screen.findByDisplayValue("Ada Lovelace");
+    await user.click(screen.getByRole("button", { name: "Import files" }));
+    await user.type(screen.getByLabelText("Project name"), "p");
+    await user.upload(screen.getByLabelText("Files to import"), new File(["# board"], "design.md"));
+    await user.click(screen.getByLabelText(/Enrich existing parts only/, { exact: false }));
+    await user.click(screen.getByLabelText(/Documents may be shared/, { exact: false }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.get("documents")).toBe("share");
   });
 });
 

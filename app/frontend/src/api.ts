@@ -658,18 +658,33 @@ export type LibraryPolicyValues = {
   contribute: string;
   consume: string;
   unique_components: string;
+  /** Whether the files themselves go with what is contributed. */
+  documents: string;
   consented: boolean;
+};
+
+export type LibraryPolicyChoices = {
+  contribute: string[];
+  consume: string[];
+  unique_components: string[];
+  documents: string[];
 };
 
 export type LibraryPolicy = LibraryPolicyValues & {
   consent_text: string;
+  /** Who agreed to the wording in force, and when. Null when nobody has. */
+  consent_by: string | null;
+  consent_at: string | null;
+  /** An agreement is on file and no longer stands: the wording changed, or
+   *  whoever made it is gone. */
+  consent_lapsed: boolean;
   declared: boolean;
-  choices: { contribute: string[]; consume: string[]; unique_components: string[] };
+  choices: LibraryPolicyChoices;
 };
 
 export type LibraryPolicyDefaults = {
-  defaults: { contribute: string; consume: string; unique_components: string };
-  choices: { contribute: string[]; consume: string[]; unique_components: string[] };
+  defaults: { contribute: string; consume: string; unique_components: string; documents: string };
+  choices: LibraryPolicyChoices;
   consent_text: string;
 };
 

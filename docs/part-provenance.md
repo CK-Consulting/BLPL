@@ -64,6 +64,12 @@ and it is what says which document was read. The URL says where it was found
 that day. `kept` is where our copy is when it lives in the same repository,
 relative to the library root.
 
+A record does not need the file. A document that may not be passed on stays
+with the project that holds it, and the record still names it by hash, so a
+copy produced later can be shown to be the one that was read. Whether a file
+may go into a library other people use is its contributor's to say: see
+"Where responsibility sits" in [component-library.md](component-library.md).
+
 **Every pin has an entry**, on every unit, including the ones nobody has traced
 yet. A pin with no known source says so: `status: unknown`, `source: null`. An
 honest gap is the point. A record that listed only the pins someone had

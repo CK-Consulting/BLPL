@@ -223,7 +223,7 @@ For New, Clone and Folder on server you also set:
 
 - **Commit name and email** for this project ("Also use as my default" saves it for every project). Commits are refused until an identity is set.
 - **Push policy**: push automatically after every commit (recommended), or push manually. Manual means commits stay only on the server until you push.
-- **Library policy**: whether this project may contribute parts to your shared component library, and whether it may use parts from it without asking.
+- **Library policy**: whether this project may contribute parts to the library shared with other users, whether its documents go with them (they stay in the project unless you say so), and whether it may use parts from that library without asking. Contributing needs your agreement to a statement that what the project shares is yours to share.
 
 ### 4. Write or import the design, then run Preflight
 
@@ -413,7 +413,7 @@ Mermaid diagrams (in files and in chat) can be panned by dragging and zoomed wit
 | **Board** | Outline (rectangle, circle, polygon, trapezoid) with a live preview, cutouts and keepouts (optionally following a part), stackup, net classes with optional controlled impedance, impedance tags, test points on controlled nets, and fabrication details (copper weight, laminate, Tg, mask and silk colour, via protection, gold fingers, castellation). Saves `project.yaml`; re-run Stage 5 afterwards. |
 | **Task routing** | Per-project overrides of which endpoint handles chat, stage0, stage1, vision and the review panel. |
 | **Git** | Remote, your token for its host, commit identity, push policy. |
-| **Library policy** | Contribute to and consume from your component library. |
+| **Library policy** | What the project contributes to the shared library, whether documents go with it, and what it takes from it. |
 | **Auto-lock** | Minutes idle before the project is sealed (5 to 1440). |
 
 ### Account and app settings (cog)
