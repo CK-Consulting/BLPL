@@ -1558,6 +1558,41 @@ def test_a_named_parts_ground_pads_each_get_a_via(tmp_path):
     assert len(near["J1"]) == 1 and near["J2"] == []
 
 
+@_NEEDS_PCBNEW
+def test_ground_vias_join_two_pours_on_a_board_with_no_planes(tmp_path):
+    """Two layers, ground poured on both: only an inner layer's zone counted
+    as ground, so every setting here did nothing (Codex, PR #227)."""
+    import pcbnew
+
+    board = pcbnew.BOARD()
+    board.SetCopperLayerCount(2)
+    board.Add(pcbnew.NETINFO_ITEM(board, "GND"))
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_RECTANGLE)
+    s.SetStart(pcbnew.VECTOR2I(0, 0))
+    s.SetEnd(pcbnew.VECTOR2I(pcbnew.FromMM(40), pcbnew.FromMM(30)))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    board.Add(s)
+    v = pcbnew.PCB_VIA(board)  # a net nothing is on is not saved
+    board.Add(v)
+    v.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(20), pcbnew.FromMM(15)))
+    v.SetWidth(pcbnew.FromMM(0.6))
+    v.SetDrill(pcbnew.FromMM(0.3))
+    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(board.FindNet("GND"))
+    pcb = tmp_path / "two.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+    pours = [{"net": "GND", "layer": layer, "polygon": _POUR_AREA} for layer in ("F.Cu", "B.Cu")]
+    assert krt_route._pour(sys.executable, pcb, pours).returncode == 0
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"grid_mm": 6})
+    assert proc.returncode == 0, proc.stderr
+    assert len(_ground_vias(pcb)) >= 15
+    # Not asked for, the board is left as it was.
+    before = len(_ground_vias(pcb))
+    assert krt_route._stitch(sys.executable, pcb, **_VIA).stdout.split()[-2:] == ["0", "0"]
+    assert len(_ground_vias(pcb)) == before
+
+
 def test_the_projects_ground_vias_reach_the_stitching(layered, tmp_path, monkeypatch):
     asked = {"edge_mm": 3, "parts": ["J1"]}
     seen = []
