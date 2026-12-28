@@ -120,6 +120,7 @@ where and how.
 - [References](docs/references.md) — pointing a project at external folders, and the sandbox that polices it
 - [Workbench](docs/workbench.md) — chat, endpoints, modules, the review panel, and the release package
 - [Security](docs/security.md) — what is encrypted, who can read what, and what none of it protects
+- [The public demo](docs/demo-site.md): what demo.blpl.app runs, what is off in it, and what contains it
 - [Thor runbook](docs/thor-runbook.md) — running the model on a Jetson AGX Thor, and why BLPL stays on amd64
 - [Roadmap](docs/roadmap.md) — what is shipped, and what is next
 

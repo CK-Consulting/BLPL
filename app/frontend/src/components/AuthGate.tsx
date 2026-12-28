@@ -16,6 +16,7 @@ import {
   setTokenGetter,
   setUnlockNeededHandler,
 } from "../api";
+import { isDemo } from "../demo";
 import { Logo } from "./Logo";
 import { InviteLanding } from "./InviteLanding";
 import { Onboarding } from "./Onboarding";
@@ -285,5 +286,6 @@ export function AuthGate({ children }: Props) {
  *  the app does not reimplement it. afterSignOutUrl is set once on
  *  ClerkProvider in main.tsx rather than per component. */
 export function UserControl() {
-  return <UserButton />;
+  // A demo visitor has no account, and there is no Clerk around this to ask.
+  return isDemo() ? null : <UserButton />;
 }

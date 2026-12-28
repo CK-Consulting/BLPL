@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AuthGate, UserControl } from "./components/AuthGate";
+import { DemoGate } from "./components/DemoGate";
 import { DesignView, type Highlight } from "./components/Visualizer";
 import { StageRunner } from "./components/StageRunner";
 import { RunHistory } from "./components/RunHistory";
@@ -121,6 +122,7 @@ import { useResizable } from "./useResizable";
 import { useRunsEnded } from "./runwatch";
 import { Project, getJSON } from "./api";
 import { boardArtifact } from "./board";
+import { isDemo, viewShown } from "./demo";
 
 export default function App() {
   // Null means the dashboard. Opening a project is always a deliberate act:
@@ -130,17 +132,16 @@ export default function App() {
   // An address that names one view of one project (popout.ts) is that view
   // and nothing else. Read once: nothing in the app changes the path.
   const [popout] = useState(() => parsePopout(window.location.pathname + window.location.search));
-  return (
-    <AuthGate>
-      {popout ? (
-        <Popout {...popout} />
-      ) : open === null ? (
-        <Dashboard onOpen={setOpen} />
-      ) : (
-        <Workspace projectId={open} onLeave={() => setOpen(null)} />
-      )}
-    </AuthGate>
+  const page = popout ? (
+    <Popout {...popout} />
+  ) : open === null ? (
+    <Dashboard onOpen={setOpen} />
+  ) : (
+    <Workspace projectId={open} onLeave={() => setOpen(null)} />
   );
+  // The demo has one project and it is the visitor's own, so it opens by
+  // itself: a list of one would be a page to click past.
+  return isDemo() ? <DemoGate onReady={setOpen}>{page}</DemoGate> : <AuthGate>{page}</AuthGate>;
 }
 
 export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: () => void }) {
@@ -439,12 +440,12 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
       { id: "reports", label: "Reports", hint: "Stage 7 checks, the Stage 8 review, simulation and the review panel" },
       { id: "release", label: "Release", hint: "Build the package a fab quotes from: gerbers, drill, placement, BOMs" },
     ] satisfies TabItem<TabId>[]
-  ).map((item) => ({ ...item, groups: stagesOf(item.id) }));
+  ).filter(viewShown).map((item) => ({ ...item, groups: stagesOf(item.id) }));
   // The repository's views: opened from the git row, shown in the centre.
-  const repoViews: TabItem<TabId>[] = [
+  const repoViews = ([
     { id: "incoming", label: "Incoming files", hint: "Uploads and fetched datasheets: what was checked, what was held and why, and the files the assistant does not read" },
     { id: "changes", label: "Changes", hint: "Everything changed since the last commit, as diffs" },
-  ];
+  ] satisfies TabItem<TabId>[]).filter(viewShown);
   const allViews = [...stageTabs, ...repoViews];
   const ownTab = selected && popoutOfTab(selected, tab, { board, path: openFile?.path ?? null });
   const activeTabMeta = allViews.find((item) => item.id === tab);
@@ -779,7 +780,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
   // edit went with them without a word (Codex, PR #79).
   return (
     <div className={phone ? "app phone" : "app"}>
-      <Invitations onChanged={refresh} />
+      {!isDemo() && <Invitations onChanged={refresh} />}
       <header>
         {backToProjects}
         <span className="sep wide-only">/</span>
@@ -859,6 +860,10 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
         <span className="wide-only">
           <ThemeSwitcher />
         </span>
+        {/* None of these exist in the demo: no KiCad desktop, one project, no
+            accounts. The server refuses them there; this is so nobody finds
+            out by clicking. */}
+        {!isDemo() && (<>
         <span className="wide-only">
           <LaunchKicad className="link kicad-launch" version={kicad} projectId={selected} board={board} />
         </span>
@@ -890,6 +895,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
             ]}
           />
         </span>
+        </>)}
         {/* Clerk owns sign-out, the account menu, and everything under it, so
             there is nothing here for the app to reimplement. */}
         <span className="wide-only">
@@ -1020,6 +1026,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                     <ProjectIcon size={18} />
                     <span>Project settings</span>
                   </button>
+                  {!isDemo() && (<>
                   <button className="more-item" onClick={() => setShowSharing(true)}>
                     <ShareIcon size={18} />
                     <span>Share project</span>
@@ -1033,6 +1040,7 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                     <span>Account &amp; app settings</span>
                   </button>
                   <LaunchKicad className="more-item kicad-launch" version={kicad} projectId={selected} board={board} />
+                  </>)}
                   <button
                     className="more-item"
                     onClick={() => unsaved.guard(onLeave, "going back to all projects")}
@@ -1042,10 +1050,12 @@ export function Workspace({ projectId, onLeave }: { projectId: string; onLeave: 
                   <div className="more-account">
                     <ThemeSwitcher />
                   </div>
-                  <div className="more-account">
-                    <UserControl />
-                    <span className="muted small">Account</span>
-                  </div>
+                  {!isDemo() && (
+                    <div className="more-account">
+                      <UserControl />
+                      <span className="muted small">Account</span>
+                    </div>
+                  )}
                 </div>
               </section>
             )}

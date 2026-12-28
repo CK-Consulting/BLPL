@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { del, getJSON, type RunOption } from "../api";
+import { OPTIONS_OFF, isDemo } from "../demo";
 import { streamRun } from "../runStream";
 import { AskChatButton } from "./AskChatButton";
 import { RunLog } from "./RunLog";
@@ -68,7 +69,7 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
   useEffect(() => {
     let cancelled = false;
     getJSON<RunOption[]>("/api/pipeline/options")
-      .then((o) => !cancelled && setOptions(Array.isArray(o) ? o : []))
+      .then((o) => !cancelled && setOptions(Array.isArray(o) ? o.filter((x) => !isDemo() || !OPTIONS_OFF.has(x.id)) : []))
       // Without the list the run still works; it is the default run.
       .catch(() => {});
     return () => {
@@ -206,14 +207,15 @@ export function StageRunner({ projectId, board, onFinished }: Props) {
         >
           Pipeline
         </button>
-        <button
+        {/* A review is a model's judgement, and the demo has no model. */}
+        {!isDemo() && <button
           className={mode === "panel" ? "on" : ""}
           disabled={running}
           onClick={() => setMode("panel")}
           title="Every endpoint routed to review_panel reviews the board, then answers the design rules. Uses your model quota."
         >
           Review panel
-        </button>
+        </button>}
       </div>
 
       {mode === "panel" ? (

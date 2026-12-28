@@ -51,3 +51,6 @@ webauthn==3.0.0
 # Round-trip YAML, for board_config.render: a save from the board panel keeps
 # project.yaml's comments, key order and flow style. PyYAML drops all three.
 ruamel.yaml==0.18.17
+# The workspace agent client and the fetcher import it directly. It used to
+# arrive with the openai package, which now installs httpx2 instead.
+httpx==0.29.0
