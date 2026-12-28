@@ -4,12 +4,10 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import { installDiagnostics } from "./diag";
-import { isDemo } from "./demo";
 import { initTheme } from "./theme";
 
 initTheme();
-// The demo keeps no record of its visitors, browser errors included.
-if (!isDemo()) installDiagnostics();
+installDiagnostics();
 
 // Kill the browser's "Backspace navigates back" behaviour when focus is not in a
 // text field. In the board viewer or on a button, a stray backspace would throw
@@ -44,7 +42,7 @@ window.addEventListener("keydown", (e) => {
 // than left to ambient discovery so a build with it missing fails here, loudly,
 // instead of rendering a sign-in that silently never works.
 const CLERK_PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
-if (!CLERK_PUBLISHABLE_KEY && !isDemo()) {
+if (!CLERK_PUBLISHABLE_KEY) {
   throw new Error(
     "VITE_CLERK_PUBLISHABLE_KEY is not set. Vite reads it at BUILD time, so it " +
       "must be present when `npm run build` runs — for the container that means " +
@@ -54,13 +52,8 @@ if (!CLERK_PUBLISHABLE_KEY && !isDemo()) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {isDemo() ? (
-      // Nobody signs in to the demo, so it neither loads Clerk nor calls it.
+    <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} afterSignOutUrl="/">
       <App />
-    ) : (
-      <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} afterSignOutUrl="/">
-        <App />
-      </ClerkProvider>
-    )}
+    </ClerkProvider>
   </StrictMode>,
 );

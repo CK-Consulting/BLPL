@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, ChatMessage, ConversationMeta, Proposal, del, getJSON, postJSON, readSSE } from "../api";
-import { CHAT_PROMPTS, isDemo } from "../demo";
 import { onCommitted } from "../commitEvents";
 import { AskRequest, onAskChat, setChatReady, takePending } from "../askChat";
 import { Markdown } from "./Markdown";
@@ -829,8 +828,7 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
 
   const attach = useCallback(
     async (files: File[]) => {
-      // The demo takes no uploads: a picture dropped here has nobody to look at it.
-      if (!files.length || !filename || isDemo()) return;
+      if (!files.length || !filename) return;
       setUploading((n) => n + files.length);
       setError(null);
       try {
@@ -1254,21 +1252,7 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
           if (at) setMissed(false);
         }}
       >
-        {messages.length === 0 && !streaming && isDemo() && (
-          <div className="pad demo-prompts">
-            <p className="muted">
-              This assistant is scripted: there is no AI model behind it here. It knows these
-              requests, and what it does for them is real. It reads your files, proposes edits you
-              review, and runs the checks.
-            </p>
-            {CHAT_PROMPTS.map((p) => (
-              <button key={p} disabled={!filename} onClick={() => filename && void post(p, [], filename)}>
-                {p}
-              </button>
-            ))}
-          </div>
-        )}
-        {messages.length === 0 && !streaming && !isDemo() && (
+        {messages.length === 0 && !streaming && (
           <div className="muted pad">
             Describe the board you want, or ask about this project. The assistant can read your
             design documents and pipeline artifacts, and propose edits you review before anything
@@ -1518,14 +1502,14 @@ export function ChatPanel({ projectId, onApplied, onHighlight }: Props) {
             e.target.value = "";
           }}
         />
-        {!isDemo() && <button
+        <button
           className="link attach-btn"
           title="Attach an image or PDF — you can also paste or drop one"
           disabled={!filename}
           onClick={() => fileInput.current?.click()}
         >
           +
-        </button>}
+        </button>
         {streaming ? (
           // Two things are worth doing mid-turn, so both are offered. Queue is
           // the ordinary one — you thought of something while it was working —

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { del, getJSON, readSSE } from "../api";
-import { isDemo } from "../demo";
 import { withBoard } from "../board";
 import { HelpHeading } from "./Help";
 
@@ -258,11 +257,10 @@ export function ReleasePanel({
             Stop
           </button>
         )}
-        {/* Asks JLCPCB's catalogue, and the demo has no way out to it. */}
-        {!isDemo() && <label title="Fill the assembly BOM's LCSC column from JLCPCB's catalogue, for an order assembled there">
+        <label title="Fill the assembly BOM's LCSC column from JLCPCB's catalogue, for an order assembled there">
           <input type="checkbox" checked={lcsc} disabled={running} onChange={(e) => setLcsc(e.target.checked)} />{" "}
           Look up LCSC part numbers
-        </label>}
+        </label>
         <label title="Also export the board as an ODB++ job, a single archive many fabs' CAM reads in place of gerbers, drill and placement, and put it in the package as odb/<project>-odb.zip">
           <input type="checkbox" checked={odb} disabled={running} onChange={(e) => setOdb(e.target.checked)} />{" "}
           Include ODB++ package as a .zip file
