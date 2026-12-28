@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { DocLink } from "./Help";
 import {
   LibraryPolicy,
+  LibraryPolicyChoices,
   LibraryPolicyDefaults,
   LibraryPolicyValues,
   getJSON,
@@ -41,6 +42,16 @@ const UNIQUE_LABELS: Record<string, string> = {
   allow: "Unique components may be contributed (subject to the setting above)",
 };
 
+// The file, as opposed to what was read from it. Each choice says what still
+// leaves the project, because "documents stay" on its own reads as though the
+// part carried no trace of where it came from.
+const DOCUMENTS_LABELS: Record<string, string> = {
+  keep_in_project:
+    "Documents stay in this project — data sheets and other files are never copied to the shared library; a contributed part names its document by title, revision and checksum only",
+  share:
+    "Documents may be shared — data sheets and other files this project holds may be copied to the shared library with the parts they describe",
+};
+
 export function PolicyFields({
   value,
   onChange,
@@ -49,15 +60,25 @@ export function PolicyFields({
 }: {
   value: LibraryPolicyValues;
   onChange: (v: LibraryPolicyValues) => void;
-  choices: { contribute: string[]; consume: string[]; unique_components: string[] };
+  choices: LibraryPolicyChoices;
   consentText: string;
 }) {
   const shares = value.contribute !== "never";
-  const set = (patch: Partial<LibraryPolicyValues>) => onChange({ ...value, ...patch });
+  // Switching documents on takes the tick off. An agreement given while they
+  // stayed in the project is not an agreement to hand them on, so it is made
+  // again with that choice on screen. Switching them off shares less and asks
+  // nothing.
+  const set = (patch: Partial<LibraryPolicyValues>) =>
+    onChange({
+      ...value,
+      ...patch,
+      ...(patch.documents === "share" && value.documents !== "share" ? { consented: false } : {}),
+    });
   // The radiogroups were named by their field ("contribute"), which is what a
   // screen reader announced.
   const GROUP_LABELS: Partial<Record<keyof LibraryPolicyValues, string>> = {
     contribute: "Contributing to the component library",
+    documents: "Documents",
     unique_components: "Unique components",
     consume: "Using the component library",
   };
@@ -91,6 +112,8 @@ export function PolicyFields({
       </p>
       <h4>Contributing</h4>
       {radios("contribute", choices.contribute, CONTRIBUTE_LABELS)}
+      <h4>Documents</h4>
+      {radios("documents", choices.documents, DOCUMENTS_LABELS)}
       <h4>Unique components</h4>
       {radios("unique_components", choices.unique_components, UNIQUE_LABELS)}
       <h4>Consuming</h4>
@@ -119,6 +142,7 @@ const CLOSED: LibraryPolicyValues = {
   contribute: "never",
   consume: "ask",
   unique_components: "never_contribute",
+  documents: "keep_in_project",
   consented: false,
 };
 
@@ -172,6 +196,7 @@ export function ProjectPolicyPanel({ projectId }: { projectId: string }) {
           contribute: p.contribute,
           consume: p.consume,
           unique_components: p.unique_components,
+          documents: p.documents,
           consented: p.consented,
         });
       })
@@ -190,6 +215,7 @@ export function ProjectPolicyPanel({ projectId }: { projectId: string }) {
         contribute: updated.contribute,
         consume: updated.consume,
         unique_components: updated.unique_components,
+        documents: updated.documents,
         consented: updated.consented,
       });
       setNote("Saved.");
@@ -208,6 +234,21 @@ export function ProjectPolicyPanel({ projectId }: { projectId: string }) {
         choices={policy.choices}
         consentText={policy.consent_text}
       />
+      {/* What is on file, not what is being edited: the statement is one
+          person saying the project's contributions are theirs to share, and
+          everyone on the board can see whose word that is. */}
+      {policy.consented && policy.consent_by && policy.consent_at && (
+        <p className="muted small">
+          Agreed by {policy.consent_by} on {policy.consent_at.slice(0, 10)}.
+        </p>
+      )}
+      {policy.consent_lapsed && (
+        <p className="muted">
+          This project's earlier agreement no longer stands: the statement has changed since, or
+          the person who made it is no longer here. Contribution is off until the wording above is
+          agreed to.
+        </p>
+      )}
       <div className="row">
         {/* Named for what it saves. A bare "Save" at the foot of project
             settings was taken for the whole dialog's. */}

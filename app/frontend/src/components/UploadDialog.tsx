@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, postForm } from "../api";
+import { DocLink } from "./Help";
 import { announceCommitted, announcePushFrom } from "../commitEvents";
 
 /**
@@ -239,6 +240,14 @@ export function UploadDialog({
         </div>
         {error && <div className="modal-notice error">{error}</div>}
         <div className="modal-body">
+          {/* Said here and not only in the documentation: this is the moment
+              it applies. The app stores what it is given and cannot tell
+              whether a file was anyone's to give. */}
+          <p className="muted small">
+            Files you upload are yours to answer for: by uploading, you confirm you have the right
+            to hold and use them. The operator of this app does not check them.{" "}
+            <DocLink doc="libraryPolicy">Who is responsible for what</DocLink>
+          </p>
           <label
             className={`upload-drop${dragging ? " dragging" : ""}`}
             onDragOver={(e) => {

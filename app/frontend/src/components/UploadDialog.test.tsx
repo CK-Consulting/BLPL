@@ -47,6 +47,18 @@ describe("choosing what each file is", () => {
     expect(send).toBeEnabled();
   });
 
+  it("says whose the files are to answer for, before anything is chosen", async () => {
+    // The position is in the documentation. This is the moment it applies, and
+    // nobody reads the documentation at the moment they drag a file in.
+    render(<UploadDialog projectId="p" onClose={() => {}} />);
+    expect(screen.getByText(/you confirm you have the right to hold and use them/)).toBeInTheDocument();
+    expect(screen.getByText(/operator of this app does not check them/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Who is responsible for what" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("component-library.md#where-responsibility-sits"),
+    );
+  });
+
   it("explains LLM ignore beside the checkbox", async () => {
     const user = userEvent.setup();
     render(<UploadDialog projectId="p" onClose={() => {}} />);

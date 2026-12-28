@@ -2486,6 +2486,7 @@ def library_policy_defaults(user: User = Depends(require_onboarded)) -> dict:
             "contribute": list(library_policy.CONTRIBUTE),
             "consume": list(library_policy.CONSUME),
             "unique_components": list(library_policy.UNIQUE),
+            "documents": list(library_policy.DOCUMENTS),
         },
         "consent_text": library_policy.CONSENT_TEXT,
     }
@@ -2778,7 +2779,7 @@ class PolicyFields(BaseModel):
     Optional on the wire and closed when omitted, which is the only safe way for
     a field to be missing: an older client, a truncated body or a forgotten
     parameter must never be the reason a project starts sharing. The dialog asks
-    for all three explicitly — "we never asked, so we assumed the permissive
+    for each one explicitly — "we never asked, so we assumed the permissive
     thing" is the failure this exists to prevent — but the server does not rely
     on the dialog to be the thing that keeps it closed.
     """
@@ -2786,6 +2787,9 @@ class PolicyFields(BaseModel):
     contribute: str = "never"
     consume: str = "ask"
     unique_components: str = "never_contribute"
+    #: Whether documents go with what is contributed. Closed when absent, like
+    #: the rest: see library_policy.
+    documents: str = "keep_in_project"
     #: True only when the person ticked the consent wording currently in force.
     consented: bool = False
 
@@ -2965,7 +2969,7 @@ def clone_project(
         grants.create_project_key(session, project, user, master_key),
         user.id,
     )
-    _record_policy(session, project, body, actor_id=user.id)
+    _record_policy(session, project, body, actor=user)
     activity.record(session, project, user, activity.IMPORTED, f"cloned from {body.remote}")
     return {"ok": True, "id": body.name, "warning": warning}
 
@@ -3096,7 +3100,7 @@ def adopt_project(
         grants.create_project_key(session, project, user, master_key),
         user.id,
     )
-    _record_policy(session, project, body, actor_id=user.id)
+    _record_policy(session, project, body, actor=user)
     activity.record(session, project, user, activity.IMPORTED,
                     "adopted from a folder already on this server")
     return {"ok": True, "id": body.name, "remote": _redact_url(remote), "branch": branch,
@@ -3306,7 +3310,9 @@ def _validate_library_policy(decl) -> dict:
     from . import library_policy
 
     try:
-        return library_policy.validate(decl.contribute, decl.consume, decl.unique_components)
+        return library_policy.validate(
+            decl.contribute, decl.consume, decl.unique_components, decl.documents
+        )
     except library_policy.PolicyError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -3322,7 +3328,7 @@ def _refuse_bad_name(name: str) -> None:
         raise HTTPException(status_code=409, detail=f"the name {name!r} is already taken")
 
 
-def _record_policy(session: Session, project, decl, *, actor_id: int) -> None:
+def _record_policy(session: Session, project, decl, *, actor: User) -> None:
     """Write a project's library declaration, at creation or on change.
 
     Validated rather than coerced: a value that is not one of the choices is a
@@ -3333,25 +3339,52 @@ def _record_policy(session: Session, project, decl, *, actor_id: int) -> None:
     settings actually permit contributing. Recording agreement for a project
     that shares nothing would leave a record of consent nobody acted on, and it
     would silently become live the day somebody changed one dropdown.
+
+    ``actor`` is recorded as who agreed. The wording has them say that what
+    the project contributes is theirs to share, so the agreement is one
+    person's, not the project's.
+
+    The tick closes when it is absent, like every other field. It used to be
+    left alone when a project went on sharing, so an agreement given before
+    documents were switched on stood behind them afterwards.
+
+    The row holds the latest answer and the activity feed holds each one, so
+    this writes to both: a change always, and a new project's declaration when
+    it shares anything.
     """
     from . import library_policy
 
     values = _validate_library_policy(decl)
-    row = session.scalar(
+    existing = session.scalar(
         select(ProjectPolicy).where(ProjectPolicy.project_id == project.id)
-    ) or ProjectPolicy(project_id=project.id)
+    )
+    row = existing or ProjectPolicy(project_id=project.id)
     row.contribute = values["contribute"]
     row.consume = values["consume"]
     row.unique_components = values["unique_components"]
+    row.documents = values["documents"]
     shares = values["contribute"] != "never"
-    if decl.consented and shares:
+    agreed = bool(decl.consented and shares)
+    if agreed:
         row.consent_sha = library_policy.consent_sha()
         row.consent_at = datetime.now(timezone.utc)
-    elif not shares:
+        row.consent_by = actor.id
+    else:
         row.consent_sha = None
         row.consent_at = None
+        row.consent_by = None
     session.add(row)
     session.flush()
+    if existing is not None or shares:
+        stated = (
+            f"statement agreed (wording {library_policy.consent_sha()[:12]})"
+            if agreed else "statement not agreed"
+        )
+        activity.record(
+            session, project, actor, activity.SETTINGS,
+            f"library sharing: contribute {values['contribute']}, documents "
+            f"{values['documents']}, consume {values['consume']}; {stated}",
+        )
 
 
 @app.post("/api/projects/init")
@@ -3494,7 +3527,7 @@ def init_project(
             grants.create_project_key(session, project, user, master_key),
             user.id,
         )
-        _record_policy(session, project, body, actor_id=user.id)
+        _record_policy(session, project, body, actor=user)
         activity.record(session, project, user, activity.IMPORTED, "created empty")
         if policy == "auto":
             # Pushed above; recorded now that the member row exists.
@@ -4136,6 +4169,7 @@ async def import_project(
     contribute: str = Form("never"),
     consume: str = Form("ask"),
     unique_components: str = Form("never_contribute"),
+    documents: str = Form("keep_in_project"),
     consented: bool = Form(False),
     user: User = Depends(require_onboarded),
     session: Session = Depends(session_scope),
@@ -4177,7 +4211,7 @@ async def import_project(
     # The declaration, checked before the import's commit is made.
     declaration = PolicyFields(
         contribute=contribute, consume=consume,
-        unique_components=unique_components, consented=consented,
+        unique_components=unique_components, documents=documents, consented=consented,
     )
     _validate_library_policy(declaration)
     # The account's identity: there is no project yet to hold one of its own,
@@ -4206,12 +4240,7 @@ async def import_project(
         grants.create_project_key(session, project, user, master_key),
         user.id,
     )
-    _record_policy(
-        session, project,
-        PolicyFields(contribute=contribute, consume=consume,
-                     unique_components=unique_components, consented=consented),
-        actor_id=user.id,
-    )
+    _record_policy(session, project, declaration, actor=user)
     activity.record(session, project, user, activity.IMPORTED, f"{len(imported)} files uploaded")
     return {
         "ok": True,
@@ -8893,22 +8922,37 @@ def read_policy(
 
     project = _project_or_404(session, user, project_id)
     row = session.scalar(select(ProjectPolicy).where(ProjectPolicy.project_id == project.id))
+    agreed = library_policy.has_consented(row)
+    signer = session.get(User, row.consent_by) if agreed and row.consent_by else None
     return {
         "contribute": row.contribute if row else library_policy.DEFAULTS["contribute"],
         "consume": row.consume if row else library_policy.DEFAULTS["consume"],
         "unique_components": (
             row.unique_components if row else library_policy.DEFAULTS["unique_components"]
         ),
+        "documents": row.documents if row else library_policy.DEFAULTS["documents"],
         # Whether the agreement on file is to the wording below, rather than to
         # an earlier one — a project that agreed to a different sentence has not
         # agreed to this one.
-        "consented": library_policy.has_consented(row),
+        "consented": agreed,
         "consent_text": library_policy.CONSENT_TEXT,
+        # Who agreed to the wording in force, and when: the statement is one
+        # person saying it is theirs to share, and everyone on the board should
+        # be able to see whose word that is. Null for an agreement to an
+        # earlier wording, which is nobody's word about this one.
+        "consent_by": signer.email if signer else None,
+        "consent_at": row.consent_at.isoformat() if agreed and row.consent_at else None,
+        # An agreement is on file and no longer stands: the wording has changed
+        # since, or whoever made it is gone. The dialog says so, or an owner
+        # who agreed last month finds contribution off and nothing explaining
+        # why.
+        "consent_lapsed": bool(row is not None and row.consent_sha and not agreed),
         "declared": row is not None,
         "choices": {
             "contribute": list(library_policy.CONTRIBUTE),
             "consume": list(library_policy.CONSUME),
             "unique_components": list(library_policy.UNIQUE),
+            "documents": list(library_policy.DOCUMENTS),
         },
     }
 
@@ -8933,9 +8977,7 @@ def update_policy(
         raise HTTPException(status_code=404, detail=f"no project {project_id!r}")
     except projectacl.NotPermitted as exc:
         raise HTTPException(status_code=403, detail=projectrights.refusal(exc.privilege))
-    _record_policy(session, project, body, actor_id=user.id)
-    activity.record(session, project, user, activity.SETTINGS,
-                    f"library sharing: contribute {body.contribute}, consume {body.consume}")
+    _record_policy(session, project, body, actor=user)
     return read_policy(project_id, user=user, session=session)
 
 

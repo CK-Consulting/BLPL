@@ -88,6 +88,20 @@ is no path from one user's projects to another's library — a tool is handed
 two operations, `get` and `put`, closed over the request's user, and cannot
 construct another location even by accident.
 
+**With other users, only what a project's library policy allows.** A project
+declares, in its settings, whether what it gathers may be contributed to the
+library shared between the users of a deployment. It shares nothing until its
+owner both turns that on and agrees to the statement shown there.
+
+Documents are their own answer inside that declaration, and by default they
+stay in the project: a contributed part names its document by title, revision
+and checksum, and the file does not go with it. What was read out of a data
+sheet is one thing to hand on. The file is another, and it may have come under
+terms the reading did not.
+
+The declaration is what a contribution has to be allowed by. No part of the app
+contributes on a project's behalf yet.
+
 ## Where responsibility sits
 
 BLPL stores what you give it. It does not inspect where a document came from,
@@ -101,7 +115,23 @@ So the position is stated rather than implied:
 - **You are responsible for having the right to hold and use each document you
   add.** Datasheets under NDA, controlled-distribution documents, and anything
   a supplier gave you under terms are yours to honour. Adding one to the
-  library is you asserting you may.
+  library is you asserting you may, and the upload dialog says so at the moment
+  it applies.
+- **What a project contributes to other users is its contributor's to share.**
+  The statement agreed to in the library policy says it in the first person:
+  that they have the right to share what the project contributes and to let
+  other users use it, that they are responsible for that, and that the operator
+  of the deployment does not check it and is not responsible for it. The
+  agreement on file names who made it and when, and is to one wording, kept by
+  its hash: when the wording changes the agreement stops counting and is asked
+  for again. The project's activity feed keeps every one.
+- **"Confidential" on a cover page is yours to read.** Many data sheets carry
+  the word and are published with no login; some really are under an
+  agreement. The app cannot tell which, so documents stay in the project until
+  its owner says they may be shared.
+- **What comes from a shared library is somebody else's reading of a
+  document.** Check it against the manufacturer's current one before relying
+  on it.
 - **The library is scoped to your user**, which is what keeps the consequences
   of that assertion where they belong. A document you should not have shared
   is not reachable by another account.

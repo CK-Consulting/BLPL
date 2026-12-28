@@ -142,6 +142,10 @@ class ProjectPolicy(Base):
     consume: Mapped[str] = mapped_column(String(32), default="ask")
     #: never_contribute | allow
     unique_components: Mapped[str] = mapped_column(String(32), default="never_contribute")
+    #: keep_in_project | share. Whether the files themselves (a data sheet, a
+    #: vendor's drawing) go with what is contributed. Its own answer, because a
+    #: document may be under terms that what was read from it is not.
+    documents: Mapped[str] = mapped_column(String(32), default="keep_in_project")
 
     #: The consent wording in force when this was agreed, by hash, and when.
     #: Consent to a policy that later changes is not consent to the new one, so
@@ -149,6 +153,13 @@ class ProjectPolicy(Base):
     #: the old answer still stands.
     consent_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Who agreed. The wording is a person saying they have the right to share
+    #: what the project contributes and will answer for it, and an agreement
+    #: with no name on it is nobody's. Each change is in the activity feed as
+    #: well, which is the history; this is who stands behind it now.
+    consent_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

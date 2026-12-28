@@ -565,6 +565,7 @@ export function NewProject({
         form.append("contribute", policy.value.contribute);
         form.append("consume", policy.value.consume);
         form.append("unique_components", policy.value.unique_components);
+        form.append("documents", policy.value.documents);
         form.append("consented", String(policy.value.consented));
         // webkitRelativePath is set when a folder was selected; sending it as
         // the filename preserves the layout so the server can flatten the
