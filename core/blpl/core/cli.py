@@ -1461,10 +1461,11 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
     # passes and nothing else, so for it they are said, not silently dropped.
     routing = _routing(args, proj)
     search, retry, fanout = routing.get("search"), routing.get("retry"), routing.get("fanout")
-    if router != "kicad-routing-tools" and (search or retry or fanout):
-        print("autoroute: routing.search, routing.retry and routing.fanout are KiCad Routing Tools "
-              f"settings; {router} does not take them")
-        search = retry = fanout = None
+    ground_vias = routing.get("ground_vias")
+    if router != "kicad-routing-tools" and (search or retry or fanout or ground_vias):
+        print("autoroute: routing.search, routing.retry, routing.fanout and routing.ground_vias are "
+              f"KiCad Routing Tools settings; {router} does not take them")
+        search = retry = fanout = ground_vias = None
     # The fab whose limits the board is held to, with the copper weight that
     # picks which of its tables applies.
     fabrication = _project_yaml(args, proj).get("fabrication")
@@ -1480,7 +1481,7 @@ def _cmd_autoroute(args: argparse.Namespace) -> int:
             fab = None
     result = autoroute.run_for(pcb, report_path, passes=args.passes, work_dir=work, router=router,
                                class_layers=class_layers, search=search, retry=retry, fanout=fanout,
-                               fab=fab, pours=pours)
+                               fab=fab, pours=pours, ground_vias=ground_vias)
     if not result.attempted:
         print(f"autoroute: skipped — {result.reason}")
         print(f"           wrote {report_path}")

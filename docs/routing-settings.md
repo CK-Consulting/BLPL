@@ -263,6 +263,26 @@ decides when it is routed:
 - `net_class_rules` moves a net into a class by name pattern. First match
   wins.
 
+### `routing.ground_vias`
+
+After routing, a ground via is placed beside each signal via and each
+capacitor's ground pad that has none within 1 mm. This asks for more:
+
+```yaml
+routing:
+  ground_vias:
+    edge_mm: 3                         # along the board edge and cutouts
+    grid_mm: 4                         # across the board
+    parts: [J_RF1, U2]                 # one for each of their ground pads
+```
+
+Each part is optional. A via goes only where it clears every track, pad, hole
+and keepout on every layer, and stays only where it joins ground on two
+layers, so a board with one ground plane needs a pour as well. Vias are never
+put in pads. The report's `stitching_vias` counts them under `placed`; a place
+on the edge or grid with no room is passed over and not counted. KiCad Routing
+Tools only.
+
 ### Planes and layers
 
 `boundaries.copper_zones` names the plane nets and their layers. Signals are
@@ -290,6 +310,17 @@ them under "no room". A ground pour on an outer layer is the second layer.
 A list replaces the default planes, so name those too. The report's `pours`
 gives each pour's filled area; 0 means it found nothing of its net to join.
 Pours are added by KiCad Routing Tools; Freerouting routes without them.
+
+Two more settings on an entry, plane or pour:
+
+- `clearance` (mm, default 0.3): the gap to other nets' copper. On a plane it
+  is also the ring every via of another net cuts out. Under a part with vias
+  close together those rings join into one gap that tracks then cross; a
+  smaller clearance keeps copper between them.
+- `min_thickness` (mm, default 0.25): the narrowest copper the fill leaves.
+  Lower it with the clearance, or the strips between holes go again.
+
+Neither is checked against the fab: keep both above its limits.
 
 `controlled_impedance` and a class's `impedance.layers` restrict that class
 to those layers. A width calculated for F.Cu is another impedance on an

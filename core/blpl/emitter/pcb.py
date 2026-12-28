@@ -1044,6 +1044,12 @@ def _keepout_zone(feature: dict, copper: set[str]) -> sexpr.Node:
     return node
 
 
+#: A plane's gap to other nets' copper, and the narrowest copper it leaves,
+#: when boundaries.copper_zones does not say (krt_route._pour uses them too).
+ZONE_CLEARANCE_MM = 0.3
+ZONE_MIN_THICKNESS_MM = 0.25
+
+
 def _plane_zone(plane: dict, ordinals: dict[str, int], copper: set[str]) -> sexpr.Node:
     """A copper zone filling ``plane["layer"]`` with ``plane["net"]``.
 
@@ -1066,8 +1072,8 @@ def _plane_zone(plane: dict, ordinals: dict[str, int], copper: set[str]) -> sexp
         ["uuid", _new_uuid()],
         ["name", sexpr.quote(f"{net} plane")],
         ["hatch", "edge", "0.5"],
-        ["connect_pads", ["clearance", "0.3"]],
-        ["min_thickness", "0.25"],
+        ["connect_pads", ["clearance", f"{plane.get('clearance', ZONE_CLEARANCE_MM):g}"]],
+        ["min_thickness", f"{plane.get('min_thickness', ZONE_MIN_THICKNESS_MM):g}"],
         ["filled_areas_thickness", "no"],
         ["fill", "yes", ["thermal_gap", "0.5"], ["thermal_bridge_width", "0.5"]],
         ["polygon", ["pts", *[["xy", *_sheet(p)] for p in plane["polygon"]]]],

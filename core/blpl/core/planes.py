@@ -25,6 +25,12 @@ connections open because the signals lost B.Cu. So a pour is kept out of the
 emitted board, the router never sees it, and the route step adds it once the
 tracks are down (``krt_route._pour``). ``split`` tells the two apart.
 
+``clearance`` and ``min_thickness`` on an entry are that zone's gap to other
+nets' copper and the narrowest copper it may leave. The gap is also what each
+via of another net cuts out of a plane: at the default 0.3 mm the holes of 25
+vias in the ear tag module's pads joined into one 7.2 mm gap in both ground
+planes; at 0.15 mm the largest was 2.9 mm.
+
 A plane covers the board outline. KiCad keeps the copper back from the edge by
 the board's own edge clearance when it fills the zone, so the outline is the
 right polygon to give it.
@@ -80,7 +86,8 @@ def resolve(project_config: dict, nets: dict, outline: list[list[float]]) -> lis
                     f"({', '.join(sorted(copper))})")
             out.append({"net": net, "layer": layer,
                         "polygon": zone.get("polygon") or outline, "source": "project.yaml",
-                        **({"pour": True} if zone.get("pour") else {})})
+                        **({"pour": True} if zone.get("pour") else {}),
+                        **{k: zone[k] for k in ("clearance", "min_thickness") if zone.get(k) is not None}})
         # A pour fills what the tracks left; a plane leaves its layer nothing
         # to fill, and the two zones would fight over the same copper.
         filled = {z["layer"]: z["net"] for z in out if not z.get("pour")}

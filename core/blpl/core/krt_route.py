@@ -2009,7 +2009,8 @@ _STITCH_REACH_MM = 1.0
 
 
 def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance_mm: float,
-            edge_mm: float, hole_mm: float, hole_to_hole_mm: float) -> subprocess.CompletedProcess:
+            edge_mm: float, hole_mm: float, hole_to_hole_mm: float,
+            ground: dict | None = None) -> subprocess.CompletedProcess:
     """Put a plane-net via beside each signal via, and beside each capacitor's plane pad.
 
     A signal that changes layer through a via changes reference plane with
@@ -2034,17 +2035,30 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
     way and cross no keepout that forbids tracks. Where no spot
     clears, nothing is placed: an unstitched via is a review finding, a via
     shorted to a neighbour is a scrapped board. The zones are refilled
-    afterwards. Prints "placed missed".
+    afterwards.
+
+    ``ground`` is routing.ground_vias, what a project asks for beyond that:
+    ``parts`` are references whose ground pads each get a via as a
+    capacitor's do; ``edge_mm`` walks the board edge and its cutouts and adds
+    a ground via wherever the nearest is further than that; ``grid_mm`` does
+    the same across the board. All under the rules above. Without them the
+    pouch-cell ear tag had a ground via within 3 mm of 28% of its edge, and
+    its coax connectors' ground pads reached one through up to 5.7 mm of track.
+
+    Prints "placed missed". A place along the edge or on the grid with no room
+    is not a miss: the walk tries again half a millimetre on.
     """
     from . import autoroute
 
     return autoroute._pcbnew(python, (
-        "import math, pcbnew\n"
+        "import json, math, pcbnew\n"
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
         "mm = pcbnew.FromMM\n"
         f"VR, DR = mm({via_mm} / 2), mm({drill_mm} / 2)\n"
         f"CLR, EDGE, HOLE, H2H = mm({clearance_mm}), mm({edge_mm}), mm({hole_mm}), mm({hole_to_hole_mm})\n"
         f"REACH = mm({_STITCH_REACH_MM})\n"
+        f"EXTRA = json.loads({json.dumps(ground or {})!r})\n"
+        "PARTS = set(EXTRA.get('parts') or ())\n"
         "copper = list(b.GetEnabledLayers().CuStack())\n"
         "inner = [l for l in copper if l not in (pcbnew.F_Cu, pcbnew.B_Cu)]\n"
         "planes = {z.GetNetCode() for z in b.Zones() if not z.GetIsRuleArea() and z.GetNetCode() > 0\n"
@@ -2175,7 +2189,8 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
         "for p in pads:\n"
         "    fp = p.GetParentFootprint()\n"
         "    net = p.GetNetCode()\n"
-        "    if net not in planes or not fp.GetReference().startswith('C') or p.GetDrillSize().x > 0:\n"
+        "    served = fp.GetReference().startswith('C') or (net == GROUND and fp.GetReference() in PARTS)\n"
+        "    if net not in planes or not served or p.GetDrillSize().x > 0:\n"
         "        continue\n"
         "    c = p.GetPosition()\n"
         "    if stitched(c, {net}):\n"
@@ -2190,6 +2205,36 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
         "            place(at, net, c, width, link_layer); placed += 1; break\n"
         "    else:\n"
         "        missed += 1\n"
+        "def cover(at, reach):\n"
+        "    # A ground via at or just beside a place that has none within reach.\n"
+        "    if any(v.Type() == pcbnew.PCB_VIA_T and v.GetNetCode() == GROUND\n"
+        "           and (v.GetPosition() - at).EuclideanNorm() <= reach for v in items):\n"
+        "        return 0\n"
+        "    for q in [at, *ring(at, (mm(0.3), mm(0.6), mm(0.9)))]:\n"
+        "        if spot_ok(q, GROUND):\n"
+        "            place(q, GROUND)\n"
+        "            return 1\n"
+        "    return 0\n"
+        "if EXTRA.get('edge_mm'):\n"
+        "    step, inset = mm(0.5), EDGE + VR + mm(0.1)\n"
+        "    for a, c in edges:\n"
+        "        L = math.hypot(c.x - a.x, c.y - a.y)\n"
+        "        if L == 0:\n"
+        "            continue\n"
+        "        ux, uy = (c.x - a.x) / L, (c.y - a.y) / L\n"
+        "        for side in (1, -1):\n"
+        "            for i in range(int(L / step) + 1):\n"
+        "                at = pcbnew.VECTOR2I(int(a.x + ux * i * step - side * uy * inset),\n"
+        "                                     int(a.y + uy * i * step + side * ux * inset))\n"
+        "                if outline.Contains(at):\n"
+        "                    placed += cover(at, mm(EXTRA['edge_mm']))\n"
+        "if EXTRA.get('grid_mm'):\n"
+        "    pitch, box = mm(EXTRA['grid_mm']), outline.BBox()\n"
+        "    for y in range(box.GetTop() + pitch // 2, box.GetBottom(), pitch):\n"
+        "        for x in range(box.GetLeft() + pitch // 2, box.GetRight(), pitch):\n"
+        "            at = pcbnew.VECTOR2I(x, y)\n"
+        "            if outline.Contains(at):\n"
+        "                placed += cover(at, pitch * 7 // 10)\n"
         "zones = b.Zones()\n"
         "if len(zones):\n"
         "    pcbnew.ZONE_FILLER(b).Fill(zones)\n"
@@ -2282,7 +2327,8 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
     the layer. Poured after the tracks, the same copper costs the router
     nothing.
 
-    Each of ``pours`` is the HDM's ``{net, layer, polygon}``, the polygon in
+    Each of ``pours`` is the HDM's ``{net, layer, polygon}``, with
+    ``clearance`` and ``min_thickness`` when the project gives them, the polygon in
     board coordinates. The zone has the settings an emitted plane has
     (emitter.pcb._plane_zone) and KiCad's default island removal, so a patch
     of it that reaches no pad or via of its net is not left floating. Every
@@ -2295,6 +2341,8 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
     from . import autoroute
 
     rows = [{"net": p["net"], "layer": p["layer"],
+             "clearance": p.get("clearance", board_emitter.ZONE_CLEARANCE_MM),
+             "min_thickness": p.get("min_thickness", board_emitter.ZONE_MIN_THICKNESS_MM),
              "polygon": [[float(x) + board_emitter._ORIGIN_X, float(y) + board_emitter._ORIGIN_Y]
                          for x, y in p["polygon"]]} for p in pours]
     return autoroute._pcbnew(python, (
@@ -2314,7 +2362,7 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
         "    z.SetLayer(layer)\n"
         "    z.SetNetCode(net.GetNetCode())\n"
         f"    z.SetZoneName(p['net'] + {_POUR_SUFFIX!r})\n"
-        "    z.SetLocalClearance(mm(0.3)); z.SetMinThickness(mm(0.25))\n"
+        "    z.SetLocalClearance(mm(p['clearance'])); z.SetMinThickness(mm(p['min_thickness']))\n"
         "    z.SetThermalReliefGap(mm(0.5)); z.SetThermalReliefSpokeWidth(mm(0.5))\n"
         "    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)\n"
         "    z.Outline().NewOutline()\n"
@@ -2682,7 +2730,8 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
           class_layers: dict[str, list[str]] | None = None,
           search: dict | None = None, retry: list[dict] | None = None,
           fanout: list[dict] | None = None, fab: dict | None = None,
-          pours: list[dict] | None = None):
+          pours: list[dict] | None = None,
+          ground_vias: dict | None = None):
     """``_route``, and the board's custom rules written for what it was
     routed to: a part with its own clearance in routing.fanout gets a
     .kicad_dru beside the board saying so, whichever attempt was kept and
@@ -2694,7 +2743,9 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     those pads while the board is routed (_holed_pad_clearance).
 
     ``pours`` is the HDM's board_geometry.pours: copper poured round the
-    tracks once they are down (_pour).
+    tracks once they are down (_pour). ``ground_vias`` is
+    routing.ground_vias, the ground vias asked for beyond the ones beside
+    signal vias and capacitors (_stitch).
     """
     from . import autoroute, fab_rules
 
@@ -2729,7 +2780,8 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         return autoroute.RouteResult(False, wrong, pcb=str(pcb), extra={"router": "kicad-routing-tools"})
     try:
         result = _route(pcb, work_dir=work_dir, timeout=timeout, class_layers=class_layers,
-                        search=search, retry=retry, fanout=fanout, pours=pours)
+                        search=search, retry=retry, fanout=fanout, pours=pours,
+                        ground_vias=ground_vias)
     finally:
         left = pads(False) if ok and pad_gap else ""
     if left:
@@ -2762,7 +2814,8 @@ def route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
 def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
            class_layers: dict[str, list[str]] | None = None,
            search: dict | None = None, retry: list[dict] | None = None,
-           fanout: list[dict] | None = None, pours: list[dict] | None = None):
+           fanout: list[dict] | None = None, pours: list[dict] | None = None,
+           ground_vias: dict | None = None):
     """Route ``pcb`` in place with KiCad Routing Tools; the board's own measure.
 
     ``search`` is routing.search, on every attempt. ``retry`` is
@@ -2817,7 +2870,8 @@ def _route(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     protects = (True, False) if _restricted_nets(pcb, class_layers) else (True,)
     runs = [(extra, protect) for extra in [{}, *(retry or [])] for protect in protects]
     # Named only when the project asks for one: most boards have none.
-    poured = {"pours": pours} if pours else {}
+    poured = {**({"pours": pours} if pours else {}),
+              **({"ground_vias": ground_vias} if ground_vias else {})}
     if len(runs) == 1:
         result = _route_once(pcb, work_dir=work, timeout=timeout,
                              class_layers=class_layers, search=search, fanout=fanout, **poured)
@@ -3013,7 +3067,8 @@ def _protect_restricted(pcb: Path, class_layers: dict[str, list[str]] | None) ->
 def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                 class_layers: dict[str, list[str]] | None = None,
                 search: dict | None = None, fanout: list[dict] | None = None,
-                protect: bool = True, pours: list[dict] | None = None):
+                protect: bool = True, pours: list[dict] | None = None,
+                ground_vias: dict | None = None):
     """One route of the board, with its layer-restricted nets protected from
     KRT's rip-up while it runs (unless ``protect`` is False) and the project
     file put back after."""
@@ -3021,7 +3076,8 @@ def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     original = _protect_restricted(pcb, class_layers) if protect else None
     try:
         return _route_steps(pcb, work_dir=work_dir, timeout=timeout,
-                            class_layers=class_layers, search=search, fanout=fanout, pours=pours)
+                            class_layers=class_layers, search=search, fanout=fanout, pours=pours,
+                            ground_vias=ground_vias)
     finally:
         if original is not None:
             pcb.with_suffix(".kicad_pro").write_text(original, encoding="utf-8")
@@ -3030,7 +3086,8 @@ def _route_once(pcb: Path, *, work_dir: Path, timeout: int = 3600,
 def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                  class_layers: dict[str, list[str]] | None = None,
                  search: dict | None = None, fanout: list[dict] | None = None,
-                 pours: list[dict] | None = None):
+                 pours: list[dict] | None = None,
+                 ground_vias: dict | None = None):
     """The route, and whatever it returns, with no part's pads left drawn
     small: a route that stopped half way put them back here."""
     from . import autoroute
@@ -3042,7 +3099,7 @@ def _route_steps(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     try:
         result = _route_steps_fine(pcb, work_dir=work_dir, timeout=timeout,
                                    class_layers=class_layers, search=search, fanout=fanout,
-                                   pours=pours)
+                                   pours=pours, ground_vias=ground_vias)
     finally:
         left = _restore_parts(pcb)
     if left:
@@ -3071,7 +3128,8 @@ def _restore_parts(pcb: Path) -> str:
 def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
                       class_layers: dict[str, list[str]] | None = None,
                       search: dict | None = None, fanout: list[dict] | None = None,
-                      pours: list[dict] | None = None):
+                      pours: list[dict] | None = None,
+                      ground_vias: dict | None = None):
     """The route. It may return with a fine part's pads still drawn small;
     the caller puts them back whatever happened here."""
     from . import autoroute
@@ -3346,7 +3404,8 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
         via_mm=default_class.get("via_diameter", 0.6), drill_mm=default_class.get("via_drill", 0.3),
         clearance_mm=floor,
         edge_mm=edge if isinstance(edge, (int, float)) else 0.5,
-        hole_mm=rules.get("min_hole_clearance", 0.25), hole_to_hole_mm=rules.get("min_hole_to_hole", 0.25))
+        hole_mm=rules.get("min_hole_clearance", 0.25), hole_to_hole_mm=rules.get("min_hole_to_hole", 0.25),
+        ground=ground_vias)
     restore_pro()
     if stitched.returncode != 0:
         result.reason = f"pcbnew could not place ground stitching vias: {autoroute._msg(stitched)}"
