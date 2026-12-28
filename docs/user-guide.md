@@ -682,7 +682,7 @@ boundaries:
 | `boundaries.board_outline` | The board edge. | `rect` (size, corner_radius), `circle` (diameter), `polygon` (points), `trapezoid` (bottom, top, height). |
 | `boundaries.cutouts` | Holes and slots inside the outline. | A notch in the edge belongs in the polygon instead. |
 | `boundaries.keepouts` | Rule areas: what is forbidden where, on which layers. | Can be `anchor`ed to a part so it follows placement (antenna keepouts). |
-| `boundaries.copper_zones` | Copper planes. | A list of `{net, layer}`; `none`; or `auto` (on 4+ layers: GND on In1.Cu, busiest supply on In2.Cu). Add `pour: true` to an entry for copper poured round the tracks after routing, which leaves its layer open to signals. |
+| `boundaries.copper_zones` | Copper planes. | A list of `{net, layer}`; `none`; or `auto` (on 4+ layers: GND on In1.Cu, busiest supply on In2.Cu). Add `pour: true` to an entry for copper poured round the tracks after routing, which leaves its layer open to signals, and `clearance` / `min_thickness` (mm) for its gap to other nets and its narrowest strip. |
 | `placement.hints` | Per-part `x`, `y`, `rot`, `side`, `near`, `edge`. | Only those keys; anything else is refused. `x` and `y` go together. A hint is obeyed before automatic placement. |
 | `placement.edge_margin` | Courtyard distance from the board edge, mm (default 1.0). | |
 | `test_points` | `policy: none / power / all`, symbol, footprint, include and exclude lists. | Default `power`: one per power and ground net. |
@@ -697,6 +697,7 @@ boundaries:
 | `routing.search` | KiCad Routing Tools search settings: `ordering`, `direction`, `mps_reverse_rounds`, `max_ripup`, `ripup_blocker_select`, `max_iterations`, `heuristic_weight`. | Steer the search only, never a size, clearance or layer. Freerouting ignores them and says so. |
 | `routing.retry` | Settings to try in turn when a route leaves connections open, each from the unrouted board. | The first clean route is kept, else the one with fewest open. The report lists every attempt. Attempts run side by side, as many as the process has CPUs and memory for (a container's limits count); `BLPL_ROUTE_JOBS` sets the count (`1`: one after another). The board kept is the same either way. |
 | `routing.fanout` | Parts to fan out before routing: `{ref, escape, pads, clearance, track_width, via_dia, via_drill}`, escape `dogbone` (default), `channel`, `underpad`, `auto` or `inpad`. | Not set: every `U` part whose pads fill a grid. `[]`: none. KiCad Routing Tools only. |
+| `routing.ground_vias` | Ground vias added after routing: `{edge_mm, grid_mm, parts}`, along the board edge, across the board, and at the ground pads of the parts named. | None beyond those beside signal vias and capacitors. KiCad Routing Tools only. |
 | `review.accept` | Findings that are true and intended, each with a reason. | Moves them to an accepted list; never hides them. Stage 7 ERC/DRC violations are named `erc:<type>` / `drc:<type>` (`erc:pin_to_pin`); DRC unconnected items cannot be accepted. |
 
 ### Placement hints

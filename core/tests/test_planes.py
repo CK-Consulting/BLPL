@@ -61,6 +61,24 @@ def test_a_pour_is_told_from_a_plane_and_refused_on_a_layer_a_plane_fills():
                                 {"net": "GND", "layer": "In2.Cu", "pour": True}]), nets, OUTLINE)
 
 
+def test_a_zones_own_gap_and_thinnest_copper_reach_the_board_it_is_drawn_on():
+    """0.3 mm round every via was written into the emitter. Under a module
+    with a via in each inner pad the holes joined, and 25 of them left one
+    7.2 mm gap in both ground planes, under its crystal and clock tracks."""
+    nets = _nets(GND=4)
+    zone = {"net": "GND", "layer": "In1.Cu", "clearance": 0.15, "min_thickness": 0.12}
+    (plane,) = planes.resolve(_cfg(4, [zone]), nets, OUTLINE)
+    node = pcb._plane_zone(plane, {"GND": 1}, {"In1.Cu"})
+    assert sexpr.find(sexpr.find(node, "connect_pads"), "clearance")[1] == "0.15"
+    assert sexpr.find(node, "min_thickness")[1] == "0.12"
+    # Left out, a zone is what it was.
+    (plain,) = planes.resolve(_cfg(4, [{"net": "GND", "layer": "In1.Cu"}]), nets, OUTLINE)
+    assert "clearance" not in plain and "min_thickness" not in plain
+    node = pcb._plane_zone(plain, {"GND": 1}, {"In1.Cu"})
+    assert sexpr.find(sexpr.find(node, "connect_pads"), "clearance")[1] == "0.3"
+    assert sexpr.find(node, "min_thickness")[1] == "0.25"
+
+
 def test_a_plane_is_a_zone_on_its_net_and_its_layer_is_a_power_layer(tmp_path):
     hdm = {
         "project": {"name": "t", "dimensions": [40, 30], "stackup": {"layers": 4}},

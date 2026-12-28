@@ -291,6 +291,20 @@
       "hint": "A plane closes its layer to signals; a pour does not. Ground poured on B.Cu gives the ground stitching vias a second layer to join when ground is a plane on one inner layer only. KiCad Routing Tools only.",
       "default": "off: the entry is a plane"
     },
+    "boundaries.copper_zones[].clearance": {
+      "label": "Gap to other nets",
+      "help": "How far this copper stays from other nets' tracks, pads and vias.",
+      "hint": "Every via of another net cuts a hole this much wider than itself out of a plane. Under a part with many vias close together, lower it so copper stays between the holes.",
+      "unit": "mm",
+      "default": "0.3"
+    },
+    "boundaries.copper_zones[].min_thickness": {
+      "label": "Thinnest copper",
+      "help": "The narrowest strip of copper the fill may leave.",
+      "hint": "Lower it with the gap, or the thin strips between holes are taken out again.",
+      "unit": "mm",
+      "default": "0.25"
+    },
     "boundaries.copper_zones[].polygon": {
       "label": "Area",
       "help": "The plane's outline as points, when it does not cover the whole board.",
@@ -648,6 +662,27 @@
       "label": "Retries",
       "help": "Other search settings to try. Each entry routes the board afresh from its unrouted state; the first route with nothing open is kept, otherwise the one with the fewest open.",
       "hint": "Put the entry most likely to route clean first: a clean attempt stops the later ones. Attempts run side by side, about 1 GB each. Keep the entries that did not win as fallbacks."
+    },
+    "routing.ground_vias": {
+      "label": "Extra ground vias",
+      "help": "Ground vias added after routing, besides the ones beside signal vias and capacitors.",
+      "hint": "Ground needs copper on two layers for a via to join: two planes, or a plane and a pour. KiCad Routing Tools only."
+    },
+    "routing.ground_vias.edge_mm": {
+      "label": "Along the edge",
+      "help": "Add a ground via along the board edge wherever the nearest one is further than this.",
+      "unit": "mm",
+      "default": "none added"
+    },
+    "routing.ground_vias.grid_mm": {
+      "label": "Across the board",
+      "help": "Fill the board with ground vias at about this pitch, where there is room.",
+      "unit": "mm",
+      "default": "none added"
+    },
+    "routing.ground_vias.parts": {
+      "label": "At these parts",
+      "help": "Give each ground pad of these parts a ground via of its own, such as a coax connector or a radio module."
     },
     "$krt_search.ordering": {
       "label": "Net order",

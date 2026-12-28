@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -1467,6 +1468,141 @@ def test_a_ground_pour_is_the_second_layer_a_stitching_via_needs(tmp_path):
     # A net the board does not have is an error, not a pour on no net.
     proc = krt_route._pour(sys.executable, pcb, [{"net": "AGND", "layer": "B.Cu", "polygon": _POUR_AREA}])
     assert proc.returncode != 0 and "AGND" in (proc.stderr or "")
+
+
+_NEEDS_PCBNEW = pytest.mark.skipif(shutil.which("kicad-cli") is None or subprocess.run(
+    [sys.executable, "-c", "import pcbnew"], capture_output=True).returncode != 0,
+    reason="needs KiCad's pcbnew")
+_VIA = {"via_mm": 0.6, "drill_mm": 0.3, "clearance_mm": 0.2, "edge_mm": 0.5, "hole_mm": 0.25,
+        "hole_to_hole_mm": 0.25}
+
+
+def _poured_board(tmp_path, **pour):
+    pcb = _one_plane_board(tmp_path, ground_loop=False)
+    proc = krt_route._pour(sys.executable, pcb, [{"net": "GND", "layer": "B.Cu", "polygon": _POUR_AREA, **pour}])
+    assert proc.returncode == 0, proc.stderr
+    return pcb
+
+
+def _ground_vias(pcb):
+    import pcbnew
+
+    return [(pcbnew.ToMM(t.GetPosition().x), pcbnew.ToMM(t.GetPosition().y))
+            for t in pcbnew.LoadBoard(str(pcb)).GetTracks()
+            if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND"]
+
+
+@_NEEDS_PCBNEW
+def test_a_pour_takes_its_own_gap_and_thinnest_copper(tmp_path):
+    import pcbnew
+
+    zone = next(z for z in pcbnew.LoadBoard(str(_poured_board(tmp_path, clearance=0.2, min_thickness=0.15))).Zones()
+                if z.GetZoneName() == "GND pour")
+    assert (pcbnew.ToMM(zone.GetLocalClearance()), pcbnew.ToMM(zone.GetMinThickness())) == (0.2, 0.15)
+
+
+@_NEEDS_PCBNEW
+def test_ground_vias_follow_the_edge_at_the_spacing_asked_for(tmp_path):
+    """Stitching served signal vias and capacitors only: on the pouch-cell ear
+    tag 28% of the edge had a ground via within 3 mm, and a corner had none
+    within 11 mm."""
+    pcb = _poured_board(tmp_path)
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"edge_mm": 4})
+    assert proc.returncode == 0, proc.stderr
+    vias = _ground_vias(pcb)
+    # Inside the copper, which starts 1 mm in on this board.
+    edge = ([(x, y) for x in range(2, 39) for y in (2, 28)] + [(x, y) for x in (2, 38) for y in range(2, 29)])
+    assert max(min(math.hypot(x - a, y - b) for a, b in vias) for x, y in edge) <= 4.5
+    # The edge only: the middle has the one beside the signal via and no more.
+    assert len([1 for x, y in vias if 5 < x < 35 and 5 < y < 25]) == 1
+    assert len(vias) < 60  # a spacing, not a wall of them
+
+
+@_NEEDS_PCBNEW
+def test_ground_vias_fill_the_board_on_the_grid_asked_for(tmp_path):
+    pcb = _poured_board(tmp_path)
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"grid_mm": 6})
+    assert proc.returncode == 0, proc.stderr
+    vias = _ground_vias(pcb)
+    assert max(min(math.hypot(x - a, y - b) for a, b in vias) for x in range(3, 38) for y in range(3, 28)) <= 6
+
+
+@_NEEDS_PCBNEW
+def test_a_named_parts_ground_pads_each_get_a_via(tmp_path):
+    """A coax connector's ground pads reached their first via through 5.7 mm
+    of track. Only capacitors' pads were served."""
+    import pcbnew
+
+    from blpl.emitter import sexpr
+
+    pcb = _poured_board(tmp_path)
+    board = pcbnew.LoadBoard(str(pcb))
+    for ref, x in (("J1", 10), ("J2", 30)):
+        fp = pcbnew.FOOTPRINT(board)
+        board.Add(fp)
+        fp.SetReference(ref)
+        fp.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(x), pcbnew.FromMM(8)))
+        pad = pcbnew.PAD(fp)
+        fp.Add(pad)
+        pad.SetNumber("2")
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.F_Cu, pcbnew.PAD_SHAPE_RECT)
+        pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(pcbnew.FromMM(1), pcbnew.FromMM(1)))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(fp.GetPosition())
+        pad.SetNet(board.FindNet("GND"))
+    pcbnew.SaveBoard(str(pcb), board)
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"parts": ["J1"]})
+    assert proc.returncode == 0, proc.stderr
+    near = {ref: [v for v in _ground_vias(pcb) if math.hypot(v[0] - x, v[1] - 8) <= 1.01] for ref, x in (("J1", 10), ("J2", 30))}
+    assert len(near["J1"]) == 1 and near["J2"] == []
+
+
+@_NEEDS_PCBNEW
+def test_ground_vias_join_two_pours_on_a_board_with_no_planes(tmp_path):
+    """Two layers, ground poured on both: only an inner layer's zone counted
+    as ground, so every setting here did nothing (Codex, PR #227)."""
+    import pcbnew
+
+    board = pcbnew.BOARD()
+    board.SetCopperLayerCount(2)
+    board.Add(pcbnew.NETINFO_ITEM(board, "GND"))
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_RECTANGLE)
+    s.SetStart(pcbnew.VECTOR2I(0, 0))
+    s.SetEnd(pcbnew.VECTOR2I(pcbnew.FromMM(40), pcbnew.FromMM(30)))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    board.Add(s)
+    v = pcbnew.PCB_VIA(board)  # a net nothing is on is not saved
+    board.Add(v)
+    v.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(20), pcbnew.FromMM(15)))
+    v.SetWidth(pcbnew.FromMM(0.6))
+    v.SetDrill(pcbnew.FromMM(0.3))
+    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(board.FindNet("GND"))
+    pcb = tmp_path / "two.kicad_pcb"
+    pcbnew.SaveBoard(str(pcb), board)
+    pours = [{"net": "GND", "layer": layer, "polygon": _POUR_AREA} for layer in ("F.Cu", "B.Cu")]
+    assert krt_route._pour(sys.executable, pcb, pours).returncode == 0
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"grid_mm": 6})
+    assert proc.returncode == 0, proc.stderr
+    assert len(_ground_vias(pcb)) >= 15
+    # Not asked for, the board is left as it was.
+    before = len(_ground_vias(pcb))
+    assert krt_route._stitch(sys.executable, pcb, **_VIA).stdout.split()[-2:] == ["0", "0"]
+    assert len(_ground_vias(pcb)) == before
+
+
+def test_the_projects_ground_vias_reach_the_stitching(layered, tmp_path, monkeypatch):
+    asked = {"edge_mm": 3, "parts": ["J1"]}
+    seen = []
+    ok = subprocess.CompletedProcess([], 0, "", "")
+    _routing(monkeypatch, tmp_path, lambda cmd, t: ok)
+    monkeypatch.setattr(krt_route, "_trim_dangling", lambda *a, **k: ok)
+    monkeypatch.setattr(krt_route, "_stitch", lambda *a, **k: seen.append(k.get("ground")) or ok)
+    assert krt_route.route(layered, work_dir=tmp_path / "w", ground_vias=asked).ok
+    assert krt_route.route(layered, work_dir=tmp_path / "w2").ok
+    assert seen == [asked, None]
 
 
 def test_the_pour_goes_on_after_the_tracks_and_before_the_stitching(layered, tmp_path, monkeypatch):
