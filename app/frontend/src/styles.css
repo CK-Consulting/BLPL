@@ -682,12 +682,13 @@ body.resizing-y * { pointer-events: none; }
 .invite .link { background: transparent; border: none; color: var(--warn); }
 
 /* --- brand --- */
-.logo-lockup { display: flex; align-items: center; gap: .55rem; color: var(--ink); }
-.logo-word { font-weight: 700; letter-spacing: .14em; font-size: 1.05em; }
+.logo { display: inline-block; vertical-align: middle; flex: none; color: var(--ink); }
+.logo-copper { fill: var(--logo-copper); }
+.logo-top { fill: var(--logo-top); }
+.logo-low { fill: var(--logo-low); }
 /* The gate centres one card; the sign-in screen stacks the mark above Clerk's
    own widget, which brings its own container and cannot be styled from here. */
 .gate-column { flex-direction: column; gap: 1.5rem; }
-header .logo-lockup { font-size: 13px; }
 
 /* --- dashboard --- */
 .dashboard { display: flex; flex-direction: column; height: 100vh; overflow: auto; background: var(--surface); }
@@ -1311,6 +1312,10 @@ header .kicad-launch { margin-left: .4rem; }
   --violet: #CAA7FF;
   --violet-soft: #2F2740;
   --violet-edge: #7D6AA8;
+  /* The logo's own colours, one set per scheme and not per theme. */
+  --logo-copper: #E3BC6C;
+  --logo-top: #3FA06C;
+  --logo-low: #26754B;
   --mark: #FFD400;
   --on-mark: #111111;
   /* Not a theme's to change: a diagram is drawn in its own palette
@@ -1474,6 +1479,9 @@ header .kicad-launch { margin-left: .4rem; }
 /* The light schemes: the same extras, dark enough to read on a light page. */
 [data-theme="drafting-light"],
 [data-theme="warm-light"] {
+  --logo-copper: #8F6114;
+  --logo-top: #2E8B59;
+  --logo-low: #1B6440;
   --violet: #5B2A9D;
   --violet-soft: #EFE7FB;
   --violet-edge: #B79CE6;

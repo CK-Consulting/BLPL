@@ -1,12 +1,9 @@
 # Board Layer Pipe Line (BLPL)
 
-```
-┌───┬───┐
-│ B │ L │
-├───┼───┤
-│ P │ L │
-└───┴───┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/blpl-logo-on-dark.svg">
+  <img src="docs/images/blpl-logo-on-light.svg" alt="BLPL: Markdown to KiCad EDA" height="110">
+</picture>
 
 **BLPL** turns hardware design conversations into complete KiCad projects. You describe the board in Markdown (block diagrams, BOM tables, connector pinouts, net classes); BLPL translates that into a structured manifest and compiles it to `.kicad_sch + .kicad_pcb + .kicad_pro` that KiCad can open, ERC-check, and route.
 

@@ -119,3 +119,9 @@ The official `kicad/kicad:10.0.0` container image provides `kicad-cli`. The
 symbol, footprint, and 3D model libraries (`kicad-symbols`, `kicad-footprints`,
 `kicad-packages3D`) are used as published. KiCad is invoked as a separate
 program over its CLI; it is not linked into BLPL.
+
+## Anta: SIL Open Font License 1.1
+
+<https://fonts.google.com/specimen/Anta>, by the Anta Project Authors.
+
+The word in the BLPL logo is drawn from this typeface. The logo files hold only the outlines of those letters; the font itself is not included.
