@@ -1,6 +1,6 @@
 # The public demo
 
-demo.blpl.app is BLPL with a project already in it, open to anyone. It is the app itself, started with `BLPL_DEMO=1`, and not a copy or a recording: a visitor edits the design, runs the real pipeline and downloads real fabrication files. How to deploy it is in [app/demo/README.md](../app/demo/README.md).
+demo.blpl.app is BLPL with a project already in it, open to anyone. It is the app itself, started with `BLPL_DEMO=1`, and not a copy or a recording: a visitor edits the design, runs the real pipeline and downloads real fabrication files. It is kept in a repository of its own, [BLPL-demo](https://git.c-k.io/shaun-adm/BLPL-demo), which is BLPL plus the demo. How to deploy it is in [app/demo/README.md](../app/demo/README.md).
 
 ## What a visitor gets
 

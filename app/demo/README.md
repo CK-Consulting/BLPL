@@ -24,7 +24,7 @@ A server with Docker 28 or newer, 4 cores, 8 GB of memory and 40 GB of disk is a
 3. On the server:
 
    ```sh
-   git clone https://github.com/CK-Consulting/BLPL && cd BLPL
+   git clone https://git.c-k.io/shaun-adm/BLPL-demo && cd BLPL-demo
    git submodule update --init --depth 1 core/kicad-symbols core/kicad-footprints core/kicad-library-utils core/kicad-happy
    cd app/demo
    cp .env.example .env && chmod 600 .env    # fill in all three values
@@ -34,6 +34,18 @@ A server with Docker 28 or newer, 4 cores, 8 GB of memory and 40 GB of disk is a
 4. Check it: `docker compose ps` shows `backend`, `db` and `web` healthy, and the site opens.
 
 To update: `git pull --recurse-submodules`, then `docker compose up -d --build`. Visits in progress survive it, with a pause of some seconds.
+
+### Bringing in changes from BLPL
+
+This repository is [BLPL](https://github.com/CK-Consulting/BLPL) plus the demo. BLPL itself has no demo code, so its changes are merged in from time to time:
+
+```sh
+git remote add blpl https://github.com/CK-Consulting/BLPL    # once
+git fetch blpl main && git merge blpl/main
+git submodule update --init --depth 1 core/kicad-symbols core/kicad-footprints core/kicad-library-utils core/kicad-happy
+```
+
+Conflicts, if any, are in the few app files that ask whether this is the demo: search for `isDemo` in `app/frontend/src` and `_demo` in `app/backend/app`. Then run the backend and frontend tests (`AGENTS.md`), and look at any new route: it is refused in the demo until it is added to the list in `app/backend/app/demo.py`. Fixes to BLPL itself belong in BLPL, and come here with the next merge.
 
 To take it down: `docker compose stop`. Everything in the volumes is visitors' copies and is safe to lose.
 
