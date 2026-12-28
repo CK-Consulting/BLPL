@@ -79,6 +79,28 @@ _TextLoader.yaml_implicit_resolvers = {
 }
 
 
+def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict:
+    """A mapping in which no key is written twice.
+
+    YAML keeps the last of two equal keys and says nothing. Two entries for one
+    pin are two claims about it, and dropping one silently hides exactly the
+    disagreement a record exists to show.
+    """
+    seen: set[str] = set()
+    for key_node, _value in node.value:
+        if isinstance(key_node, yaml.ScalarNode):
+            key = loader.construct_scalar(key_node)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"{key!r} is written twice in one mapping", key_node.start_mark
+                )
+            seen.add(key)
+    return loader.construct_mapping(node, deep=True)
+
+
+_TextLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
 def load_record(path: Path | str) -> dict[str, Any]:
     """Read and validate one record. Raises ``RecordError`` saying what is wrong."""
     path = Path(path)
@@ -99,8 +121,12 @@ def load_record(path: Path | str) -> dict[str, Any]:
     return data
 
 
-def symbols_in(root: Path | str) -> list[tuple[str, str]]:
-    """Every ``(library, name)`` a root holds, in both layouts the resolver accepts."""
+def symbols_in(root: Path | str, flat_cache: dict[Path, sexpr.Sexp] | None = None) -> list[tuple[str, str]]:
+    """Every ``(library, name)`` a root holds, in both layouts the resolver accepts.
+
+    A flat library file is parsed here to list its symbols; ``flat_cache``
+    keeps that parse for ``symbol_pins``, so the file is read once per check.
+    """
     root = Path(root)
     found: dict[tuple[str, str], None] = {}
     for lib_dir in sorted(root.glob(f"*{_SYMDIR_SUFFIX}")):
@@ -114,20 +140,24 @@ def symbols_in(root: Path | str) -> list[tuple[str, str]]:
             parsed = sexpr.parse(flat.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, sexpr.ParseError):
             continue  # nothing resolves from it either; Stage 7 is where a broken library is reported
+        if flat_cache is not None:
+            flat_cache[flat] = parsed
         for sym in sexpr.find_all(parsed, "symbol"):
             if len(sym) >= 2 and isinstance(sym[1], str):
                 found.setdefault((flat.stem, sexpr.unquote(sym[1])), None)
     return list(found)
 
 
-def symbol_pins(root: Path | str, lib: str, name: str) -> dict[str, tuple[str, str]]:
+def symbol_pins(
+    root: Path | str, lib: str, name: str, flat_cache: dict[Path, sexpr.Sexp] | None = None
+) -> dict[str, tuple[str, str]]:
     """``{number: (name, electrical type)}`` for every pin of every unit.
 
     The pins the pipeline wires, read the way it reads them
     (``loaders.load_symbol_units``): a derived symbol's pins are its parent's,
     and a number drawn in two body styles is one pin.
     """
-    units = loaders.load_symbol_units(f"{lib}:{name}", [Path(root)])
+    units = loaders.load_symbol_units(f"{lib}:{name}", [Path(root)], flat_cache=flat_cache)
     return {rec["number"]: (rec["name"], rec["etype"]) for unit in sorted(units) for rec in units[unit]}
 
 
@@ -221,18 +251,24 @@ def _check_pin(number: str, entry: dict, documents: dict[str, dict]) -> list[dic
     return findings
 
 
-def _check_symbol(root: Path, lib: str, name: str, require_records: bool) -> dict[str, Any]:
+def _check_symbol(
+    root: Path, lib: str, name: str, require_records: bool, flat_cache: dict[Path, sexpr.Sexp]
+) -> dict[str, Any]:
     part = f"{lib}:{name}"
     findings: list[dict[str, Any]] = []
     status = _blank()
-    try:
-        pins = symbol_pins(root, lib, name)
-    except Exception as exc:  # noqa: BLE001 - whatever stops the symbol being read is the finding
-        findings.append(_finding("unreadable_symbol", f"the symbol cannot be read: {type(exc).__name__}: {exc}"))
-        pins = {}
-
     rel = record_path(lib, name)
-    if not (root / rel).is_file():
+    has_record = (root / rel).is_file()
+    try:
+        pins = symbol_pins(root, lib, name, flat_cache)
+    except Exception as exc:  # noqa: BLE001 - whatever stops the symbol being read is the finding
+        # Nothing can be compared with a symbol that cannot be read, and
+        # reporting every recorded pin as missing from it would bury the one
+        # thing that is wrong.
+        findings.append(_finding("unreadable_symbol", f"the symbol cannot be read: {type(exc).__name__}: {exc}"))
+        return _entry(part, "symbol", rel if has_record else None, 0, status, findings)
+
+    if not has_record:
         status[UNRECORDED] = len(pins)
         if require_records:
             findings.append(_finding("no_record", f"no record at {rel}"))
@@ -266,16 +302,21 @@ def _check_symbol(root: Path, lib: str, name: str, require_records: bool) -> dic
             continue
         entry = recorded[number]
         sym_name, sym_type = pins[number]
+        wrong: list[dict[str, Any]] = []
         if entry["name"] != sym_name:
-            findings.append(_finding(
+            wrong.append(_finding(
                 "name_differs", f"the record names pin {number} {entry['name']!r} and the symbol names it {sym_name!r}", number,
             ))
         if entry["type"] != sym_type:
-            findings.append(_finding(
+            wrong.append(_finding(
                 "type_differs", f"the record types pin {number} {entry['type']} and the symbol types it {sym_type}", number,
             ))
-        findings.extend(_check_pin(number, entry, documents))
-        status[entry["status"]] += 1
+        wrong.extend(_check_pin(number, entry, documents))
+        findings.extend(wrong)
+        # An entry that is wrong vouches for nothing. Counting it as what it
+        # claims would have the summary say "reviewed" about a pin the lines
+        # below it say was not.
+        status["unknown" if wrong else entry["status"]] += 1
     return _entry(part, "symbol", rel, len(pins), status, findings)
 
 
@@ -288,8 +329,9 @@ def check_root(root: Path | str, *, require_records: bool = False) -> dict[str, 
     off before it caught anything. A record that is there has to be right.
     """
     root = Path(root)
-    symbols = symbols_in(root)
-    parts = [_check_symbol(root, lib, name, require_records) for lib, name in symbols]
+    flat_cache: dict[Path, sexpr.Sexp] = {}
+    symbols = symbols_in(root, flat_cache)
+    parts = [_check_symbol(root, lib, name, require_records, flat_cache) for lib, name in symbols]
 
     # A record nothing reads is a record nobody will notice going stale: the
     # symbol was renamed or removed, or the file is misnamed and its symbol is

@@ -166,11 +166,16 @@ def test_a_reviewed_pin_needs_a_page_a_reviewer_a_date_and_a_pinned_document(tmp
     body["pins"]["3"].update(status="reviewed", source={"document": "web", "page": "1"}, by="A. Reviewer", date="2026-01-02")
     _record(tmp_path, body)
 
-    assert _codes(pp.check_root(tmp_path)) == [
+    report = pp.check_root(tmp_path)
+
+    assert _codes(report) == [
         ("page_required", "1"),
         ("review_unsigned", "2"),
         ("document_not_pinned", "3"),
     ]
+    # A review that does not stand is not counted as one: the summary must not
+    # say three pins are reviewed in the same breath as saying none of them is.
+    assert report["summary"]["status"] == {"reviewed": 0, "claimed": 0, "unknown": 3, "unrecorded": 0}
 
 
 def test_a_page_beyond_the_end_of_the_document_is_a_finding(tmp_path):
@@ -264,6 +269,25 @@ def test_symbols_in_a_flat_library_file_are_checked_too(tmp_path):
     assert _codes(report) == [("type_differs", "1")]
 
 
+def test_a_flat_library_is_parsed_once_however_many_symbols_it_holds(tmp_path, monkeypatch):
+    """Each symbol used to re-read and re-parse the whole file, and a derived
+    one parsed it again for its parent, so a check grew with the square of the
+    library: 1,000 one-pin symbols took 46 seconds (Codex, PR #222)."""
+    from blpl.emitter import sexpr
+
+    names = [f"U{i}" for i in range(1, 7)]
+    body = " ".join(_symbol_text(n, {1: PINS}) for n in names) + " " + _symbol_text("D1", {}, extends="U1")
+    (tmp_path / "Flat.kicad_sym").write_text(f"(kicad_symbol_lib (version 20241209) {body})", encoding="utf-8")
+    parsed: list[int] = []
+    real = sexpr.parse
+    monkeypatch.setattr(sexpr, "parse", lambda text: parsed.append(len(text)) or real(text))
+
+    report = pp.check_root(tmp_path)
+
+    assert [(p["part"], p["pins"]) for p in report["parts"]] == [(f"Flat:{n}", 3) for n in [*names, "D1"]]
+    assert len(parsed) == 1
+
+
 def test_a_record_that_cannot_be_read_is_one_finding_not_a_crash(tmp_path):
     _symbol(tmp_path)
     _symbol(tmp_path, "U2")
@@ -278,6 +302,37 @@ def test_a_record_that_cannot_be_read_is_one_finding_not_a_crash(tmp_path):
     assert _codes(report) == [("unreadable_record", None), ("unreadable_record", None)]
     assert "certain" in report["parts"][1]["findings"][0]["message"]
     assert report["summary"]["status"]["unrecorded"] == 6
+
+
+def test_a_pin_written_twice_is_refused_rather_than_the_second_winning(tmp_path):
+    """YAML keeps the last of two equal keys and says nothing. Two entries for
+    one pin are two claims, and silently dropping one hides a disagreement."""
+    _symbol(tmp_path, pins=PINS[:1])
+    _record(
+        tmp_path,
+        "schema: part_provenance.v1\n"
+        "part: Lib:U1\n"
+        "kind: symbol\n"
+        "pins:\n"
+        "  1: {name: VDD, type: power_in, status: unknown, source: null}\n"
+        "  1: {name: VCC, type: power_in, status: unknown, source: null}\n",
+    )
+
+    report = pp.check_root(tmp_path)
+
+    assert _codes(report) == [("unreadable_record", None)]
+    assert "twice" in report["parts"][0]["findings"][0]["message"]
+
+
+def test_a_symbol_that_cannot_be_read_is_one_finding_whatever_its_record_says(tmp_path):
+    _symbol(tmp_path)
+    _record(tmp_path, _body())
+    (tmp_path / "Lib.kicad_symdir" / "U1.kicad_sym").write_text('(kicad_symbol_lib (symbol "U1"', encoding="utf-8")
+
+    report = pp.check_root(tmp_path)
+
+    assert _codes(report) == [("unreadable_symbol", None)]
+    assert report["parts"][0]["record"] == "Lib.provenance/U1.symbol.yaml"
 
 
 def test_values_are_read_as_written_not_as_yaml_guesses_them(tmp_path):

@@ -112,6 +112,10 @@ when a record that exists is wrong:
 | `wrong_part`, `orphan_record`, `unrecognised_record` | a record is filed where nothing will read it as intended |
 | `unreadable_record`, `unreadable_symbol` | a file could not be read |
 
+A pin whose entry has a finding is counted as `unknown` until it is fixed: an
+entry that is wrong vouches for nothing. A record in which a key is written
+twice is refused, where YAML alone would quietly keep the second.
+
 A symbol with no record is counted and is not a failure, unless
 `--require-records` is given. A library adopts this one part at a time, and a
 check that failed on everything not yet written would be turned off before it
