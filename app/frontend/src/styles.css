@@ -2407,20 +2407,3 @@ button.primary:hover:not(:disabled) {
   color: var(--muted);
 }
 .bottom-drawer-note { margin: 0; padding: .7rem .9rem; }
-
-/* --- the public demo (demo.ts) --- */
-/* The strip takes its height off the page under it rather than covering it. */
-.demo-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
-.demo-shell > .app, .demo-shell > .dashboard, .demo-shell > .app.phone { flex: 1; height: auto; min-height: 0; }
-.demo-bar { position: relative; display: flex; align-items: center; gap: .6rem; padding: .3rem 1rem; font-size: 13px; background: var(--accent-soft); color: var(--ink); border-bottom: 1px solid var(--line); }
-.demo-bar .link, .demo-bar a { padding: .1rem .3rem; color: var(--link); white-space: nowrap; }
-.demo-tips { position: absolute; top: 100%; right: 1rem; z-index: 20; width: 380px; max-width: calc(100vw - 2rem); padding: .8rem 1rem; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-.demo-tips ol { margin: 0 0 .5rem; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .5rem; }
-.demo-start { height: auto; min-height: 100vh; padding: 1rem; }
-.demo-start .gate-card { width: 540px; }
-.demo-start h1 { line-height: 1.25; letter-spacing: 0; }
-.demo-facts { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .4rem; color: var(--ink-soft); }
-.gate-card a { color: var(--link); }
-.demo-prompts { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
-.demo-prompts p { margin: 0 0 .3rem; }
-@media (max-width: 760px) { .demo-bar-more { display: none; } .demo-bar { padding: .3rem .6rem; } }

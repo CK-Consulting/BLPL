@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type NodeApi, type NodeRendererProps, Tree, type TreeApi } from "react-arborist";
 import { delJSON, encodePath, getJSON, postJSON, putJSON } from "../api";
-import { isDemo } from "../demo";
 import { ConfirmDialog, PromptDialog, RemoveSymbolDialog } from "./Dialog";
 import { announcePushFrom } from "../commitEvents";
 import { isSavable } from "./FileView";
@@ -568,13 +567,13 @@ export function FileTree({
         >
           + Folder
         </button>
-        {!isDemo() && <button
+        <button
           className="link"
           title="Add datasheets, references or KiCad library files, up to 20 at a time"
           onClick={() => setUploading(projectId)}
         >
           + Upload
-        </button>}
+        </button>
       </div>
       {uploading === projectId && (
         <UploadDialog

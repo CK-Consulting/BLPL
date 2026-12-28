@@ -86,14 +86,6 @@ with plane pours and their vias. Two things of theirs are used here:
 
 License text in `licenses/kicad-routing-tools.txt`.
 
-## Seeed Studio OSHW-XIAO-Series: MIT
-
-<https://github.com/Seeed-Studio/OSHW-XIAO-Series>, Seeed Studio.
-
-The KiCad library for their XIAO modules. The public demo's project, a carrier board of our own for a XIAO, uses one symbol and one footprint from it (`app/demo/project/libraries/`). Changes we made: the footprint's links to 3D models that are not in the library are replaced by one to a body of our own, and the library holds only the one symbol the board uses. The board, its design document and the 3D body of the module are ours.
-
-License text in `app/demo/project/libraries/LICENSE.Seeed_Studio_XIAO_Series`.
-
 ## Predictable Designs
 
 John Teel, https://predictabledesigns.com

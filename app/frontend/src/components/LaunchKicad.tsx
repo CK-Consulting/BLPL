@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { postJSON } from "../api";
-import { isDemo } from "../demo";
 import { ExternalLink } from "./Icons";
 
 /**
@@ -26,9 +25,6 @@ const KICAD_PATH = "/kicad/";
 export function useKicadDesktop(): string | null {
   const [ok, setOk] = useState(false);
   useEffect(() => {
-    // The demo has no desktop, and its server answers any page address with
-    // the app, which the probe below would take for one.
-    if (isDemo()) return;
     let gone = false;
     // Probed rather than assumed: the desktop is one container in a compose
     // stack somebody may not be running, and a button that leads to a 502 is

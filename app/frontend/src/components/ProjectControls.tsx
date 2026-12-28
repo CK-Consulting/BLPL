@@ -11,7 +11,6 @@ import {
 } from "../api";
 import { PolicyFields, ProjectPolicyPanel, useNewProjectPolicy } from "./LibraryPolicy";
 import { ProjectIcon } from "./Icons";
-import { isDemo } from "../demo";
 import { BoardConfigPanel } from "./BoardConfigPanel";
 import { ConfirmDialog } from "./Dialog";
 import { Modal, PromptDialog } from "./Dialog";
@@ -366,7 +365,6 @@ const ADOPT_NO_REMOTE_NOTE =
  */
 export function NewProjectButton({ onCreated }: { onCreated: (id: string) => void }) {
   const [open, setOpen] = useState(false);
-  if (isDemo()) return null;
   return (
     <>
       <button className="link" title="Start a project, clone one from git, or import files" onClick={() => setOpen(true)}>
@@ -994,10 +992,6 @@ export function ProjectSettings({
   const [open, setOpen] = useState(false);
   if (openRef) openRef.current = () => setOpen(true);
   const [tab, setTab] = useState<ProjectSettingsTab>("board");
-  // The demo has the board's settings and none of the rest: no model routing,
-  // no remote, no policy to set for an account nobody has.
-  const boardOnly = isDemo();
-  const tabs = PROJECT_SETTINGS_TABS.filter((t) => !boardOnly || t.id === "board");
   const [boardDirty, setBoardDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   // Closing with board edits unsaved discards them, and the dialog's other
@@ -1031,7 +1025,7 @@ export function ProjectSettings({
               never written, and the next run built the old rectangle. One
               panel per tab puts each Save beside the only settings it saves. */}
           <div className="seg small settings-tabs" role="tablist">
-            {tabs.map((t) => (
+            {PROJECT_SETTINGS_TABS.map((t) => (
               <button
                 key={t.id}
                 role="tab"
@@ -1065,7 +1059,6 @@ export function ProjectSettings({
               onSaved={onFilesChanged}
             />
           </div>
-          {!boardOnly && (<>
           <div role="tabpanel" hidden={tab !== "routing"}>
             <ProjectRoutingPanel projectId={projectId} />
           </div>
@@ -1078,7 +1071,6 @@ export function ProjectSettings({
           <div role="tabpanel" hidden={tab !== "lock"}>
             <IdleSealPanel projectId={projectId} />
           </div>
-          </>)}
         </div>
       </div>
       {asking && (

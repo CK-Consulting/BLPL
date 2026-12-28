@@ -89,7 +89,6 @@ from . import (
     chat as chat_mod,
     clerk_auth,
     csrf,
-    demo,
     components,
     egress,
     gitidentity,
@@ -188,13 +187,10 @@ async def _lifespan(_app: FastAPI):
     # last process left open.
     _restore_open_workspaces()
     sweeper = asyncio.create_task(_seal_idle_workspaces())
-    tidier = asyncio.create_task(_demo.keep_tidy()) if _demo is not None else None
     try:
         yield
     finally:
         sweeper.cancel()
-        if tidier is not None:
-            tidier.cancel()
         if egress_decisions is not None:
             egress_decisions.shutdown()
             egress_decisions.server_close()
@@ -434,13 +430,6 @@ projects = Projects(PROJECTS_ROOT)
 unlocked = unlock_mod.Unlocked()
 # The sessions currently inside the admin side (see admingate).
 entered = admingate.Entered()
-# The public demo, when this deployment is one (app/demo.py). None everywhere
-# else, and every use of it below is behind that.
-_demo: demo.Site | None = None
-if demo.enabled():
-    _demo = demo.Site(projects=projects, unlocked=unlocked, projects_root=PROJECTS_ROOT,
-                      data_root=_DATA, server_key=_server_key)
-    _demo.install(app)
 # Which project workspaces are currently unsealed, and the key that will seal
 # them again. In this process because the key must be: see app/workspace.py.
 workspaces = workspace.Registry()
@@ -503,18 +492,6 @@ _LLM_STAGES = {"stage0-llm", "stage0-compare", "stage1", "stage1-synthesize-conn
 # --------------------------------------------------------------------------
 
 
-def _refuse_cross_site(request: Request) -> None:
-    """403 a request that changes something and does not say it came from here."""
-    if request.method not in csrf.SAFE_METHODS and not csrf.same_site(
-        request.headers.get("origin"), request.headers.get("referer"), request.headers.get("host")
-    ):
-        logger.warning(
-            "refused a cookie-authenticated %s %s from origin %r",
-            request.method, request.url.path, request.headers.get("origin"),
-        )
-        raise HTTPException(status_code=403, detail="cross-site request refused")
-
-
 def require_user(
     request: Request,
     session: Session = Depends(session_scope),
@@ -536,13 +513,6 @@ def require_user(
     401 for every failure, with the reason logged rather than returned: telling
     an unauthenticated caller *why* verification failed is free reconnaissance.
     """
-    if _demo is not None:
-        # The demo's visitors have a cookie of its own and no account. The same
-        # cross-site rule holds for them as for Clerk's cookie below.
-        user = _demo.user_for(request, session)
-        _refuse_cross_site(request)
-        request.state.clerk_claims = {}
-        return user
     if not clerk_auth.configured():
         # A 503 rather than a 401: nobody can fix this by signing in again, and
         # a login screen that cannot possibly work is worse than an error.
@@ -559,8 +529,15 @@ def require_user(
     # its own it says who the person is and not what asked. A request that
     # changes something and has no Bearer token must say it came from here.
     # After verification, so an unauthenticated caller learns nothing new.
-    if not (authorization and authorization.lower().startswith("bearer ")):
-        _refuse_cross_site(request)
+    by_header = bool(authorization and authorization.lower().startswith("bearer "))
+    if not by_header and request.method not in csrf.SAFE_METHODS and not csrf.same_site(
+        request.headers.get("origin"), request.headers.get("referer"), request.headers.get("host")
+    ):
+        logger.warning(
+            "refused a cookie-authenticated %s %s from origin %r",
+            request.method, request.url.path, request.headers.get("origin"),
+        )
+        raise HTTPException(status_code=403, detail="cross-site request refused")
     user = users.get_or_create(session, who)
     # Stashed for the dependencies below, which need the session id to find this
     # user's unlocked key but must not re-verify the token to get it.
@@ -9414,9 +9391,6 @@ def _start_run(
     key = serverkey.load(_DATA)
     if key is None:
         raise HTTPException(status_code=503, detail="no server key; cannot dispatch runs")
-    if _demo is not None:
-        _demo.check_queue(session)
-        env = demo.child_env(env)
     try:
         run = runqueue.enqueue(session, project, user, kind, cmd, env, key)
     except runqueue.RunActive as exc:
