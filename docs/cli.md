@@ -205,6 +205,21 @@ mentioned is rejected on upload, and the rejection names neither file.
 This runs automatically as part of the release build; the standalone command
 exists for re-running it with `--lcsc` without rebuilding the package.
 
+### `part-provenance`
+Check library symbols against the records of where each pin came from
+(`<Lib>.provenance/<Name>.symbol.yaml`, beside the library). Takes library
+roots, not a project.
+```
+blpl part-provenance <root> [<root> ...]
+    [--require-records]   # fail on a symbol that has no record
+    [--json]
+```
+Prints, per root, how many pins are `reviewed`, `claimed`, `unknown` or covered
+by no record, then one line per finding. Exits 1 when a record that exists
+disagrees with its symbol or with the files it names; a symbol with no record
+is only counted unless `--require-records` is given. See
+[part-provenance.md](part-provenance.md).
+
 ## Project setup
 
 ### `init`

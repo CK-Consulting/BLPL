@@ -1689,6 +1689,27 @@ def _cmd_bom_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_part_provenance(args: argparse.Namespace) -> int:
+    """Check a library root's symbols against their provenance records.
+
+    Takes library roots, not a project: the records sit beside the library they
+    describe, and a shared library is checked without any project at hand.
+    """
+    from . import part_provenance
+
+    roots = [Path(r) for r in args.roots]
+    missing = [str(r) for r in roots if not r.is_dir()]
+    if missing:
+        print(f"error: not a directory: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    reports = [part_provenance.check_root(r, require_records=args.require_records) for r in roots]
+    if args.json:
+        print(json.dumps(reports, indent=2))
+    else:
+        print("\n".join(part_provenance.render(r) for r in reports))
+    return 0 if all(r["ok"] for r in reports) else 1
+
+
 def _cmd_bom_assembly(args: argparse.Namespace) -> int:
     """Write the per-house upload files from the newest release package."""
     from ..agent.tools.bom import HOUSES, build_assembly
@@ -2051,6 +2072,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--json", action="store_true", help="Emit the analyzer report as JSON.")
     p.set_defaults(func=_cmd_bom_check)
+
+    p = sub.add_parser(
+        "part-provenance",
+        help="Check library symbols against the records of where each pin came from.",
+    )
+    p.add_argument(
+        "roots", nargs="+", metavar="ROOT",
+        help="A library root: the directory holding <Lib>.kicad_symdir and <Lib>.provenance.",
+    )
+    p.add_argument(
+        "--require-records", action="store_true",
+        help="Fail on a symbol that has no record. Without it such a symbol is only counted.",
+    )
+    p.add_argument("--json", action="store_true", help="Emit the reports as JSON, one per root.")
+    p.set_defaults(func=_cmd_part_provenance)
 
     p = sub.add_parser(
         "bom-assembly",
