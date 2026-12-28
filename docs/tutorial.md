@@ -1,31 +1,40 @@
-# Tutorial — a 2-chip example, end-to-end
+# Tutorial: a USB-C power tap, end to end
 
-This walks through BLPL on a minimal project: a USB-C power receptacle wired to a voltage regulator. You'll see every stage's artifact and end up with a `.kicad_pcb` you can open.
+This walks through BLPL on a small board that works: USB-C in, a 3.3 V regulator, and a two-pin header out. Seven parts, two layers, 26 x 20 mm. You write one Markdown file, check it, run the pipeline, read the review, fix two things the review found, and open the board in KiCad.
 
-## Prerequisites
+![The finished board, rendered in KiCad: a USB-C receptacle at the front edge, a SOT-23-5 regulator, a two-pin header at the back edge, and four 0603 parts](images/usbc-tap.png)
 
-- BLPL installed (see [`install.md`](install.md))
-- `ANTHROPIC_API_KEY` set (or pick a different provider per the install guide)
+## What you need
 
-## 1. Create the project directory
+- BLPL installed, with its library submodules (see [`install.md`](install.md)).
+- A model for Stage 1, which resolves each part to a library symbol. Set `ANTHROPIC_API_KEY`, or pick OpenAI or a local Ollama model as the [install guide](install.md#llm-configuration) describes. No other step here uses a model.
+- For the whole tutorial: KiCad 10, a router and ngspice. All of them are optional. Without KiCad you still get the schematic and the board file, but nothing checks or routes them. Without ngspice the simulation is skipped. A skipped step says so and gives its reason. The app's backend image has all three installed; for your own machine, see [routing settings](routing-settings.md#environment) for the router and [`install.md`](install.md) for the rest.
+
+## 1. Write the design
 
 ```bash
-mkdir -p ~/blpl-example/.pipeline
+mkdir -p ~/blpl-example
 cd ~/blpl-example
 ```
 
-Only convention: markdown files sit at the project root; `.pipeline/` holds every stage's output.
+Markdown files sit at the project root. Create `design.md`:
 
-## 2. Write a design markdown
+````markdown
+# USB-C Power Tap
 
-Create `design.md`:
+Takes 5 V from a USB-C port and gives 3.3 V on a two-pin header.
 
-```markdown
-# USB-C Power Supply Tap
+## Project identity
 
-Project: **USBC_Tap**
-Board ID: **UT-1**
-Dimensions: **40 × 30 mm**, 2-layer, 1.6 mm, ENIG finish.
+| Field | Value |
+|---|---|
+| Name | USBC_Tap |
+| Board ID | UT-1 |
+| Dimensions | 26 x 20 mm |
+
+## Stackup
+
+2-layer, 1.6 mm, ENIG finish.
 
 ## Net classes
 
@@ -36,234 +45,195 @@ Dimensions: **40 × 30 mm**, 2-layer, 1.6 mm, ENIG finish.
 
 ## BOM
 
-| Ref | MPN | Manufacturer | Package | Pin Count | Role |
-|-----|-----|--------------|---------|-----------|------|
-| U1 | TPS7A7001 | Texas Instruments | SOT-23-5 | 5 | Linear regulator 5V→3.3V |
-| J_USB | 10137062-00LF | Amphenol | USB-C Receptacle | 24 | USB-C power input |
+| Ref | MPN | Manufacturer | Package | Symbol | Pin Count | Role |
+|-----|-----|--------------|---------|--------|-----------|------|
+| U1 | AP2127K-3.3TRG1 | Diodes Incorporated | Package_TO_SOT_SMD:SOT-23-5 | Regulator_Linear:AP2127K-3.3 | 5 | 3.3 V linear regulator |
+| J_USB_C | USB4125-GF-A | GCT | Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal | Connector:USB_C_Receptacle_PowerOnly_6P | 7 | USB-C power input |
+| J_OUT | 61300211121 | Wurth Elektronik | Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical | Connector_Generic:Conn_01x02 | 2 | 3.3 V output |
+| C1 | CL10A105KB8NNNC | Samsung | Capacitor_SMD:C_0603_1608Metric | Device:C | 2 | Regulator input, 1uF 50V |
+| C2 | CL10A105KB8NNNC | Samsung | Capacitor_SMD:C_0603_1608Metric | Device:C | 2 | Regulator output, 1uF 50V |
+| R1 | RC0603FR-075K1L | Yageo | Resistor_SMD:R_0603_1608Metric | Device:R | 2 | CC1 pull-down, 5.1k |
+| R2 | RC0603FR-075K1L | Yageo | Resistor_SMD:R_0603_1608Metric | Device:R | 2 | CC2 pull-down, 5.1k |
 
-## Connector J_USB — USB-C receptacle (24-pin)
+## U1 pinout
+
+| Pin | Signal | Function |
+|-----|--------|----------|
+| 1 | VBUS | Input |
+| 2 | GND | Ground |
+| 3 | VBUS | Enable, tied to the input so it is always on |
+| 4 | NC | Not connected |
+| 5 | VCC_3V3 | Output |
+
+## Connector J_USB_C, USB-C receptacle
 
 | Pin | Signal | Function | Voltage |
 |-----|--------|----------|---------|
-| 1   | GND    | —        | 0V      |
-| 4   | VBUS   | Supply   | 5V      |
-| 9   | VBUS   | Supply   | 5V      |
-| 12  | GND    | —        | 0V      |
-```
+| A5 | CC1 | Tells the source a device is attached | |
+| A9 | VBUS | Supply | 5V |
+| A12 | GND | Ground | 0V |
+| B5 | CC2 | Tells the source a device is attached | |
+| B9 | VBUS | Supply | 5V |
+| B12 | GND | Ground | 0V |
+| SH | GND | Shield | 0V |
 
-(Real project would have U1's pinout and Stage 4's synthesized nets wiring U1 to J_USB; we're keeping this minimal.)
+## Connector J_OUT, 3.3 V output
 
-## 3. Check the input before running anything
+| Pin | Signal | Function | Voltage |
+|-----|--------|----------|---------|
+| 1 | VCC_3V3 | Supply | 3.3V |
+| 2 | GND | Ground | 0V |
+
+## Connections
+
+| Ref | Pin 1 | Pin 2 | Purpose |
+|-----|-------|-------|---------|
+| C1 | VBUS | GND | U1 input capacitor, at U1 pin 1 |
+| C2 | VCC_3V3 | GND | U1 output capacitor, at U1 pin 5 |
+| R1 | CC1 | GND | J_USB_C pull-down, at J_USB_C |
+| R2 | CC2 | GND | J_USB_C pull-down, at J_USB_C |
+````
+
+What each part of the file does:
+
+- **Project identity**, **Stackup** and **Net classes** become `project.yaml` in step 3.
+- **BOM** names the parts. A full `Library:Name` in *Package* and *Symbol* says exactly which KiCad footprint and symbol you mean.
+- **The pinout tables** say what each pin connects to. Pins that share a signal name are on the same net, so `VBUS` on `U1` and `VBUS` on `J_USB_C` are joined.
+- **Connections** wires the two-pin parts. The purpose column also guides placement: "at U1 pin 1" asks for the capacitor to sit beside that pin.
+
+## 2. Check it before running anything
 
 ```bash
 blpl doctor --project-dir ~/blpl-example
 ```
 
-Do this first, every time. Stage 0 discards any table it cannot classify **and
-says nothing** — so a mistyped heading costs you a whole subsystem while the
-pipeline still runs to completion and emits a board that looks fine. The doctor
-reads the same markdown, writes nothing, and tells you what would vanish.
-
-On the file above you get no errors and three warnings:
+Do this first, every time. Stage 0 skips any table it cannot classify, so a mistyped heading can cost you a connector while the pipeline still runs and emits a board that looks fine. The doctor reads the same Markdown, writes nothing, and tells you what would be lost. On the file above it has one warning:
 
 ```
-doctor: OK  tables=3 (used 2, discarded 1)  errors=0 warnings=3
+doctor: OK  tables=7 (used 7, discarded 0)  errors=0 warnings=1
 ```
 
-Read them, because between them they predict the rest of this tutorial:
+The warning is `DOC-007`: there is no `project.yaml` yet. That is the next step.
 
-- **`DOC-001`** — the *Net classes* table is discarded. Its columns match neither
-  a BOM nor a pinout, so Stage 0 never sees it. That is why step 5 has you write
-  those values into `project.yaml` by hand.
-- **`DOC-007`** — no `project.yaml` yet, so Stage 5 would halt. Step 5 again.
-- **`DOC-011`** — `U1` is an IC with no pinout table, so Stage 3 will stop and ask
-  for its pin_map. That is exactly the `resolve-pin-map` step below.
-
-Now break it on purpose. Change the pinout heading from
-`## Connector J_USB — USB-C receptacle (24-pin)` to `## USB-C receptacle pinout`,
-dropping the refdes, and re-run:
+Now break the file on purpose. Change the heading `## Connector J_USB_C, USB-C receptacle` to `## USB-C receptacle pinout`, which drops the reference designator, and run the doctor again:
 
 ```
 [ERROR  ] DOC-002  Pinout table under "USB-C receptacle pinout" has no refdes to anchor to — its pins will be dropped or merged into the wrong connector.
-doctor: PROBLEMS  tables=3 (used 2, discarded 1)  errors=1 warnings=3
 ```
 
-Without the doctor that mistake is invisible until you open the board and find
-J_USB has no pins. Put the heading back before continuing. Every check is listed
-in [`cli.md`](cli.md#doctor).
+A pinout table belongs to the part named in its heading. The other words don't matter, but a heading with no reference designator belongs to nothing. Put the heading back before you go on.
 
-> The anchor is the *refdes*, not the column names or the word "pinout". `Signal`
-> and `Net` are both accepted as the signal column, and `## J_USB anything at
-> all` anchors fine — but a heading with no refdes in it anchors to nothing.
+Two more mistakes worth trying:
+
+- Shorten the regulator's package to `SOT-23-5`. The doctor stops with `DOC-013`, because that name matches 11 footprints and it will not guess.
+- Delete the *U1 pinout* section. The doctor warns with `DOC-011`: Stage 3 will stop and ask how the chip's pins map. You can answer there with [`blpl resolve-pin-map`](cli.md#resolve-pin-map).
+
+Every check is listed in [`cli.md`](cli.md#doctor).
+
+## 3. Make `project.yaml`
+
+```bash
+blpl init --project-dir ~/blpl-example
+```
+
+This writes `~/blpl-example/project.yaml` with the board's size, stackup and net classes, all taken from your Markdown. Values it could not find are marked `(default)` in its output, so check those on your own designs. You edit this file by hand from now on; `blpl init` leaves an existing one alone unless you pass `--force`.
+
+Run the doctor once more and it is clean:
+
+```
+doctor: OK  tables=7 (used 7, discarded 0)  errors=0 warnings=0
+```
 
 ## 4. Run the pipeline
 
-Run one stage at a time so you can inspect what each produces:
-
 ```bash
-blpl stage0-det --project-dir ~/blpl-example
+blpl run --project-dir ~/blpl-example
 ```
 
-Inspect `~/blpl-example/.pipeline/design_artifact.deterministic.json`. You'll see 1 component (U1 — J_USB goes into the `connectors` array) and one connector entry for J_USB with 4 pins.
+This runs Stages 0 to 8 in order. The lines to look for, from a run with KiCad, a router and ngspice installed:
 
-```bash
-blpl stage1 --project-dir ~/blpl-example      # LLM resolution + connector synthesis
-blpl stage2 --project-dir ~/blpl-example      # library lookup
-blpl stage3 --project-dir ~/blpl-example      # gap-fill + classifier
+```
+stage0-det: 7 components, 7 connectors  (1 .md files)
+stage2: 7 hit / 0 needs_variant / 0 miss (of 7)
+stage3: 7 auto-generated, 0 pending user input
+stage4: 5 nets (21 pad members, 0 diff pairs)
+stage5: emitted HDM with 7 components, 5 nets, 3 test points (policy: power)
+autoroute: routed USBC_Tap_<timestamp>.kicad_pcb with KiCad Routing Tools, 0 connection(s) still open
+stage7: PASS with warnings  klc=ok  erc=ok  drc=warning (3 warnings)  coverage=7 hit / 0 miss
+stage8: PASS  emitter=0  design=5  expected=1  placeholders=0
+        [spice] 3 simulated on ngspice — 3 pass, 0 warn, 0 fail
 ```
 
-Inspect `~/blpl-example/.pipeline/bom.json`:
-- `U1` — specific part (LDO); classifier can't auto-resolve the pin_map. `gaps.md` will have an entry asking you to resolve it.
-- `J_USB` — auto-resolved to `Connector:USB_C_Receptacle` with a 17-entry pin_map derived from the library symbol.
+Your counts can differ a little, because Stage 1 asks a model and the router is a separate program with its own version.
 
-Resolve U1's pin_map by pointing at a library symbol (the TPS7A7001 isn't in the KiCad library, but for tutorial purposes use a generic 5-pin LDO):
+Two places hold the results:
 
-```bash
-blpl resolve-pin-map --project-dir ~/blpl-example --local-id U1 \
-    --lib-symbol Regulator_Linear:AP2127K
-```
+- `kicad/` has the current KiCad project, with its own copy of the symbols and footprints it uses, and the reports in `kicad/reports/`. Commit this folder.
+- `.pipeline/` has what each stage wrote: `bom.json`, `nets.json`, `hdm.yaml` and so on. Look here when something is not what you expected.
 
-Or paste the datasheet pinout as CSV:
+Each stage is also a command of its own (`blpl stage4 --project-dir ...`), and `blpl run --from stage4` picks up from one. See [`pipeline-stages.md`](pipeline-stages.md) for what each one reads and writes.
 
-```csv
-# u1_pinout.csv
-signal,pin
-IN,1
-GND,2
-EN,3
-NC,4
-OUT,5
-```
+## 5. Read the review
 
-```bash
-blpl resolve-pin-map --project-dir ~/blpl-example --local-id U1 --csv u1_pinout.csv
-```
+Open `kicad/reports/review.md`. Stage 7 asked whether this is a legal KiCad project. Stage 8 asks whether it is a good board, and sorts what it finds by whose job it is:
 
-## 5. Author a `project.yaml`
+- **emitter**: BLPL lost or mangled something. These are our bugs, and they fail the run.
+- **design**: a point about the board you described. Yours to judge.
+- **expected**: something did not run this time, and the line says why. Here it is the parts lifecycle check, which needs a distributor's API key.
 
-Stage 5 needs board geometry and net-class definitions that aren't fully captured in the BOM markdown. The first run of Stage 5 writes a template:
+This board has no emitter defects and five design issues. Two of them are easy to fix:
 
-```bash
-blpl stage5 --project-dir ~/blpl-example
-# → error: project.yaml required at .../project.yaml
-# → template written to .../project.yaml.template
-```
+- **`GP-002`**: no ground plane. The ground net is routed as tracks.
+- **`PM-002`**: the output header is 0.42 mm from the board edge.
 
-Edit `~/blpl-example/.pipeline/project.yaml` (copy from the template) and adjust dimensions/net_classes as needed:
+If you look at the board you will also see something the review does not mention: the USB-C connector is not at an edge, so a cable could not reach it. A clean report does not replace looking at the board.
+
+## 6. Fix the board
+
+Open `project.yaml`. Replace the line `  copper_zones: []` with:
 
 ```yaml
-project:
-  name: USBC_Tap
-  board_id: UT-1
-  dimensions: [40, 30]
-  stackup:
-    layers: 2
-    thickness: 1.6
-    finish: ENIG
-
-net_classes:
-  Default:
-    trace_width: 0.2
-    clearance: 0.15
-    via_dia: 0.6
-    via_drill: 0.3
-  Power_Bulk:
-    trace_width: 0.6
-    clearance: 0.2
-    via_dia: 0.8
-    via_drill: 0.4
-
-boundaries:
-  board_outline:
-    shape: rect
-    size: [40, 30]
-    corner_radius: 2
+  copper_zones:
+  - {net: GND, layer: B.Cu, pour: true}
 ```
 
-The outline can also be a `circle`, `polygon` or `trapezoid`, and `boundaries`
-takes `cutouts` and `keepouts` too. See
-[Stage 5 in pipeline-stages.md](pipeline-stages.md#board-shape-cutouts-and-keepouts).
+and add this at the end of the file:
 
-Re-run Stage 4 (to synthesise nets) and Stage 5 (to emit the HDM):
+```yaml
+placement:
+  hints:
+    J_USB_C: {edge: bottom}
+    J_OUT: {edge: top}
+```
+
+The first pours ground over the back of the board. The second puts the USB-C connector and the output header at opposite edges. Run the pipeline again:
 
 ```bash
-blpl stage4 --project-dir ~/blpl-example
-blpl stage5 --project-dir ~/blpl-example
+blpl run --project-dir ~/blpl-example
 ```
 
-You now have `~/blpl-example/.pipeline/hdm.yaml` — the **Hardware Description Manifest**, a single YAML file describing the whole board.
+`GP-002` is gone, and the header's edge distance is now a warning at 0.61 mm where it was an error. The connector is at the front edge, as in the picture at the top. Five design issues are still listed, because a ground pour brings advice of its own (`VS-002`, no stitching vias). The rest is for you to weigh. `IO-001`, for example, asks for EMC filtering at the USB connector, which a product would want and a bench adapter may not.
 
-## 6. Compile to KiCad
+All the settings are in the [user guide](user-guide.md), including placement by exact position, other board outlines, cutouts and keep-outs.
 
-Two paths:
+## 7. Open it in KiCad
 
-### 6a. Emitter (no KiCad installed)
+Open `~/blpl-example/kicad/USBC_Tap.kicad_pro`. The schematic and the board are ordinary KiCad files, and you can go on working in KiCad from here. The next `blpl run` replaces the files in `kicad/`, so make changes you want to keep in `design.md` or `project.yaml`, or save the project somewhere else first.
+
+## 8. Build the fab files
 
 ```bash
-blpl stage6 --project-dir ~/blpl-example
+python -m blpl.core.release --project-dir ~/blpl-example
 ```
 
-Writes `USBC_Tap_<timestamp>.{kicad_sch,kicad_pcb,kicad_pro}` into `.pipeline/`.
+This needs KiCad. It checks the board against a release gate, and if the gate passes it writes one zip under `release/` with gerbers, drill files, placement, BOM, assembly files for JLCPCB and PCBWay, and the KiCad project. `CONFIRM-WITH-FAB.txt` in the zip lists what to settle with the fab first.
 
-### 6b. Plugin (KiCad 10.x installed)
-
-```bash
-blpl stage6-plugin --project-dir ~/blpl-example
-```
-
-Same output filenames, but the PCB is produced by pcbnew's own writer — no hand-rolled S-expressions. Cleaner for ERC/DRC and for downstream automation.
-
-## 7. Validate
-
-```bash
-blpl stage7 --project-dir ~/blpl-example
-```
-
-Runs KLC (KiCad Library Conventions check on any generated symbols), ERC (schematic rules), DRC (design rules on the PCB), and coverage. Report at `.pipeline/validation_report.json`. Expect ERC violations on a freshly emitted board — those are wires that need physical routing, not a pipeline bug.
-
-## 8. Open in KiCad
-
-```bash
-open ~/blpl-example/.pipeline/USBC_Tap_*.kicad_pro     # macOS
-```
-
-You'll see U1 and J_USB placed inside a 40×30 mm board outline, pads tagged with nets, ready for you to route.
-
-## 9. Review it
-
-```bash
-blpl stage8 --project-dir ~/blpl-example
-```
-
-Stage 7 asked whether this is a *legal* KiCad project. Stage 8 asks whether it is
-a *good board*, and whether the pipeline emitted what the BOM said. It runs the
-kicad-happy analyzers and then sorts every finding into three buckets:
-
-```
-stage8: PASS  emitter=<n>  design=<n>  expected=<n>  placeholders=<n>
-        [spice] no simulatable subcircuits — nothing was verified
-        wrote ~/blpl-example/.pipeline/review.md
-```
-
-- **emitter** — BLPL lost or mangled something. These are our bugs and they gate.
-- **design** — a real electrical problem in what you wrote. Yours to triage.
-- **expected** — something did not run this time, and the line says why. With no
-  Freerouting jar installed every net is unrouted; reporting that as a failure
-  would train you to ignore the report, and hiding the reason would let it stay
-  that way forever.
-
-Read `.pipeline/review.md` rather than the JSON. And note the `[spice]` line: on
-this two-part board there is nothing simulatable, which is *not* the same as
-everything passing — see [`pipeline-stages.md`](pipeline-stages.md#simulation-inside-stage-8).
-
-`blpl doctor` at the start and `blpl stage8` at the end are the two commands that
-turn a pipeline into something you can trust: one says what the input would lose,
-the other says what the output actually is.
+This example has been checked by KiCad's rules and by simulation. It has not been built, so review it as you would any design before you order one.
 
 ## What to do next
 
-- Bigger projects: split markdown per subsystem (`core.md`, `power.md`, `network.md`).
-- External references: point at reference designs, prior iterations, or third-party symbol/footprint libraries — see [`references.md`](references.md).
-- The web UI, design chat, module reuse and the fab release package: [`workbench.md`](workbench.md).
-- Getting to a quote: `blpl bom-check` for sourcing gaps, then the release build for gerbers plus JLCPCB/PCBWay BOM and CPL.
-- CLI reference: [`cli.md`](cli.md).
+- Bigger projects: split the Markdown by subsystem (`core.md`, `power.md`, `network.md`).
+- The web app, with chat, a board viewer and a Release tab: [`user-guide.md`](user-guide.md) and [`workbench.md`](workbench.md).
+- Reference designs and your own symbol or footprint libraries: [`references.md`](references.md).
+- Parts you can actually buy: `blpl bom-check` lists the rows that cannot be ordered yet.
+- Every command and flag: [`cli.md`](cli.md).

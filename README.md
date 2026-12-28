@@ -10,23 +10,27 @@
 
 **BLPL** turns hardware design conversations into complete KiCad projects. You describe the board in Markdown (block diagrams, BOM tables, connector pinouts, net classes); BLPL translates that into a structured manifest and compiles it to `.kicad_sch + .kicad_pcb + .kicad_pro` that KiCad can open, ERC-check, and route.
 
+![A small USB-C to 3.3 V board made by BLPL from one Markdown file, rendered in KiCad](docs/images/usbc-tap.png)
+
+*The [tutorial](docs/tutorial.md) board: one Markdown file and a few lines of settings in, placed and routed by BLPL, rendered in KiCad.*
+
 ## Why
 
-Hardware projects usually live in two disconnected worlds: narrative design docs on one side (Markdown, whiteboards, datasheets) and click-heavy EDA tools on the other (KiCad, Altium, Eagle). The translation between them is manual, error-prone, and gated by whoever holds the keys to the CAD files. BLPL collapses that gap: a deterministic 8-stage pipeline takes the Markdown you already write, resolves components against KiCad's standard libraries via an LLM, classifies connectors and passives automatically, and emits a KiCad project you can open and refine.
+Hardware projects usually live in two disconnected worlds: narrative design docs on one side (Markdown, whiteboards, datasheets) and click-heavy EDA tools on the other (KiCad, Altium, Eagle). The translation between them is manual, error-prone, and gated by whoever holds the keys to the CAD files. BLPL collapses that gap: a staged pipeline takes the Markdown you already write, uses an LLM to resolve components against KiCad's standard libraries, classifies connectors and passives automatically, and emits a KiCad project you can open and refine.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Stages 0–8 (Markdown → KiCad → review) | Working. 579 tests passing. |
+| Stages 0–8 (Markdown → KiCad → review) | Working. More than 2,200 tests in `core/tests/`. |
 | Emitter (direct S-expression) | Working. Runs without KiCad installed. |
 | KiCad plugin (pcbnew Python API) | Working. Requires KiCad 10.x. |
-| Classifier (passives, generic connectors, 3-pin semis) | Working. Auto-resolves most of dev.03. |
+| Classifier (passives, generic connectors, 3-pin semis) | Working. |
 | Connector synthesis (pinout-only → BOM) | Working. |
 | Multi-board projects (`project.md`: boards, cables, mates, configurations) | Working. Per-board stages, cross-board pin check through declared cables. |
-| Autoroute (Freerouting after Stage 6) | Working where java + the jar are present; the backend image ships both. Always leaves a report saying what happened. |
+| Autoroute (after Stage 6) | Working where a router is installed: KiCad Routing Tools by default, Freerouting as the alternative. The backend image ships both. Always leaves a report saying what happened. |
 | Test-point synthesis (`test_points.policy` in `project.yaml`) | Working. |
-| Input doctor / Preflight | Working. 12 checks over your markdown, before any stage runs. |
+| Input doctor / Preflight | Working. 18 checks over your markdown, before any stage runs. |
 | Web UI | Working. Vault-gated, git-backed projects, board viewer, durable runs. |
 | Design chat + agent tools | Working. Proposal-based edits, parts lookup, datasheet extraction. |
 | Module extraction / remix | Working — see `docs/workbench.md`. |
@@ -41,10 +45,22 @@ Hardware projects usually live in two disconnected worlds: narrative design docs
 
 ```bash
 # From the repo root
+git submodule update --init --depth 1 core/kicad-symbols core/kicad-footprints core/kicad-library-utils core/kicad-happy
 uv venv --python 3.13 .venv
+source .venv/bin/activate
 uv pip install -e "./core[dev,all-llm]"
-blpl --help
 ```
+
+Then, with a project folder that holds your design in Markdown:
+
+```bash
+export ANTHROPIC_API_KEY=...               # or OpenAI, or a local Ollama model
+blpl doctor --project-dir my-board         # what the pipeline would miss in your Markdown
+blpl init   --project-dir my-board         # writes project.yaml from it
+blpl run    --project-dir my-board         # Stages 0 to 8; the KiCad project lands in my-board/kicad/
+```
+
+KiCad 10, a router and ngspice are optional. Without them the board is still written, and the steps that need them (checks, routing, simulation) are skipped with a reason.
 
 Detailed setup: [`docs/install.md`](docs/install.md). Walk through a full project: [`docs/tutorial.md`](docs/tutorial.md).
 
@@ -71,7 +87,7 @@ Markdown design docs
         ▼   release  → gerbers, drill, placement, BOM + per-house CPL — if the gate agrees
 ```
 
-Each stage is deterministic and idempotent; stages 0 and 1 use an LLM adapter (Anthropic / OpenAI / Ollama pluggable). Outputs are validated against JSON Schemas (`core/schemas/*.v1.json`). Every stage can be run standalone, so debugging is about narrowing to one stage and inspecting its artifact.
+By default only Stage 1 calls a model (Anthropic, OpenAI or a local Ollama), to resolve each part to a library symbol. The other stages are ordinary code. Stage 0 can also use a model if you ask for it (`--stage0 llm` or `both`). Outputs are validated against JSON Schemas (`core/schemas/*.v1.json`). Every stage can be run standalone, so debugging is about narrowing to one stage and inspecting its artifact.
 
 The two ends are what make the middle trustworthy. `blpl doctor` says what your input would lose *before* anything runs, because Stage 0 discards tables it cannot classify without saying so. Stage 8 then sorts every finding by whose fault it is — a generated board trips analyzer rules by construction, and an unclassified review of one is mostly noise.
 
@@ -112,7 +128,7 @@ where and how.
 
 - [User guide](docs/user-guide.md) ([as a web page](https://blpl.ckconsulting.help/)): start here to use BLPL, in the web app or on the command line
 - [Install](docs/install.md) — system requirements and setup
-- [Tutorial](docs/tutorial.md) — end-to-end on a 2-chip example
+- [Tutorial](docs/tutorial.md): a small USB-C power board, from Markdown to fab files
 - [Pipeline stages](docs/pipeline-stages.md) — one section per stage with inputs, outputs, and commands
 - [CLI reference](docs/cli.md) — every subcommand with flags and examples
 - [Architecture](docs/architecture.md) — component relationships and data flow

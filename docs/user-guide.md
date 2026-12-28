@@ -1150,7 +1150,7 @@ The tool prints the authoritative severity for each finding; only errors make `d
 
 ## Where to go next
 
-- [tutorial.md](tutorial.md): a two-chip board from markdown to review, on the command line.
+- [tutorial.md](tutorial.md): a small USB-C power board from markdown to fab files, on the command line.
 - [pipeline-stages.md](pipeline-stages.md): every stage's inputs, outputs and rules in depth.
 - [cli.md](cli.md): every command and flag.
 - [workbench.md](workbench.md): chat, endpoints, modules, review panel and release, in depth.
