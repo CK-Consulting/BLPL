@@ -2044,12 +2044,21 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
     the same across the board. All under the rules above. Without them the
     pouch-cell ear tag had a ground via within 3 mm of 28% of its edge, and
     its coax connectors' ground pads reached one through up to 5.7 mm of track.
+    ``areas``, each ``{net, via_mm, polygon}``, are the pours that ask for vias
+    of their own: their area alone is filled at that spacing, for the ground
+    beside a module's antenna, where the whole board at that pitch would be
+    several hundred holes.
 
     Prints "placed missed". A place along the edge or on the grid with no room
     is not a miss: the walk tries again half a millimetre on.
     """
+    from ..emitter import pcb as board_emitter
     from . import autoroute
 
+    ground = dict(ground or {})
+    if ground.get("areas"):
+        ground["areas"] = [{**a, "polygon": [[float(x) + board_emitter._ORIGIN_X, float(y) + board_emitter._ORIGIN_Y]
+                                             for x, y in a["polygon"]]} for a in ground["areas"]]
     return autoroute._pcbnew(python, (
         "import json, math, pcbnew\n"
         f"b = pcbnew.LoadBoard({str(pcb)!r})\n"
@@ -2057,7 +2066,7 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
         f"VR, DR = mm({via_mm} / 2), mm({drill_mm} / 2)\n"
         f"CLR, EDGE, HOLE, H2H = mm({clearance_mm}), mm({edge_mm}), mm({hole_mm}), mm({hole_to_hole_mm})\n"
         f"REACH = mm({_STITCH_REACH_MM})\n"
-        f"EXTRA = json.loads({json.dumps(ground or {})!r})\n"
+        f"EXTRA = json.loads({json.dumps(ground)!r})\n"
         "PARTS = set(EXTRA.get('parts') or ())\n"
         "copper = list(b.GetEnabledLayers().CuStack())\n"
         "inner = [l for l in copper if l not in (pcbnew.F_Cu, pcbnew.B_Cu)]\n"
@@ -2244,6 +2253,25 @@ def _stitch(python: str, pcb: Path, *, via_mm: float, drill_mm: float, clearance
         "            at = pcbnew.VECTOR2I(x, y)\n"
         "            if outline.Contains(at):\n"
         "                placed += cover(at, pitch * 7 // 10)\n"
+        "for area in EXTRA.get('areas') or ():\n"
+        "    net = b.FindNet(area['net'])\n"
+        "    if net is None or net.GetNetCode() not in planes:\n"
+        "        missed += 1  # a ground no plane carries: nothing to join it to\n"
+        "        continue\n"
+        "    code, pitch, poly = net.GetNetCode(), mm(area['via_mm']), pcbnew.SHAPE_POLY_SET()\n"
+        "    poly.NewOutline()\n"
+        "    for x, y in area['polygon']:\n"
+        "        poly.Append(mm(x), mm(y))\n"
+        "    box = poly.BBox()\n"
+        # In steps finer than the spacing: a track across the area costs the
+        # vias it covers and not the row behind it.
+        "    for y in range(box.GetTop(), box.GetBottom() + 1, pitch // 4):\n"
+        "        for x in range(box.GetLeft(), box.GetRight() + 1, pitch // 4):\n"
+        "            at = pcbnew.VECTOR2I(x, y)\n"
+        "            if (poly.Contains(at) and not any(\n"
+        "                    v.Type() == pcbnew.PCB_VIA_T and v.GetNetCode() == code\n"
+        "                    and (v.GetPosition() - at).EuclideanNorm() < pitch for v in items) and spot_ok(at, code)):\n"
+        "                place(at, code); placed += 1\n"
         "zones = b.Zones()\n"
         "if len(zones):\n"
         "    pcbnew.ZONE_FILLER(b).Fill(zones)\n"
@@ -2337,8 +2365,8 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
     nothing.
 
     Each of ``pours`` is the HDM's ``{net, layer, polygon}``, with
-    ``clearance`` and ``min_thickness`` when the project gives them, the polygon in
-    board coordinates. The zone has the settings an emitted plane has
+    ``clearance``, ``min_thickness`` and ``pads`` when the project gives them, the
+    polygon in board coordinates. The zone has the settings an emitted plane has
     (emitter.pcb._plane_zone) and KiCad's default island removal, so a patch
     of it that reaches no pad or via of its net is not left floating. Every
     zone named as a pour that is already on the board comes off first: called
@@ -2352,6 +2380,7 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
     rows = [{"net": p["net"], "layer": p["layer"],
              "clearance": p.get("clearance", board_emitter.ZONE_CLEARANCE_MM),
              "min_thickness": p.get("min_thickness", board_emitter.ZONE_MIN_THICKNESS_MM),
+             "solid": p.get("pads") == "solid",
              "polygon": [[float(x) + board_emitter._ORIGIN_X, float(y) + board_emitter._ORIGIN_Y]
                          for x, y in p["polygon"]]} for p in pours]
     return autoroute._pcbnew(python, (
@@ -2373,7 +2402,7 @@ def _pour(python: str, pcb: Path, pours: list[dict]) -> subprocess.CompletedProc
         f"    z.SetZoneName(p['net'] + {_POUR_SUFFIX!r})\n"
         "    z.SetLocalClearance(mm(p['clearance'])); z.SetMinThickness(mm(p['min_thickness']))\n"
         "    z.SetThermalReliefGap(mm(0.5)); z.SetThermalReliefSpokeWidth(mm(0.5))\n"
-        "    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)\n"
+        "    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL if p['solid'] else pcbnew.ZONE_CONNECTION_THERMAL)\n"
         "    z.Outline().NewOutline()\n"
         "    for x, y in p['polygon']:\n"
         "        z.Outline().Append(mm(x), mm(y))\n"
@@ -3408,13 +3437,14 @@ def _route_steps_fine(pcb: Path, *, work_dir: Path, timeout: int = 3600,
     # Ground vias beside signal vias and decoupling pads, at the project's own
     # rules: the default class's via and the board's clearances.
     default_class = classes.get("Default", {})
+    areas = [{k: p[k] for k in ("net", "via_mm", "polygon")} for p in pours or [] if p.get("via_mm")]
     stitched = _stitch(
         python, pcb,
         via_mm=default_class.get("via_diameter", 0.6), drill_mm=default_class.get("via_drill", 0.3),
         clearance_mm=floor,
         edge_mm=edge if isinstance(edge, (int, float)) else 0.5,
         hole_mm=rules.get("min_hole_clearance", 0.25), hole_to_hole_mm=rules.get("min_hole_to_hole", 0.25),
-        ground=ground_vias)
+        ground={**(ground_vias or {}), "areas": areas} if areas else ground_vias)
     restore_pro()
     if stitched.returncode != 0:
         result.reason = f"pcbnew could not place ground stitching vias: {autoroute._msg(stitched)}"

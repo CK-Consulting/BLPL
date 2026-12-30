@@ -207,6 +207,15 @@
                     "type": "number",
                     "exclusiveMinimum": 0
                   },
+                  "pads": {
+                    "description": "How this copper joins its own net's pads: thermal (default), through four spokes, which solder easily; or solid, for the lowest impedance, as at a radio module's ground pads.",
+                    "enum": ["thermal", "solid"]
+                  },
+                  "via_mm": {
+                    "description": "On a ground pour: fill its area with ground vias at this spacing, in mm. For the ground beside a module's antenna; routing.ground_vias.grid_mm does the whole board. KiCad Routing Tools only.",
+                    "type": "number",
+                    "minimum": 1
+                  },
                   "polygon": {
                     "type": "array",
                     "minItems": 3,
