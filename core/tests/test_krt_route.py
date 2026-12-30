@@ -1562,6 +1562,38 @@ def test_a_pours_own_vias_fill_its_area_and_no_more(tmp_path):
 
 
 @_NEEDS_PCBNEW
+def test_a_pours_own_vias_join_a_second_ground_with_no_plane(tmp_path):
+    """AGND poured on both outer layers of a board whose plane is GND: only
+    nets with an inner zone counted, so the area got nothing and the route
+    said nothing (Codex, PR #228)."""
+    import pcbnew
+
+    pcb = _one_plane_board(tmp_path, ground_loop=False)
+    board = pcbnew.LoadBoard(str(pcb))
+    net = pcbnew.NETINFO_ITEM(board, "AGND")
+    board.Add(net)
+    v = pcbnew.PCB_VIA(board)  # a net nothing is on is not saved
+    board.Add(v)
+    v.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(9), pcbnew.FromMM(8)))
+    v.SetWidth(pcbnew.FromMM(0.6))
+    v.SetDrill(pcbnew.FromMM(0.3))
+    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(net)
+    pcbnew.SaveBoard(str(pcb), board)
+    ox, oy = _sheet_origin()
+    polygon = [[x - ox, y - oy] for x, y in ((4, 4), (14, 4), (14, 12), (4, 12))]
+    pours = [{"net": "AGND", "layer": layer, "polygon": polygon} for layer in ("F.Cu", "B.Cu")]
+    assert krt_route._pour(sys.executable, pcb, pours).returncode == 0
+    area = {"via_mm": 2, "net": "AGND", "polygon": polygon}
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"areas": [area]})
+    assert proc.returncode == 0, proc.stderr
+    vias = [t.GetPosition() for t in pcbnew.LoadBoard(str(pcb)).GetTracks()
+            if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "AGND"]
+    assert len(vias) >= 12
+    assert all(4 <= pcbnew.ToMM(p.x) <= 14 and 4 <= pcbnew.ToMM(p.y) <= 12 for p in vias)
+
+
+@_NEEDS_PCBNEW
 def test_a_named_parts_ground_pads_each_get_a_via(tmp_path):
     """A coax connector's ground pads reached their first via through 5.7 mm
     of track. Only capacitors' pads were served."""
