@@ -311,7 +311,7 @@ A list replaces the default planes, so name those too. The report's `pours`
 gives each pour's filled area; 0 means it found nothing of its net to join.
 Pours are added by KiCad Routing Tools; Freerouting routes without them.
 
-Two more settings on an entry, plane or pour:
+More settings on an entry, plane or pour:
 
 - `clearance` (mm, default 0.3): the gap to other nets' copper. On a plane it
   is also the ring every via of another net cuts out. Under a part with vias
@@ -319,6 +319,26 @@ Two more settings on an entry, plane or pour:
   smaller clearance keeps copper between them.
 - `min_thickness` (mm, default 0.25): the narrowest copper the fill leaves.
   Lower it with the clearance, or the strips between holes go again.
+- `pads` (`thermal` or `solid`, default `thermal`): how the copper meets its
+  own net's pads. Spokes solder more easily; solid copper has the lower
+  impedance.
+- `via_mm` (mm, at least 1; ground pours only): fill the entry's area with
+  ground vias at this spacing. They follow the rules of
+  `routing.ground_vias` and are counted with them.
+
+Together they give the ground a radio module's maker asks for beside its
+antenna, without filling the whole board:
+
+```yaml
+    - net: GND
+      layer: F.Cu
+      pour: true
+      pads: solid
+      via_mm: 1.5
+      polygon: [[2, 10], [12, 10], [12, 18], [2, 18]]
+```
+
+The antenna's own area needs a keepout that forbids `copperpour` and `vias`.
 
 Neither is checked against the fab: keep both above its limits.
 

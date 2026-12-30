@@ -305,6 +305,19 @@
       "unit": "mm",
       "default": "0.25"
     },
+    "boundaries.copper_zones[].pads": {
+      "label": "Joint to its pads",
+      "help": "Whether the copper meets its own net's pads through thin spokes (thermal) or all round (solid).",
+      "hint": "Spokes keep the copper from drawing the heat away while soldering. Solid suits a radio module's ground pads, where its maker asks for it; large pads soldered by hand get harder to heat.",
+      "default": "thermal"
+    },
+    "boundaries.copper_zones[].via_mm": {
+      "label": "Ground vias in this area",
+      "help": "Fill this ground pour's area with vias at this spacing.",
+      "hint": "For the ground beside a module's antenna. Give the entry an area, or the whole board is filled. Only for a ground net with Pour after routing on. KiCad Routing Tools only.",
+      "unit": "mm",
+      "default": "none of its own"
+    },
     "boundaries.copper_zones[].polygon": {
       "label": "Area",
       "help": "The plane's outline as points, when it does not cover the whole board.",

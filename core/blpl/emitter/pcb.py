@@ -1056,7 +1056,7 @@ def _plane_zone(plane: dict, ordinals: dict[str, int], copper: set[str]) -> sexp
     Unfilled as written: KiCad fills it on load in the editor, Stage 7's DRC
     refills before checking, and the autoroute refills after importing the
     route. Pads join it with thermal reliefs, the default a hand-drawn plane
-    gets in the editor.
+    gets in the editor, unless the project asks for solid joints.
     """
     layer, net = plane["layer"], plane["net"]
     if layer not in copper:
@@ -1072,7 +1072,7 @@ def _plane_zone(plane: dict, ordinals: dict[str, int], copper: set[str]) -> sexp
         ["uuid", _new_uuid()],
         ["name", sexpr.quote(f"{net} plane")],
         ["hatch", "edge", "0.5"],
-        ["connect_pads", ["clearance", f"{plane.get('clearance', ZONE_CLEARANCE_MM):g}"]],
+        ["connect_pads", *(["yes"] if plane.get("pads") == "solid" else []), ["clearance", f"{plane.get('clearance', ZONE_CLEARANCE_MM):g}"]],
         ["min_thickness", f"{plane.get('min_thickness', ZONE_MIN_THICKNESS_MM):g}"],
         ["filled_areas_thickness", "no"],
         ["fill", "yes", ["thermal_gap", "0.5"], ["thermal_bridge_width", "0.5"]],

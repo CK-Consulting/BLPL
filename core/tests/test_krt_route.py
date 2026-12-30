@@ -1484,6 +1484,12 @@ def _poured_board(tmp_path, **pour):
     return pcb
 
 
+def _sheet_origin():
+    from blpl.emitter import pcb as board_emitter
+
+    return board_emitter._ORIGIN_X, board_emitter._ORIGIN_Y
+
+
 def _ground_vias(pcb):
     import pcbnew
 
@@ -1525,6 +1531,66 @@ def test_ground_vias_fill_the_board_on_the_grid_asked_for(tmp_path):
     assert proc.returncode == 0, proc.stderr
     vias = _ground_vias(pcb)
     assert max(min(math.hypot(x - a, y - b) for a, b in vias) for x in range(3, 38) for y in range(3, 28)) <= 6
+
+
+@_NEEDS_PCBNEW
+def test_a_pour_joins_its_pads_solidly_when_asked(tmp_path):
+    import pcbnew
+
+    for asked, want in (({"pads": "solid"}, pcbnew.ZONE_CONNECTION_FULL), ({}, pcbnew.ZONE_CONNECTION_THERMAL)):
+        where = tmp_path / str(want)
+        where.mkdir()
+        zone = next(z for z in pcbnew.LoadBoard(str(_poured_board(where, **asked))).Zones()
+                    if z.GetZoneName() == "GND pour")
+        assert zone.GetPadConnection() == want
+
+
+@_NEEDS_PCBNEW
+def test_a_pours_own_vias_fill_its_area_and_no_more(tmp_path):
+    """Beside a module's antenna its maker asked for vias every 1.5 mm or so.
+    grid_mm could give that only by filling the whole board."""
+    pcb = _poured_board(tmp_path)
+    ox, oy = _sheet_origin()
+    area = {"via_mm": 1.5, "net": "GND", "polygon": [[x - ox, y - oy] for x, y in ((4, 4), (14, 4), (14, 12), (4, 12))]}
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"areas": [area]})
+    assert proc.returncode == 0, proc.stderr
+    vias = _ground_vias(pcb)
+    inside = [v for v in vias if 4 <= v[0] <= 14 and 4 <= v[1] <= 12]
+    assert max(min(math.hypot(x - a, y - b) for a, b in inside) for x in range(5, 14) for y in range(5, 12)) <= 1.5
+    assert min(math.dist(p, q) for i, p in enumerate(inside) for q in inside[:i]) >= 1.49
+    assert len(vias) - len(inside) == 1  # the one beside the signal via, as before
+
+
+@_NEEDS_PCBNEW
+def test_a_pours_own_vias_join_a_second_ground_with_no_plane(tmp_path):
+    """AGND poured on both outer layers of a board whose plane is GND: only
+    nets with an inner zone counted, so the area got nothing and the route
+    said nothing (Codex, PR #228)."""
+    import pcbnew
+
+    pcb = _one_plane_board(tmp_path, ground_loop=False)
+    board = pcbnew.LoadBoard(str(pcb))
+    net = pcbnew.NETINFO_ITEM(board, "AGND")
+    board.Add(net)
+    v = pcbnew.PCB_VIA(board)  # a net nothing is on is not saved
+    board.Add(v)
+    v.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(9), pcbnew.FromMM(8)))
+    v.SetWidth(pcbnew.FromMM(0.6))
+    v.SetDrill(pcbnew.FromMM(0.3))
+    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(net)
+    pcbnew.SaveBoard(str(pcb), board)
+    ox, oy = _sheet_origin()
+    polygon = [[x - ox, y - oy] for x, y in ((4, 4), (14, 4), (14, 12), (4, 12))]
+    pours = [{"net": "AGND", "layer": layer, "polygon": polygon} for layer in ("F.Cu", "B.Cu")]
+    assert krt_route._pour(sys.executable, pcb, pours).returncode == 0
+    area = {"via_mm": 2, "net": "AGND", "polygon": polygon}
+    proc = krt_route._stitch(sys.executable, pcb, **_VIA, ground={"areas": [area]})
+    assert proc.returncode == 0, proc.stderr
+    vias = [t.GetPosition() for t in pcbnew.LoadBoard(str(pcb)).GetTracks()
+            if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "AGND"]
+    assert len(vias) >= 12
+    assert all(4 <= pcbnew.ToMM(p.x) <= 14 and 4 <= pcbnew.ToMM(p.y) <= 12 for p in vias)
 
 
 @_NEEDS_PCBNEW
@@ -1603,6 +1669,20 @@ def test_the_projects_ground_vias_reach_the_stitching(layered, tmp_path, monkeyp
     assert krt_route.route(layered, work_dir=tmp_path / "w", ground_vias=asked).ok
     assert krt_route.route(layered, work_dir=tmp_path / "w2").ok
     assert seen == [asked, None]
+
+
+def test_a_pours_own_vias_reach_the_stitching(layered, tmp_path, monkeypatch):
+    seen = []
+    ok = subprocess.CompletedProcess([], 0, "", "")
+    _routing(monkeypatch, tmp_path, lambda cmd, t: ok)
+    monkeypatch.setattr(krt_route, "_trim_dangling", lambda *a, **k: ok)
+    monkeypatch.setattr(krt_route, "_pour", lambda *a, **k: ok)
+    monkeypatch.setattr(krt_route, "_stitch", lambda *a, **k: seen.append(k.get("ground")) or ok)
+    plain = {"net": "GND", "layer": "B.Cu", "polygon": _POUR_AREA, "pour": True}
+    dense = {**plain, "layer": "F.Cu", "via_mm": 1.5}
+    assert krt_route.route(layered, work_dir=tmp_path / "w", pours=[plain, dense], ground_vias={"grid_mm": 4}).ok
+    assert krt_route.route(layered, work_dir=tmp_path / "w2", pours=[plain]).ok
+    assert seen == [{"grid_mm": 4, "areas": [{"net": "GND", "via_mm": 1.5, "polygon": _POUR_AREA}]}, None]
 
 
 def test_the_pour_goes_on_after_the_tracks_and_before_the_stitching(layered, tmp_path, monkeypatch):

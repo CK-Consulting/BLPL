@@ -79,6 +79,29 @@ def test_a_zones_own_gap_and_thinnest_copper_reach_the_board_it_is_drawn_on():
     assert sexpr.find(node, "min_thickness")[1] == "0.25"
 
 
+def test_a_zone_can_join_its_pads_solidly():
+    """A radio module's maker asked for solid ground copper at the module's
+    ground pads; every zone met its pads through thermal spokes."""
+    nets = _nets(GND=4)
+    (plane,) = planes.resolve(_cfg(4, [{"net": "GND", "layer": "In1.Cu", "pads": "solid"}]), nets, OUTLINE)
+    assert sexpr.find(pcb._plane_zone(plane, {"GND": 1}, {"In1.Cu"}), "connect_pads")[1] == "yes"
+    for zone in ({}, {"pads": "thermal"}):
+        (plane,) = planes.resolve(_cfg(4, [{"net": "GND", "layer": "In1.Cu", **zone}]), nets, OUTLINE)
+        assert sexpr.find(pcb._plane_zone(plane, {"GND": 1}, {"In1.Cu"}), "connect_pads")[1][0] == "clearance"
+
+
+def test_only_a_ground_pour_can_ask_for_vias_of_its_own():
+    """They are placed with the other ground vias, after the pours: on a
+    plane, or on a supply, the setting would do nothing and say nothing."""
+    nets = _nets(GND=4, VDD_3V3=4)
+    (pour,) = planes.resolve(_cfg(4, [{"net": "GND", "layer": "F.Cu", "pour": True, "via_mm": 1.5}]), nets, OUTLINE)
+    assert pour["via_mm"] == 1.5
+    for zone in ({"net": "GND", "layer": "In1.Cu", "via_mm": 1.5},
+                 {"net": "VDD_3V3", "layer": "F.Cu", "pour": True, "via_mm": 1.5}):
+        with pytest.raises(planes.PlaneConfigError, match=r"copper_zones\[0\].*via_mm"):
+            planes.resolve(_cfg(4, [zone]), nets, OUTLINE)
+
+
 def test_a_plane_is_a_zone_on_its_net_and_its_layer_is_a_power_layer(tmp_path):
     hdm = {
         "project": {"name": "t", "dimensions": [40, 30], "stackup": {"layers": 4}},

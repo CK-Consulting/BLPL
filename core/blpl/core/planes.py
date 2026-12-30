@@ -29,7 +29,9 @@ tracks are down (``krt_route._pour``). ``split`` tells the two apart.
 nets' copper and the narrowest copper it may leave. The gap is also what each
 via of another net cuts out of a plane: at the default 0.3 mm the holes of 25
 vias in the ear tag module's pads joined into one 7.2 mm gap in both ground
-planes; at 0.15 mm the largest was 2.9 mm.
+planes; at 0.15 mm the largest was 2.9 mm. ``pads: solid`` joins the zone to
+its pads without thermal spokes. ``via_mm``, on a ground pour, fills its area
+with ground vias at that spacing (``krt_route._stitch``).
 
 A plane covers the board outline. KiCad keeps the copper back from the edge by
 the board's own edge clearance when it fills the zone, so the outline is the
@@ -84,10 +86,15 @@ def resolve(project_config: dict, nets: dict, outline: list[list[float]]) -> lis
                 raise PlaneConfigError(
                     f"{where}: layer {layer!r} is not one this {layers}-layer board has "
                     f"({', '.join(sorted(copper))})")
+            if zone.get("via_mm") and not (zone.get("pour") and GROUND.match(net)):
+                raise PlaneConfigError(
+                    f"{where}: via_mm is for a ground pour (pour: true on a ground net); "
+                    f"{net} on {layer} is {'a pour on another net' if zone.get('pour') else 'a plane'}")
             out.append({"net": net, "layer": layer,
                         "polygon": zone.get("polygon") or outline, "source": "project.yaml",
                         **({"pour": True} if zone.get("pour") else {}),
-                        **{k: zone[k] for k in ("clearance", "min_thickness") if zone.get(k) is not None}})
+                        **{k: zone[k] for k in ("clearance", "min_thickness", "pads", "via_mm")
+                           if zone.get(k) is not None}})
         # A pour fills what the tracks left; a plane leaves its layer nothing
         # to fill, and the two zones would fight over the same copper.
         filled = {z["layer"]: z["net"] for z in out if not z.get("pour")}
